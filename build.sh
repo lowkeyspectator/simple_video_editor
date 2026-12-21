@@ -21,7 +21,7 @@ cat > "$APP/Contents/Info.plist" <<'P'
 <key>CFBundleVersion</key><string>1</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSDownloadsFolderUsageDescription</key><string>simple_video_editor lists the match videos you downloaded.</string>
+<key>NSDownloadsFolderUsageDescription</key><string>simple_video_editor lists the videos in your Downloads folder.</string>
 </dict></plist>
 P
 codesign --force -s - "$APP"

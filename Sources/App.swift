@@ -51,12 +51,12 @@ final class Delegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ a: NSApplication) -> NSApplication.TerminateReply {
         guard let model else { return .terminateNow }
         if model.exportProgress == nil {
-            if model.securing.isEmpty { return .terminateNow }
+            if !model.hasPendingCopies { return .terminateNow }
             Task {
                 while !(await model.finishSecuring()) {
                     let q = NSAlert()
-                    q.messageText = "Still copying the footage for your shots"
-                    q.informativeText = "If you quit now, keep the downloaded match videos until you have opened simple_video_editor again."
+                    q.messageText = "Still copying the footage for your clips"
+                    q.informativeText = "If you quit now, keep the original videos until you have opened simple_video_editor again."
                     q.addButton(withTitle: "Keep waiting"); q.addButton(withTitle: "Quit anyway")
                     if q.runModal() == .alertSecondButtonReturn { break }
                 }
@@ -84,30 +84,32 @@ final class Delegate: NSObject, NSApplicationDelegate {
                     delegate.model = model
                     // Back and forward buttons on the side of a mouse.
                     NSEvent.addLocalMonitorForEvents(matching: .otherMouseDown) { e in
-                        MainActor.assumeIsolated {
-                            guard e.buttonNumber == 3 || e.buttonNumber == 4, NSApp.modalWindow == nil, model.exportProgress == nil else { return e }
+                        let handled = MainActor.assumeIsolated {
+                            guard e.buttonNumber == 3 || e.buttonNumber == 4, NSApp.modalWindow == nil, model.exportProgress == nil else { return false }
                             model.nudge(e.buttonNumber == 3 ? -1 : 1)
-                            return nil
+                            return true
                         }
+                        return handled ? nil : e
                     }
                     #if DRIVE
                     drive(model)
                     #endif
                     NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
-                        MainActor.assumeIsolated {
+                        let handled = MainActor.assumeIsolated {
                             guard NSApp.modalWindow == nil, let w = e.window, w.attachedSheet == nil, !w.isSheet, !(w is NSPanel),
-                                  !(w.firstResponder is NSText) else { return e }
-                            return model.key(e) ? nil : e
+                                  !(w.firstResponder is NSText) else { return false }
+                            return model.key(e)
                         }
+                        return handled ? nil : e
                     }
                 }
         }
         .defaultSize(width: 1280, height: 860)
-        .windowToolbarStyle(.unified)
+        .windowStyle(.hiddenTitleBar)
         .commands {
             // Lists every shortcut. The single keys are handled in Model.key, before the menu sees them.
-            CommandMenu("Shot") {
-                Button("Add Last 8 Seconds") { model.grab() }.keyboardShortcut("g", modifiers: [])
+            CommandMenu("Clip") {
+                Button("Add Last \(Int(model.quick)) Seconds") { model.grab() }.keyboardShortcut("g", modifiers: [])
                 Button("Start Here") { model.markStart() }.keyboardShortcut("i", modifiers: [])
                 Button("End Here") { model.markEnd() }.keyboardShortcut("o", modifiers: [])
                 Button("Preview") { model.playSelection() }.keyboardShortcut("p", modifiers: [])
@@ -135,6 +137,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 Button("Undo") { model.undo() }.keyboardShortcut("z")
             }
             CommandGroup(replacing: .newItem) {
+                Button("Choose Video Folder…") { chooseFolder(model) }
                 Button("Add videos to highlights…") { model.pickExisting() }.keyboardShortcut("o")
                 Button("Export…") { model.export() }.keyboardShortcut("e")
             }

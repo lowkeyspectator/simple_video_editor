@@ -23,7 +23,7 @@ struct SafeCopy: Codable, Equatable {
     func covers(_ s: Shot) -> Bool { offset <= s.start + 0.03 && offset + duration >= s.end - 0.06 }
 }
 
-struct Resolved {
+struct Resolved: Equatable {
     var url: URL
     var offset: Double      // source time = file time + offset
 }
@@ -33,7 +33,7 @@ enum EngineError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .missing(let names): return "Can't find the footage for: " + names.joined(separator: ", ")
-        case .empty: return "There are no shots in your highlights yet."
+        case .empty: return "There are no clips in your highlights yet."
         case .noVideo(let n): return "\(n) has no video that this Mac can play."
         case .export(let m): return m
         }
@@ -55,7 +55,7 @@ func clock(_ s: Double, tenths: Bool = false) -> String {
     return tenths ? base + ".\(t % 10)" : base
 }
 
-/// Reads "Match name [youtubeID] 1080p [clip 39m37s-1h7m0s].mp4" style names.
+/// Reads "Video name [youtubeID] 1080p [clip 39m37s-1h7m0s].mp4" style names.
 struct ClipName {
     var title: String
     var videoID: String?
@@ -88,7 +88,7 @@ struct ClipName {
     }
 }
 
-/// Same match together, in the order the shots were played; matches in the order they were downloaded.
+/// Same video together, in the order its clips were played; videos in the order they were downloaded.
 func matchOrder(_ urls: [URL]) -> [URL] {
     func date(_ u: URL) -> Date {
         (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
@@ -123,9 +123,86 @@ struct Reel {
     var video: AVMutableVideoComposition
     var starts: [Double]     // where each shot begins in the reel
     var duration: Double
+    var directPlayback: Bool
 }
 
 enum Engine {
+    // One asset and one set of track loads per source, even for a hundred cuts.
+    private struct Source {
+        let asset: AVURLAsset
+        let video: AVAssetTrack
+        let audio: AVAssetTrack?
+        let audioRange: CMTimeRange
+        let natural: CGSize
+        let transform: CGAffineTransform
+        let fps: Float
+        let range: CMTimeRange
+
+        init(_ url: URL, title: String) async throws {
+            let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+            self.asset = asset
+            guard let v = try await asset.loadTracks(withMediaType: .video).first else {
+                throw EngineError.noVideo(title)
+            }
+            video = v
+            (natural, transform, fps, range) = try await v.load(.naturalSize, .preferredTransform, .nominalFrameRate, .timeRange)
+            audio = try await asset.loadTracks(withMediaType: .audio).first
+            audioRange = try await audio?.load(.timeRange) ?? .invalid
+        }
+    }
+
+    private static func sources(_ urls: [URL: String]) async throws -> [URL: Source] {
+        try await withThrowingTaskGroup(of: (URL, Source).self) { group in
+            var loaded: [URL: Source] = [:]
+            var pending = urls.makeIterator()
+            func enqueue() {
+                if let (url, title) = pending.next() {
+                    group.addTask {
+                        try Task.checkCancellation()
+                        return (url, try await Source(url, title: title))
+                    }
+                }
+            }
+            for _ in 0..<4 { enqueue() }
+            while let (url, source) = try await group.next() {
+                loaded[url] = source
+                enqueue()
+            }
+            return loaded
+        }
+    }
+
+    struct Locations {
+        var found: [UUID: Resolved] = [:]
+        var safe: Set<UUID> = []
+    }
+
+    static func locations(_ shots: [Shot], copies: URL, checkBackups: Bool) -> Locations {
+        var sizes: [String: Int64] = [:]
+        var originals: [String: URL] = [:]
+        var result = Locations()
+        for shot in shots {
+            let size = sizes[shot.path] ?? fileSize(shot.path) ?? -1
+            sizes[shot.path] = size
+            if size >= 0, size == shot.sourceSize {
+                let url = originals[shot.path] ?? URL(fileURLWithPath: shot.path, isDirectory: false)
+                originals[shot.path] = url
+                result.found[shot.id] = Resolved(url: url, offset: 0)
+                if !checkBackups { continue }
+            }
+            if let copy = shot.copy, copy.covers(shot) {
+                let url = copies.appendingPathComponent(copy.file, isDirectory: false)
+                if FileManager.default.fileExists(atPath: url.path) {
+                    result.safe.insert(shot.id)
+                    if result.found[shot.id] == nil {
+                        result.found[shot.id] = Resolved(url: url, offset: copy.offset)
+                    }
+                }
+            }
+        }
+        return result
+    }
+
     /// The original file if it is still there and unchanged, otherwise the safe copy.
     static func resolve(_ s: Shot, copies: URL) -> Resolved? {
         if let size = fileSize(s.path), size == s.sourceSize {
@@ -140,41 +217,43 @@ enum Engine {
 
     static func makeReel(_ shots: [Shot], copies: URL, settings: ExportSettings = .original) async throws -> Reel {
         guard !shots.isEmpty else { throw EngineError.empty }
-        let places = shots.map { resolve($0, copies: copies) }
+        let locations = locations(shots, copies: copies, checkBackups: false)
+        let places = shots.map { locations.found[$0.id] }
         let missing = zip(shots, places).filter { $0.1 == nil }.map(\.0)
         guard missing.isEmpty else { throw EngineError.missing(Array(Set(missing.map(\.title))).sorted()) }
 
+        let resolved = places.compactMap { $0 }
+        let titles = Dictionary(zip(resolved.map(\.url), shots.map(\.title)), uniquingKeysWith: { first, _ in first })
+        let assets = try await sources(titles)
         let comp = AVMutableComposition()
         let vTrack = comp.addMutableTrack(withMediaType: .video, preferredTrackID: 1)!
         let aTrack = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: 2)!
         let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: vTrack)
-        var assets: [URL: AVURLAsset] = [:]
         var rates: [Int: Double] = [:]
         var starts: [Double] = []
         var cursor = CMTime.zero
         var hasAudio = false
         var shapes: [(title: String, natural: CGSize, transform: CGAffineTransform, at: CMTime)] = []
 
-        for (shot, r) in zip(shots, places.compactMap { $0 }) {
-            let asset = assets[r.url] ?? AVURLAsset(url: r.url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
-            assets[r.url] = asset
-            guard let v = try await asset.loadTracks(withMediaType: .video).first else { throw EngineError.noVideo(shot.title) }
-            let (natural, transform, fps, vRange) = try await v.load(.naturalSize, .preferredTransform, .nominalFrameRate, .timeRange)
+        for (shot, r) in zip(shots, resolved) {
+            try Task.checkCancellation()
+            guard let source = assets[r.url] else { throw EngineError.noVideo(shot.title) }
             let want = CMTimeRange(start: cm(shot.start - r.offset), end: cm(shot.end - r.offset))
-            let range = want.intersection(vRange)
+            let range = want.intersection(source.range)
             guard range.duration > .zero else { throw EngineError.noVideo(shot.title) }
 
             starts.append(cursor.seconds)
-            try vTrack.insertTimeRange(range, of: v, at: cursor)
-            if let a = try await asset.loadTracks(withMediaType: .audio).first {
-                let aRange = range.intersection(try await a.load(.timeRange))
+            try vTrack.insertTimeRange(range, of: source.video, at: cursor)
+            if let a = source.audio {
+                let aRange = range.intersection(source.audioRange)
                 if aRange.duration > .zero {
                     try aTrack.insertTimeRange(aRange, of: a, at: cursor + (aRange.start - range.start))
                     hasAudio = true
                 }
             }
 
-            shapes.append((shot.title, natural, transform, cursor))
+            shapes.append((shot.title, source.natural, source.transform, cursor))
+            let fps = source.fps
             rates[Int((fps > 0 ? fps : 30).rounded()), default: 0] += range.duration.seconds
             cursor = cursor + range.duration
         }
@@ -218,7 +297,8 @@ enum Engine {
         vc.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
         vc.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
         return Reel(needsConversion: Array(Set(odd.map(\.title))).sorted(),
-                    composition: comp, video: vc, starts: starts, duration: cursor.seconds)
+                    composition: comp, video: vc, starts: starts, duration: cursor.seconds,
+                    directPlayback: shapes.allSatisfy { $0.natural == first.natural && $0.transform == first.transform })
     }
 
     /// Writes to a hidden temporary file first, so a failed or cancelled export never leaves half a video.
@@ -283,7 +363,7 @@ enum Engine {
         return Double(r)
     }
 
-    /// Keeps the footage a shot needs. Long matches: just the shot plus a few spare seconds, without
+    /// Keeps the footage a shot needs. Long videos: just the clip plus a few spare seconds, without
     /// re-encoding. Otherwise the whole file (takes no extra space while the original exists).
     static func makeCopy(_ s: Shot, copies: URL) async throws -> SafeCopy? {
         guard fileSize(s.path) == s.sourceSize else { return s.copy }

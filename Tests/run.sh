@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Builds a separate test copy, drives it with real events and prints the results. Usage: Tests/run.sh <empty temp folder>
+# Builds a separate test copy, drives it with real events and prints the results. Usage: Tests/run.sh <empty temp folder> [folder of videos]
 set -e
 cd "$(dirname "$0")/.."
 T="$1"; APP="$T/sve_test.app"
@@ -9,7 +9,7 @@ plutil -replace CFBundleIdentifier -string local.simplevideoeditor.test "$APP/Co
 plutil -replace CFBundleName -string sve_test "$APP/Contents/Info.plist"
 codesign --force -s - "$APP"
 # Work on copies outside Downloads, so macOS has no permission to ask for. (Copies take no extra space on APFS.)
-mkdir -p "$T/videos"; cp -cn ~/Downloads/YouTube/*.mp4 "$T/videos/" 2>/dev/null || true
+mkdir -p "$T/videos"; cp -cn "${2:-$HOME/Downloads/YouTube}"/*.mp4(N) "$T/videos/" || true
 open -n -g --env SIMPLE_VIDEO_EDITOR_HOME="$T/home$RANDOM" --env DRIVE_LOG="$T/log.txt" "$APP" --args -folder "$T/videos"
 # macOS can take a while to check a freshly built app before it starts.
 for i in {1..60}; do [ -f "$T/log.txt" ] && break; sleep 1; done

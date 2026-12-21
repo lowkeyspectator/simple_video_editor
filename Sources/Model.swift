@@ -5,9 +5,14 @@ import SwiftUI
 
 struct Video: Identifiable, Equatable {
     var url: URL
-    var name: ClipName { ClipName(url) }
+    let name: ClipName
     var modified: Date
     var id: String { url.path }
+    init(url: URL, modified: Date) {
+        self.url = url
+        self.name = ClipName(url)
+        self.modified = modified
+    }
     static func == (a: Video, b: Video) -> Bool { a.url == b.url && a.modified == b.modified }
 }
 
@@ -24,16 +29,32 @@ private struct Project: Codable { var shots: [Shot] }
 @MainActor final class Model: ObservableObject {
     @Published var videos: [Video] = []
     @Published var folder: URL { didSet { UserDefaults.standard.set(folder.path, forKey: "folder"); refresh() } }
-    @Published private(set) var shots: [Shot] = [] { didSet { locate() } }
+    @Published private(set) var shots: [Shot] = [] {
+        didSet {
+            usage = shots.reduce(into: [:]) { $0[$1.path, default: 0] += 1 }
+            locate()
+        }
+    }
+    private var usage: [String: Int] = [:]
     /// Where each shot's footage is; missing shots aren't in here. Looked up once, not on every redraw.
-    private(set) var located: [UUID: Resolved] = [:]
+    @Published private(set) var located: [UUID: Resolved] = [:]
+    @Published private(set) var scanning = true
     /// The shot on screen while the whole reel plays.
     @Published private(set) var playingShot: Int?
     /// Shots whose footage hasn't been copied yet.
     @Published private(set) var securing: Set<UUID> = []
     @Published private(set) var showing: Showing = .nothing
     @Published private(set) var duration = 0.0
-    @Published var selection: ClosedRange<Double>?
+    // Drag samples belong to the trim overlay, not every view observing Model.
+    let trim = CurrentValueSubject<ClosedRange<Double>?, Never>(nil)
+    var selection: ClosedRange<Double>? {
+        get { trim.value }
+        set {
+            objectWillChange.send()
+            trim.send(newValue)
+        }
+    }
+    private(set) var currentURL: URL?
     @Published var rate: Float = 1
     /// How far the side buttons and arrow keys move, in seconds.
     @Published var jump: Double = Model.jumps.first { $0 == UserDefaults.standard.double(forKey: "jump") } ?? 0.25 {
@@ -60,10 +81,22 @@ private struct Project: Codable { var shots: [Shot] }
     private var fps = 30.0
     private var scrollLeft = 0.0
     private var loadToken = 0
-    private var stopAt: Double?
+    private var stopAt: Double? {
+        didSet {
+            if stopAt != oldValue {
+                player.currentItem?.forwardPlaybackEndTime = stopAt.map {
+                    CMTime(seconds: $0, preferredTimescale: 60000)
+                } ?? .invalid
+            }
+        }
+    }
     private var seekTarget: Double?
     private var seekSlack = 0.0
     private var clockToken: Any?
+    private var loading: Task<Void, Never>?
+    private var locating: Task<Void, Never>?
+    private var checkingCopies = false
+    private var refreshing: Task<Void, Never>?
     private var seeking = false
     private var exportTask: Task<Void, Never>?
     private var preparingExport = false
@@ -84,14 +117,23 @@ private struct Project: Codable { var shots: [Shot] }
         refresh()
         if shots.isEmpty { findExistingReel() }
 
-        clockToken = player.addPeriodicTimeObserver(forInterval: cm(1.0 / 30), queue: .main) { [weak self] t in
-            MainActor.assumeIsolated { self?.tick(t.seconds) }
-        }
+        observeClock()
         player.publisher(for: \.timeControlStatus).receive(on: RunLoop.main).sink { [weak self] s in
-            self?.head.playing = s != .paused
+            guard let self, self.head.playing != (s != .paused) else { return }
+            self.head.playing = s != .paused
+            if s == .paused { self.tick(self.player.currentTime().seconds) }
         }.store(in: &bag)
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }.store(in: &bag)
+    }
+
+    private func observeClock() {
+        if let clockToken { player.removeTimeObserver(clockToken) }
+        // AVPlayer specifies this in media time. Keep slow-motion controls responsive.
+        let interval = cm(Double(min(1, rate)) / 16)
+        clockToken = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] t in
+            MainActor.assumeIsolated { self?.tick(t.seconds) }
+        }
     }
 
     // MARK: Saving
@@ -100,8 +142,8 @@ private struct Project: Codable { var shots: [Shot] }
         let fm = FileManager.default
         guard fm.fileExists(atPath: file.path) else { return }
         do {
-            shots = try JSONDecoder().decode(Project.self, from: Data(contentsOf: file)).shots
-            // Clear out copies that no shot uses any more.
+            let data = try Data(contentsOf: file)
+            shots = try JSONDecoder().decode(Project.self, from: data).shots
             let backup = home.appendingPathComponent("highlights-backup.json")
             for s in shots { if let c = s.copy { made[s.id] = [c] } }
             // Keep whatever the list or its backup still refers to.
@@ -114,14 +156,12 @@ private struct Project: Codable { var shots: [Shot] }
                 }
             }
             // The list as it was when the app opened, in case something goes wrong later.
-            if !shots.isEmpty { try? Data(contentsOf: file).write(to: backup, options: .atomic) }
+            if !shots.isEmpty { try? data.write(to: backup, options: .atomic) }
         } catch {
             let aside = home.appendingPathComponent("highlights-unreadable-\(Int(Date().timeIntervalSince1970)).json")
             try? fm.moveItem(at: file, to: aside)
             self.error = "Your saved highlights list couldn't be read. It was kept as \(aside.lastPathComponent) and a new list was started."
         }
-        locate()
-        for s in shots where !isSafe(s) { protect(s.id) }
     }
 
     private func save() {
@@ -133,26 +173,30 @@ private struct Project: Codable { var shots: [Shot] }
     }
 
     private func locate() {
-        var sizes: [String: Int64] = [:]
-        var found: [UUID: Resolved] = [:]
-        for s in shots {
-            let size = sizes[s.path] ?? fileSize(s.path) ?? -1
-            sizes[s.path] = size
-            found[s.id] = size == s.sourceSize ? Resolved(url: URL(fileURLWithPath: s.path), offset: 0) : Engine.resolve(s, copies: copies)
+        locating?.cancel()
+        let list = shots, directory = copies
+        checkingCopies = !list.isEmpty
+        locating = Task {
+            guard !Task.isCancelled else { return }
+            let result = await Task.detached(priority: .utility) {
+                Engine.locations(list, copies: directory, checkBackups: true)
+            }.value
+            guard !Task.isCancelled else { return }
+            checkingCopies = false
+            if located != result.found { located = result.found }
+            for s in list where !result.safe.contains(s.id) && !securing.contains(s.id) && result.found[s.id] != nil {
+                protect(s.id)
+            }
         }
-        located = found
-    }
-
-    private func isSafe(_ s: Shot) -> Bool {
-        guard let c = s.copy, c.covers(s) else { return false }
-        return FileManager.default.fileExists(atPath: copies.appendingPathComponent(c.file).path)
     }
 
     /// Waits up to ten seconds for unfinished copies.
     func finishSecuring() async -> Bool {
-        for _ in 0..<100 where !securing.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
-        return securing.isEmpty
+        for _ in 0..<100 where hasPendingCopies { try? await Task.sleep(for: .milliseconds(100)) }
+        return !hasPendingCopies
     }
+
+    var hasPendingCopies: Bool { checkingCopies || !securing.isEmpty }
 
     /// Keep our own copy of the footage so the download can be deleted later.
     private func protect(_ id: UUID) {
@@ -164,11 +208,18 @@ private struct Project: Codable { var shots: [Shot] }
             try? await Task.sleep(for: .milliseconds(400))
             await previous?.value
             guard !Task.isCancelled, let s = shots.first(where: { $0.id == id }) else { return }
-            if isSafe(s) { return }
             do {
-                let copy = try await Task.detached { try await Engine.makeCopy(s, copies: copies) }.value
+                let copy = try await Task.detached { () -> SafeCopy? in
+                    if let copy = s.copy, copy.covers(s),
+                       FileManager.default.fileExists(atPath: copies.appendingPathComponent(copy.file).path) {
+                        return copy
+                    }
+                    return try await Engine.makeCopy(s, copies: copies)
+                }.value
                 guard !Task.isCancelled, let i = shots.firstIndex(where: { $0.id == id }) else { return }
-                if let copy { made[id, default: []].append(copy) }
+                guard let copy else { return }
+                if copy == s.copy { return }
+                made[id, default: []].append(copy)
                 shots[i].copy = copy
                 save()
             } catch { self.error = "Couldn't keep a safe copy of “\(s.title)”. Don't delete the original video. (\(error.localizedDescription))" }
@@ -189,32 +240,35 @@ private struct Project: Codable { var shots: [Shot] }
         guard let last = undoStack.popLast() else { return }
         shots = last.map { s in
             var s = s
-            if !isSafe(s), let c = made[s.id]?.last(where: { $0.covers(s) }) { s.copy = c }
+            if s.copy?.covers(s) != true, let c = made[s.id]?.last(where: { $0.covers(s) }) { s.copy = c }
             return s
         }
         toast = nil
         save()
-        for s in shots where !isSafe(s) { protect(s.id) }
+        for s in shots where s.copy?.covers(s) != true { protect(s.id) }
         if case .shot(let id) = showing {
             if let s = shots.first(where: { $0.id == id }) { selection = (s.start - offset)...(s.end - offset) } else { show(.nothing) }
         } else if showing == .reel { show(.nothing) }
     }
 
-    // MARK: Match videos
+    // MARK: Videos
 
     nonisolated static let types: Set<String> = ["mp4", "mov", "m4v"]
 
     /// Reads the folder in the background: macOS may first ask for permission, and the window shouldn't wait for that.
     func refresh() {
+        refreshing?.cancel()
         let folder = folder
-        Task.detached(priority: .userInitiated) {
+        refreshing = Task.detached(priority: .userInitiated) {
             let keys: [URLResourceKey] = [.contentModificationDateKey]
             let found = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys, options: .skipsHiddenFiles)) ?? []
             let list = found.filter { Self.types.contains($0.pathExtension.lowercased()) }
                 .map { Video(url: $0, modified: (try? $0.resourceValues(forKeys: Set(keys)))?.contentModificationDate ?? .distantPast) }
                 .sorted { $0.modified > $1.modified }
             await MainActor.run {
-                guard folder == self.folder, list != self.videos else { return }
+                guard !Task.isCancelled, folder == self.folder else { return }
+                if self.scanning { self.scanning = false }
+                guard list != self.videos else { return }
                 self.videos = list
                 if !self.shots.isEmpty { self.locate() }
             }
@@ -240,12 +294,13 @@ private struct Project: Codable { var shots: [Shot] }
         }
     }
 
-    func usedCount(_ url: URL) -> Int { shots.filter { $0.path == url.path }.count }
+    func usedCount(_ url: URL) -> Int { usage[url.path] ?? 0 }
 
     // MARK: Showing and playing
 
     func show(_ what: Showing, at time: Double? = nil, play: Bool = false, returning: Bool = false) {
         loadToken += 1
+        loading?.cancel()
         let token = loadToken
         if justAdded != nil { toast = nil; justAdded = nil }    // it points at the strip on the screen being left
         if case .video(let u) = showing, duration > 0 { match = (u, head.time, selection) }
@@ -253,7 +308,7 @@ private struct Project: Codable { var shots: [Shot] }
         stopAt = nil; seekTarget = nil; seeking = false
         showing = what
         stripSpan = 30; scrollLeft = 0
-        selection = nil; duration = 0; offset = 0; reelStarts = []
+        selection = nil; duration = 0; offset = 0; reelStarts = []; currentURL = nil
         head.time = 0
         playingShot = nil
         player.replaceCurrentItem(with: nil)
@@ -261,33 +316,37 @@ private struct Project: Codable { var shots: [Shot] }
         switch what {
         case .nothing: return
         case .video(let url):
-            Task {
+            loading = Task {
                 do {
-                    let d = try await Engine.videoDuration(url), f = await Engine.frameRate(url)
+                    let (asset, d, f) = try await Self.open(url)
                     guard token == loadToken else { return }
+                    currentURL = url
                     duration = d; fps = f
                     selection = returning ? match?.selection : d <= 60 ? 0...d : nil
                     fitStrip()
-                    start(AVPlayerItem(url: url), at: time ?? 0, play: play)
+                    start(AVPlayerItem(asset: asset), at: time ?? 0, play: play)
                 } catch { if token == loadToken { fail(error) } }
             }
         case .shot(let id):
             guard let s = shots.first(where: { $0.id == id }) else { return }
-            guard let r = Engine.resolve(s, copies: copies) else { return fail(EngineError.missing([s.title])) }
-            Task {
+            loading = Task { [copies] in
                 do {
-                    let d = try await Engine.videoDuration(r.url), f = await Engine.frameRate(r.url)
+                    guard let r = await Task.detached(operation: { Engine.resolve(s, copies: copies) }).value else {
+                        throw EngineError.missing([s.title])
+                    }
+                    let (asset, d, f) = try await Self.open(r.url)
                     guard token == loadToken else { return }
+                    currentURL = r.url
                     offset = r.offset
                     duration = d; fps = f
                     selection = max(0, s.start - offset)...min(d, s.end - offset)
                     fitStrip()
-                    start(AVPlayerItem(url: r.url), at: time ?? s.start - offset, play: play)
+                    start(AVPlayerItem(asset: asset), at: time ?? s.start - offset, play: play)
                 } catch { if token == loadToken { fail(error) } }
             }
         case .reel:
             let list = shots
-            Task {
+            loading = Task {
                 do {
                     let reel = try await Engine.makeReel(list, copies: copies)
                     guard token == loadToken else { return }
@@ -295,11 +354,20 @@ private struct Project: Codable { var shots: [Shot] }
                     fps = 1 / reel.video.frameDuration.seconds
                     reelStarts = reel.starts
                     let item = AVPlayerItem(asset: reel.composition)
-                    item.videoComposition = reel.video
+                    if !reel.directPlayback { item.videoComposition = reel.video }
                     start(item, at: time ?? 0, play: play)
                 } catch { if token == loadToken { close(); fail(error) } }
             }
         }
+    }
+
+    private nonisolated static func open(_ url: URL) async throws -> (AVURLAsset, Double, Double) {
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else {
+            throw EngineError.noVideo(url.lastPathComponent)
+        }
+        let (range, rate) = try await track.load(.timeRange, .nominalFrameRate)
+        return (asset, range.end.seconds, rate > 0 ? Double(rate) : 30)
     }
 
     private func fail(_ e: Error) { error = e.localizedDescription }
@@ -307,18 +375,27 @@ private struct Project: Codable { var shots: [Shot] }
     private func start(_ item: AVPlayerItem, at t: Double, play: Bool) {
         item.audioTimePitchAlgorithm = .timeDomain
         player.replaceCurrentItem(with: item)
-        seek(t)
+        if t > 0 { seek(t) } else { tick(0) }
         if play { player.playImmediately(atRate: rate) }
     }
 
     private func tick(_ t: Double) {
-        guard !seeking, duration > 0 else { return }
-        head.time = min(max(0, t), duration)
+        guard !seeking, duration > 0, t.isFinite else { return }
+        let time = min(max(0, t), duration)
+        if head.time != time { head.time = time }
         if !reelStarts.isEmpty {
             let i = reelStarts.lastIndex { $0 <= t + 0.01 }
             if i != playingShot { playingShot = i }
         }
-        if let s = stopAt, t >= s { stopAt = nil; player.pause(); seek(s) }
+        if let s = stopAt, t >= s - 0.0001 { stopAt = nil; player.pause(); seek(s) }
+    }
+
+    // UI samples run slower than the video. Edits use the presented time,
+    // or the requested frame while an exact seek is still in flight.
+    private var editTime: Double {
+        guard head.playing, !seeking else { return head.time }
+        let time = player.currentTime().seconds
+        return time.isFinite ? min(duration, max(0, time)) : head.time
     }
 
     func togglePlay() {
@@ -329,7 +406,12 @@ private struct Project: Codable { var shots: [Shot] }
         }
     }
 
-    func setRate(_ r: Float) { rate = r; if head.playing { player.rate = r } }
+    func setRate(_ r: Float) {
+        guard rate != r else { return }
+        rate = r
+        observeClock()
+        if head.playing { player.rate = r }
+    }
 
     /// Frame-exact; while dragging, only the latest position is chased so it stays smooth.
     func seek(_ t: Double, slack: Double = 0) {
@@ -353,7 +435,7 @@ private struct Project: Codable { var shots: [Shot] }
         }
     }
 
-    /// Dragging along the whole match: close enough while moving, exact when let go.
+    /// Dragging along the whole video: close enough while moving, exact when let go.
     func scrub(to t: Double, slack: Double) { stopAt = nil; seek(t, slack: slack) }
 
     func skip(_ d: Double) { stopAt = nil; seek(head.time + d) }
@@ -408,11 +490,15 @@ private struct Project: Codable { var shots: [Shot] }
 
     // MARK: Choosing the shot
 
-    static let usual = 8.0
+    /// How much one click adds. Changeable, because what counts as a moment depends on the footage.
+    @Published var quick: Double = Model.quickLengths.first { $0 == UserDefaults.standard.double(forKey: "quick") } ?? 8 {
+        didSet { UserDefaults.standard.set(quick, forKey: "quick") }
+    }
+    nonisolated static let quickLengths: [Double] = [3, 5, 8, 10, 15, 20, 30, 60]
     private var match: (url: URL, time: Double, selection: ClosedRange<Double>?)?    // where to come back to after looking at a shot
     var isVideo: Bool { if case .video = showing { return true }; return false }
 
-    /// Leaves a shot or the reel and goes back to the same moment in the match, with any unfinished selection.
+    /// Leaves a shot or the reel and goes back to the same moment in the video, with any unfinished selection.
     func close() {
         if let match { show(.video(match.url), at: match.time, returning: true) } else { show(.nothing) }
     }
@@ -436,26 +522,27 @@ private struct Project: Codable { var shots: [Shot] }
 
     func markStart() {
         guard canMark else { return }
-        let t = head.time
-        let end = selection.map { $0.upperBound > t + 0.1 ? $0.upperBound : t + Self.usual } ?? t + Self.usual
+        let t = editTime
+        let end = selection.map { $0.upperBound > t + 0.1 ? $0.upperBound : t + quick } ?? t + quick
         setSelection(t, end)
         keepEdgesInView()
     }
 
     func markEnd() {
         guard canMark else { return }
-        let t = head.time
-        let from = selection.map { $0.lowerBound < t - 0.1 ? $0.lowerBound : t - Self.usual } ?? t - Self.usual
+        let t = editTime
+        let from = selection.map { $0.lowerBound < t - 0.1 ? $0.lowerBound : t - quick } ?? t - quick
         setSelection(from, t)
         keepEdgesInView()
     }
 
     var canGrab: Bool { canMark && editing == nil && selection == nil && head.time >= 1 }
 
-    /// One click: adds the last eight seconds and lets the match carry on.
+    /// One click: adds the last few seconds and lets the video carry on.
     func grab() {
         guard canGrab else { return }
-        selection = clamp(head.time - Self.usual, head.time)
+        let end = editTime
+        selection = clamp(end - quick, end)
         addSelection()
     }
 
@@ -467,7 +554,11 @@ private struct Project: Codable { var shots: [Shot] }
     }
 
     /// While a handle is being dragged: shown at once, saved when it is let go.
-    func previewSelection(_ a: Double, _ b: Double) { selection = clamp(a, b) }
+    func previewSelection(_ a: Double, _ b: Double) {
+        let range = clamp(a, b)
+        if selection == nil { selection = range }
+        else if selection != range { trim.send(range) }
+    }
 
     func setSelection(_ a: Double, _ b: Double) {
         let r = clamp(a, b), lo = r.lowerBound, hi = r.upperBound
@@ -493,7 +584,7 @@ private struct Project: Codable { var shots: [Shot] }
         protect(s.id)
         selection = nil
         justAdded = s.id
-        say("Shot \(shots.count) added. Click it below to trim it, or press ⌘Z to undo.", for: 4)
+        say("Clip \(shots.count) added", for: 3)
     }
 
     func addWhole(_ urls: [URL], at index: Int? = nil) {
@@ -535,8 +626,8 @@ private struct Project: Codable { var shots: [Shot] }
     /// Cuts the shot in two at the playhead, e.g. to drop something from the middle of the old reel.
     func split() {
         guard let s = editing, let i = shots.firstIndex(of: s) else { return }
-        let t = head.time + offset
-        guard t > s.start + 0.1, t < s.end - 0.1 else { return say("Move the playhead inside the shot first") }
+        let t = editTime + offset
+        guard t > s.start + 0.1, t < s.end - 0.1 else { return say("Move the playhead inside the clip first") }
         var a = s, b = s
         a.end = t; b.id = UUID(); b.start = t
         var list = shots
@@ -659,7 +750,7 @@ struct ExportOptions: View {
     private var why: String? {
         guard let first = choice.mismatched.first else { return nil }
         let more = choice.mismatched.count - 1
-        return "Original quality isn't available because “\(first)”\(more > 0 ? " and \(more) more" : "") \(more > 0 ? "are" : "is") a different shape or rotation from your first shot."
+        return "Original quality isn't available because “\(first)”\(more > 0 ? " and \(more) more" : "") \(more > 0 ? "are" : "is") a different shape or rotation from your first clip."
     }
 
     private var note: String {

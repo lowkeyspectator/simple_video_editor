@@ -24,7 +24,7 @@ import SwiftUI
         guard !m.videos.isEmpty else { ok("Match videos are listed", false); lines.append("DONE"); ok("stopped", false); return }
         await wait(1)
         let w = NSApp.windows.first { $0.canBecomeMain && !($0 is NSPanel) }!
-        let long = m.videos.first { $0.url.path.contains("Toons") }!.url
+        let long = m.videos.first { $0.url.path.contains("Long") }!.url
         m.show(.video(long)); await wait(1.5)
         m.seek(360); await wait()
         var t = m.head.time
@@ -116,7 +116,7 @@ import SwiftUI
         m.show(.video(long)); await wait(1.2); m.seek(700); await wait(); m.grab(); m.seek(800); await wait(0.1); m.grab(); await wait(2)
         m.undo(); let a = m.shots.last!; ok("Undo keeps footage that was already secured", a.copy?.covers(a) == true && near(a.start, 692), a.copy as Any)
         m.undo(); m.show(.nothing)
-        let clips = m.videos.map(\.url).filter { $0.path.contains("Dec") }.prefix(3)
+        let clips = m.videos.map(\.url).filter { $0.path.contains("Short") }.prefix(3)
         m.addWhole(Array(clips)); await wait(2)
         await key("e", pause: 1.2); ok("E plays the ending", m.showing == .reel && m.head.playing && m.head.time >= m.total - m.shots.last!.duration - 3.1, "\(m.head.time) of \(m.total)")
         let i0 = m.playingShot; m.seek(m.total - 0.5); await wait(0.5); ok("Playing shot is highlighted", i0 != nil && m.playingShot == m.shots.count - 1, m.playingShot as Any)
