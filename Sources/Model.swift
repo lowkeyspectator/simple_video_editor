@@ -62,8 +62,11 @@ private struct Project: Codable { var shots: [Shot] }
     private var loadToken = 0
     private var stopAt: Double?
     private var seekTarget: Double?
+    private var seekSlack = 0.0
+    private var clockToken: Any?
     private var seeking = false
     private var exportTask: Task<Void, Never>?
+    private var preparingExport = false
     private var copyTasks: [UUID: Task<Void, Never>] = [:]
     private var copyQueue: Task<Void, Never>?       // one copy at a time
     private var made: [UUID: [SafeCopy]] = [:]      // every copy made so far, so undo can find them again
@@ -81,7 +84,7 @@ private struct Project: Codable { var shots: [Shot] }
         refresh()
         if shots.isEmpty { findExistingReel() }
 
-        player.addPeriodicTimeObserver(forInterval: cm(1.0 / 30), queue: .main) { [weak self] t in
+        clockToken = player.addPeriodicTimeObserver(forInterval: cm(1.0 / 30), queue: .main) { [weak self] t in
             MainActor.assumeIsolated { self?.tick(t.seconds) }
         }
         player.publisher(for: \.timeControlStatus).receive(on: RunLoop.main).sink { [weak self] s in
@@ -244,6 +247,7 @@ private struct Project: Codable { var shots: [Shot] }
     func show(_ what: Showing, at time: Double? = nil, play: Bool = false, returning: Bool = false) {
         loadToken += 1
         let token = loadToken
+        if justAdded != nil { toast = nil; justAdded = nil }    // it points at the strip on the screen being left
         if case .video(let u) = showing, duration > 0 { match = (u, head.time, selection) }
         player.pause()
         stopAt = nil; seekTarget = nil; seeking = false
@@ -328,11 +332,11 @@ private struct Project: Codable { var shots: [Shot] }
     func setRate(_ r: Float) { rate = r; if head.playing { player.rate = r } }
 
     /// Frame-exact; while dragging, only the latest position is chased so it stays smooth.
-    func seek(_ t: Double) {
+    func seek(_ t: Double, slack: Double = 0) {
         guard player.currentItem != nil else { return }
         let t = min(max(0, t), max(0, duration - 1 / fps))
         head.time = t
-        seekTarget = t
+        seekTarget = t; seekSlack = slack
         chase()
     }
 
@@ -340,7 +344,7 @@ private struct Project: Codable { var shots: [Shot] }
         guard !seeking, let t = seekTarget else { return }
         seekTarget = nil; seeking = true
         let token = loadToken
-        player.seek(to: CMTime(seconds: t + 0.0005, preferredTimescale: 60000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+        player.seek(to: CMTime(seconds: t + 0.0005, preferredTimescale: 60000), toleranceBefore: cm(seekSlack), toleranceAfter: cm(seekSlack)) { [weak self] _ in
             Task { @MainActor in
                 guard let self, token == self.loadToken else { return }
                 self.seeking = false
@@ -348,6 +352,9 @@ private struct Project: Codable { var shots: [Shot] }
             }
         }
     }
+
+    /// Dragging along the whole match: close enough while moving, exact when let go.
+    func scrub(to t: Double, slack: Double) { stopAt = nil; seek(t, slack: slack) }
 
     func skip(_ d: Double) { stopAt = nil; seek(head.time + d) }
 
@@ -415,17 +422,24 @@ private struct Project: Codable { var shots: [Shot] }
     /// A close-up that leaves some room around the shot.
     private func fitStrip() {
         guard let s = selection else { return }
-        stripSpan = min(30, max(10, (s.upperBound - s.lowerBound) * 1.8))
+        let d = s.upperBound - s.lowerBound
+        stripSpan = max(10, min(d * 1.8, max(30, d * 1.2)))
     }
 
     var editing: Shot? { if case .shot(let id) = showing { return shots.first { $0.id == id } }; return nil }
     private var canMark: Bool { duration > 0 && showing != .reel && showing != .nothing }
+
+    /// Not used while dragging, so zooming in on one edge stays possible.
+    private func keepEdgesInView() {
+        if let s = selection, s.upperBound - s.lowerBound > min(stripSpan, duration) { fitStrip() }
+    }
 
     func markStart() {
         guard canMark else { return }
         let t = head.time
         let end = selection.map { $0.upperBound > t + 0.1 ? $0.upperBound : t + Self.usual } ?? t + Self.usual
         setSelection(t, end)
+        keepEdgesInView()
     }
 
     func markEnd() {
@@ -433,6 +447,7 @@ private struct Project: Codable { var shots: [Shot] }
         let t = head.time
         let from = selection.map { $0.lowerBound < t - 0.1 ? $0.lowerBound : t - Self.usual } ?? t - Self.usual
         setSelection(from, t)
+        keepEdgesInView()
     }
 
     var canGrab: Bool { canMark && editing == nil && selection == nil && head.time >= 1 }
@@ -542,14 +557,24 @@ private struct Project: Codable { var shots: [Shot] }
     var total: Double { shots.reduce(0) { $0 + $1.duration } }
 
     func export() {
-        guard !shots.isEmpty, exportProgress == nil else { return }
+        guard !shots.isEmpty, exportProgress == nil, !preparingExport else { return }
+        preparingExport = true
+        Task {
+            defer { preparingExport = false }
+            // What the footage is decides which qualities make sense to offer.
+            do { chooseExport(try await Engine.makeReel(shots, copies: copies)) } catch { fail(error) }
+        }
+    }
+
+    private func chooseExport(_ reel: Reel) {
         let panel = NSSavePanel()
         panel.title = "Export highlights"
         panel.nameFieldStringValue = "Highlights \(Date().formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())).mp4"
         panel.allowedContentTypes = [.mpeg4Movie]
         panel.directoryURL = home.deletingLastPathComponent()   // Movies
-        let choice = ExportChoice()
-        let accessory = NSHostingView(rootView: ExportOptions(choice: choice))
+        let choice = ExportChoice(mismatched: reel.needsConversion)
+        let accessory = NSHostingView(rootView: ExportOptions(choice: choice, tallest: Int(reel.video.renderSize.height),
+                                                              usual: Int(reel.video.frameDuration.timescale)))
         accessory.frame.size = accessory.fittingSize
         panel.accessoryView = accessory
         guard panel.runModal() == .OK, let dest = panel.url else { return }
@@ -559,10 +584,10 @@ private struct Project: Codable { var shots: [Shot] }
         }
         player.pause()
         exportProgress = 0
-        let list = shots, copies = copies, kind = choice.kind
+        let list = shots, copies = copies, settings = choice.settings
         exportTask = Task {
             do {
-                try await Engine.export(list, copies: copies, to: dest, kind: kind) { p in
+                try await Engine.export(list, copies: copies, to: dest, settings: settings) { p in
                     Task { @MainActor in if self.exportProgress != nil { self.exportProgress = p } }
                 }
                 NSWorkspace.shared.activateFileViewerSelecting([dest])
@@ -583,20 +608,69 @@ private struct Project: Codable { var shots: [Shot] }
     func cancelExport() { exportTask?.cancel() }
 }
 
-final class ExportChoice: ObservableObject { @Published var kind = ExportKind.original }
+final class ExportChoice: ObservableObject {
+    @Published var height: Int      // 0 is the original
+    @Published var fps = 0          // 0 is the footage's own
+    let mismatched: [String]        // clips that can't be joined untouched, so the original isn't offered
+    init(mismatched: [String] = []) {
+        self.mismatched = mismatched
+        height = mismatched.isEmpty ? 0 : 1080
+    }
+    var settings: ExportSettings { height == 0 ? .original : ExportSettings(height: height, fps: fps == 0 ? nil : fps) }
+}
 
 struct ExportOptions: View {
     @ObservedObject var choice: ExportChoice
+    let tallest: Int    // the footage's picture height and frame rate
+    let usual: Int
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Picker("", selection: $choice.kind) {
-                Text("Original quality").tag(ExportKind.original)
-                Text("Sharing version").tag(ExportKind.sharing)
-            }.pickerStyle(.radioGroup).horizontalRadioGroupLayout().labelsHidden()
-            Text(choice.kind == .original
-                 ? "Copies the original video and sound untouched. Takes seconds. Plays on this Mac, but other devices, apps and websites may not play a mix of formats."
-                 : "Re-encodes everything into one format for YouTube, WhatsApp and other devices. Takes longer and loses a little quality.")
-                .font(.callout).foregroundStyle(.secondary).frame(width: 420, height: 50, alignment: .topLeading)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 20) {
+                Picker("Quality", selection: $choice.height) {
+                    if choice.mismatched.isEmpty {
+                        Text("Original (no quality loss)").tag(0)
+                        Divider()
+                    }
+                    ForEach(ExportSettings.heights.filter { $0 <= tallest }, id: \.self) { Text(name($0)).tag($0) }
+                }.fixedSize()
+                Picker("Frame rate", selection: choice.height == 0 ? .constant(0) : $choice.fps) {
+                    Text("Automatic (\(usual) fps)").tag(0)
+                    Divider()
+                    ForEach(ExportSettings.rates, id: \.self) { Text("\($0) fps").tag($0) }
+                }.fixedSize().disabled(choice.height == 0)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(note).foregroundStyle(.secondary)
+                if let why { Text(why).foregroundStyle(.secondary).lineLimit(3) }
+            }.font(.callout).frame(width: 500, height: choice.mismatched.isEmpty ? 50 : 86, alignment: .topLeading)
         }.padding(14)
+    }
+
+    private func name(_ h: Int) -> String {
+        switch h {
+        case 2160: return "4K"
+        case 720: return "720p (smaller file)"
+        case 480: return "480p (smallest file)"
+        default: return "\(h)p"
+        }
+    }
+
+    private var why: String? {
+        guard let first = choice.mismatched.first else { return nil }
+        let more = choice.mismatched.count - 1
+        return "Original quality isn't available because “\(first)”\(more > 0 ? " and \(more) more" : "") \(more > 0 ? "are" : "is") a different shape or rotation from your first shot."
+    }
+
+    private var note: String {
+        if choice.height == 0 {
+            return "Fastest, and keeps your exact video and sound. Some phones and apps may not play it. To share it or change the frame rate, choose another quality."
+        }
+        if choice.fps > usual {
+            return "Your footage is \(usual) fps, so \(choice.fps) fps repeats frames. It won't look any smoother."
+        }
+        let size = choice.height <= 720 ? "Smaller file, easier to share, but less sharp than the original."
+            : "Easy to share, and loses only a little quality. The file can be bigger than the original."
+        return size + (choice.fps != 0 && choice.fps < usual ? " Motion will look less smooth at \(choice.fps) fps." : "")
     }
 }

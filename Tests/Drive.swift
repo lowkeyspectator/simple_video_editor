@@ -11,7 +11,7 @@ import SwiftUI
     }
     func wait(_ s: Double = 0.25) async { try? await Task.sleep(for: .seconds(s)) }
     func key(_ c: String, _ code: UInt16 = 0, _ f: NSEvent.ModifierFlags = [], pause: Double = 0.25) async {
-        let w = NSApp.windows.first { $0.title == "simple_video_editor" }!
+        let w = NSApp.windows.first { $0.canBecomeMain && !($0 is NSPanel) }!
         for t in [NSEvent.EventType.keyDown, .keyUp] {
             NSApp.postEvent(NSEvent.keyEvent(with: t, location: .zero, modifierFlags: f, timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: w.windowNumber, context: nil, characters: c, charactersIgnoringModifiers: c, isARepeat: false, keyCode: code)!, atStart: false)
@@ -23,7 +23,7 @@ import SwiftUI
         for _ in 0..<40 where m.videos.isEmpty { await wait() }
         guard !m.videos.isEmpty else { ok("Match videos are listed", false); lines.append("DONE"); ok("stopped", false); return }
         await wait(1)
-        let w = NSApp.windows.first { $0.title == "simple_video_editor" }!
+        let w = NSApp.windows.first { $0.canBecomeMain && !($0 is NSPanel) }!
         let long = m.videos.first { $0.url.path.contains("Toons") }!.url
         m.show(.video(long)); await wait(1.5)
         m.seek(360); await wait()
@@ -123,6 +123,11 @@ import SwiftUI
         m.show(.shot(m.shots[1].id)); await wait(0.8); let u = m.shots
         for i in 1...20 { m.previewSelection(Double(i) * 0.05, 9) }
         ok("Dragging a handle doesn't save yet", m.shots == u); m.setSelection(1, 9); ok("Letting go saves once", near(m.shots[1].start, 1, 0.001) && near(m.shots[1].end, 9, 0.001)); m.undo(); ok("One undo restores the trim", m.shots == u); m.show(.nothing)
+        m.show(.video(long)); await wait(1); m.seek(400); await wait(); m.markStart(); m.seek(490); await wait(); m.markEnd()
+        ok("Both edges of a 90 s selection fit", m.selection.map { near($0.upperBound - $0.lowerBound, 90, 0.05) && m.stripSpan > 90 } ?? false, m.stripSpan)
+        m.selection = nil; m.show(.nothing)
+        ok("Export starts at Original", ExportChoice().settings == .original)
+        ok("Export starts at 1080p when clips don't match", ExportChoice(mismatched: ["x"]).settings == ExportSettings(height: 1080))
         lines.append("DONE"); ok("ready for drag test", m.shots.count == 4, m.shots.count)
     }
 }

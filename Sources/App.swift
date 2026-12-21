@@ -80,7 +80,6 @@ final class Delegate: NSObject, NSApplicationDelegate {
         Window("simple_video_editor", id: "main") {
             ContentView().environmentObject(model)
                 .frame(minWidth: 900, minHeight: 680)
-                .preferredColorScheme(.dark)
                 .onAppear {
                     delegate.model = model
                     // Back and forward buttons on the side of a mouse.
@@ -104,6 +103,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 }
         }
         .defaultSize(width: 1280, height: 860)
+        .windowToolbarStyle(.unified)
         .commands {
             // Lists every shortcut. The single keys are handled in Model.key, before the menu sees them.
             CommandMenu("Shot") {

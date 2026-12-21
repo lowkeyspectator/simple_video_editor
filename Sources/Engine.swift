@@ -103,9 +103,18 @@ func matchOrder(_ urls: [URL]) -> [URL] {
     }.map(\.url)
 }
 
-enum ExportKind: Int, CaseIterable {
-    case original   // copies the original video and audio data, nothing is re-encoded
-    case sharing    // one re-encoded format throughout, for apps that can't play mixed formats
+struct ExportSettings: Equatable {
+    var height: Int?    // nil copies the original video and audio data; otherwise re-encoded at this picture height
+    var fps: Int?       // nil keeps the footage's own frame rate; only possible to change when re-encoding
+    var isOriginal: Bool { height == nil }
+    static let original = ExportSettings()
+    /// Megabits a second for the small sizes. Without a limit they can come out bigger than the original.
+    func limit(at rate: Double) -> Double? {
+        guard let height, height <= 720 else { return nil }
+        return height <= 480 ? (rate > 30 ? 2 : 1.5) : (rate > 30 ? 5 : 3.5)
+    }
+    static let heights = [2160, 1440, 1080, 720, 480]
+    static let rates = [24, 25, 30, 50, 60]
 }
 
 struct Reel {
@@ -129,7 +138,7 @@ enum Engine {
         return nil
     }
 
-    static func makeReel(_ shots: [Shot], copies: URL) async throws -> Reel {
+    static func makeReel(_ shots: [Shot], copies: URL, settings: ExportSettings = .original) async throws -> Reel {
         guard !shots.isEmpty else { throw EngineError.empty }
         let places = shots.map { resolve($0, copies: copies) }
         let missing = zip(shots, places).filter { $0.1 == nil }.map(\.0)
@@ -177,6 +186,9 @@ enum Engine {
             let box = CGRect(origin: .zero, size: s.natural).applying(s.transform)
             if box.width > size.width { size = CGSize(width: box.width, height: (box.width * 9 / 16 / 2).rounded() * 2) }
         }
+        if let h = settings.height {
+            size = CGSize(width: (size.width * CGFloat(h) / size.height / 2).rounded() * 2, height: CGFloat(h))
+        }
         for s in shapes {
             let box = CGRect(origin: .zero, size: s.natural).applying(s.transform)
             let k = min(size.width / box.width, size.height / box.height)
@@ -194,7 +206,7 @@ enum Engine {
         }
 
         // Use the frame rate most of the reel already has, so it doesn't stutter.
-        let fps = min(60, rates.max { $0.value < $1.value }?.key ?? 50)
+        let fps = settings.fps ?? min(60, rates.max { $0.value < $1.value }?.key ?? 50)
         let ins = AVMutableVideoCompositionInstruction()
         ins.timeRange = CMTimeRange(start: .zero, duration: cursor)
         ins.layerInstructions = [layer]
@@ -210,18 +222,21 @@ enum Engine {
     }
 
     /// Writes to a hidden temporary file first, so a failed or cancelled export never leaves half a video.
-    static func export(_ shots: [Shot], copies: URL, to dest: URL, kind: ExportKind,
+    static func export(_ shots: [Shot], copies: URL, to dest: URL, settings: ExportSettings,
                        progress: @escaping @Sendable (Double) -> Void) async throws {
-        let reel = try await makeReel(shots, copies: copies)
-        if kind == .original, !reel.needsConversion.isEmpty {
+        let reel = try await makeReel(shots, copies: copies, settings: settings)
+        if settings.isOriginal, !reel.needsConversion.isEmpty {
             throw EngineError.export("These clips are a different shape or rotation, so they can't be joined untouched: "
-                + reel.needsConversion.joined(separator: ", ") + ". Remove them or choose the sharing version.")
+                + reel.needsConversion.joined(separator: ", ") + ". Remove them or choose another quality.")
         }
-        let preset = kind == .original ? AVAssetExportPresetPassthrough : AVAssetExportPresetHEVCHighestQuality
+        let preset = settings.isOriginal ? AVAssetExportPresetPassthrough : AVAssetExportPresetHEVCHighestQuality
         guard let s = AVAssetExportSession(asset: reel.composition, presetName: preset) else {
             throw EngineError.export("This Mac couldn't start the export.")
         }
-        if kind == .sharing { s.videoComposition = reel.video }
+        if !settings.isOriginal {
+            s.videoComposition = reel.video
+            if let m = settings.limit(at: 1 / reel.video.frameDuration.seconds) { s.fileLengthLimit = Int64(reel.duration * m * 1_000_000 / 8) }
+        }
         s.shouldOptimizeForNetworkUse = true
         let tmp = dest.deletingLastPathComponent().appendingPathComponent(".simple_video_editor-\(UUID().uuidString).mp4")
         defer { try? FileManager.default.removeItem(at: tmp) }
