@@ -1,0 +1,602 @@
+import AppKit
+import AVFoundation
+import Combine
+import SwiftUI
+
+struct Video: Identifiable, Equatable {
+    var url: URL
+    var name: ClipName { ClipName(url) }
+    var modified: Date
+    var id: String { url.path }
+    static func == (a: Video, b: Video) -> Bool { a.url == b.url && a.modified == b.modified }
+}
+
+enum Showing: Equatable { case nothing, video(URL), shot(UUID), reel }
+
+/// Changes many times a second, so it lives apart from the rest of the state.
+@MainActor final class Playhead: ObservableObject {
+    @Published var time = 0.0
+    @Published var playing = false
+}
+
+private struct Project: Codable { var shots: [Shot] }
+
+@MainActor final class Model: ObservableObject {
+    @Published var videos: [Video] = []
+    @Published var folder: URL { didSet { UserDefaults.standard.set(folder.path, forKey: "folder"); refresh() } }
+    @Published private(set) var shots: [Shot] = [] { didSet { locate() } }
+    /// Where each shot's footage is; missing shots aren't in here. Looked up once, not on every redraw.
+    private(set) var located: [UUID: Resolved] = [:]
+    /// The shot on screen while the whole reel plays.
+    @Published private(set) var playingShot: Int?
+    /// Shots whose footage hasn't been copied yet.
+    @Published private(set) var securing: Set<UUID> = []
+    @Published private(set) var showing: Showing = .nothing
+    @Published private(set) var duration = 0.0
+    @Published var selection: ClosedRange<Double>?
+    @Published var rate: Float = 1
+    /// How far the side buttons and arrow keys move, in seconds.
+    @Published var jump: Double = Model.jumps.first { $0 == UserDefaults.standard.double(forKey: "jump") } ?? 0.25 {
+        didSet { UserDefaults.standard.set(jump, forKey: "jump") }
+    }
+    nonisolated static let jumps: [Double] = [0.1, 0.25, 0.5, 1, 2, 5, 10]
+    @Published var stripSpan = 30.0     // seconds shown in the trim strip
+    @Published var reelStarts: [Double] = []
+    @Published var exportProgress: Double?
+    @Published var error: String?
+    @Published var toast: String?
+    @Published var justAdded: UUID?     // marked in the strip while its message shows
+    @Published var suggested: URL?
+    @Published private(set) var canUndo = false
+
+    let head = Playhead()
+    let player = AVPlayer()
+    let home: URL
+    var copies: URL { home.appendingPathComponent("Shots") }
+    private var file: URL { home.appendingPathComponent("highlights.json") }
+
+    private var undoStack: [[Shot]] = [] { didSet { canUndo = !undoStack.isEmpty } }
+    private var offset = 0.0
+    private var fps = 30.0
+    private var scrollLeft = 0.0
+    private var loadToken = 0
+    private var stopAt: Double?
+    private var seekTarget: Double?
+    private var seeking = false
+    private var exportTask: Task<Void, Never>?
+    private var copyTasks: [UUID: Task<Void, Never>] = [:]
+    private var copyQueue: Task<Void, Never>?       // one copy at a time
+    private var made: [UUID: [SafeCopy]] = [:]      // every copy made so far, so undo can find them again
+    private var bag: Set<AnyCancellable> = []
+
+    init() {
+        let fm = FileManager.default
+        home = ProcessInfo.processInfo.environment["SIMPLE_VIDEO_EDITOR_HOME"].map { URL(fileURLWithPath: $0) }
+            ?? fm.urls(for: .moviesDirectory, in: .userDomainMask)[0].appendingPathComponent("simple_video_editor")
+        let downloads = fm.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+        let youtube = downloads.appendingPathComponent("YouTube")
+        folder = UserDefaults.standard.string(forKey: "folder").map { URL(fileURLWithPath: $0) }
+            ?? (fm.fileExists(atPath: youtube.path) ? youtube : downloads)
+        loadProject()
+        refresh()
+        if shots.isEmpty { findExistingReel() }
+
+        player.addPeriodicTimeObserver(forInterval: cm(1.0 / 30), queue: .main) { [weak self] t in
+            MainActor.assumeIsolated { self?.tick(t.seconds) }
+        }
+        player.publisher(for: \.timeControlStatus).receive(on: RunLoop.main).sink { [weak self] s in
+            self?.head.playing = s != .paused
+        }.store(in: &bag)
+        NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }.store(in: &bag)
+    }
+
+    // MARK: Saving
+
+    private func loadProject() {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: file.path) else { return }
+        do {
+            shots = try JSONDecoder().decode(Project.self, from: Data(contentsOf: file)).shots
+            // Clear out copies that no shot uses any more.
+            let backup = home.appendingPathComponent("highlights-backup.json")
+            for s in shots { if let c = s.copy { made[s.id] = [c] } }
+            // Keep whatever the list or its backup still refers to.
+            let old = (try? JSONDecoder().decode(Project.self, from: Data(contentsOf: backup)))?.shots ?? []
+            let used = Set((shots + old).compactMap { $0.copy?.file }), copies = copies
+            Task.detached(priority: .background) {
+                let ours = /[0-9a-f]{16}\.\w+|[0-9A-F\-]{36}-\d+-\d+\.mov|\.tmp-.+/
+                for f in (try? fm.contentsOfDirectory(atPath: copies.path)) ?? [] where !used.contains(f) && f.wholeMatch(of: ours) != nil {
+                    try? fm.removeItem(at: copies.appendingPathComponent(f))
+                }
+            }
+            // The list as it was when the app opened, in case something goes wrong later.
+            if !shots.isEmpty { try? Data(contentsOf: file).write(to: backup, options: .atomic) }
+        } catch {
+            let aside = home.appendingPathComponent("highlights-unreadable-\(Int(Date().timeIntervalSince1970)).json")
+            try? fm.moveItem(at: file, to: aside)
+            self.error = "Your saved highlights list couldn't be read. It was kept as \(aside.lastPathComponent) and a new list was started."
+        }
+        locate()
+        for s in shots where !isSafe(s) { protect(s.id) }
+    }
+
+    private func save() {
+        do {
+            try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+            let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try e.encode(Project(shots: shots)).write(to: file, options: .atomic)
+        } catch { self.error = "Couldn't save your highlights list: \(error.localizedDescription)" }
+    }
+
+    private func locate() {
+        var sizes: [String: Int64] = [:]
+        var found: [UUID: Resolved] = [:]
+        for s in shots {
+            let size = sizes[s.path] ?? fileSize(s.path) ?? -1
+            sizes[s.path] = size
+            found[s.id] = size == s.sourceSize ? Resolved(url: URL(fileURLWithPath: s.path), offset: 0) : Engine.resolve(s, copies: copies)
+        }
+        located = found
+    }
+
+    private func isSafe(_ s: Shot) -> Bool {
+        guard let c = s.copy, c.covers(s) else { return false }
+        return FileManager.default.fileExists(atPath: copies.appendingPathComponent(c.file).path)
+    }
+
+    /// Waits up to ten seconds for unfinished copies.
+    func finishSecuring() async -> Bool {
+        for _ in 0..<100 where !securing.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
+        return securing.isEmpty
+    }
+
+    /// Keep our own copy of the footage so the download can be deleted later.
+    private func protect(_ id: UUID) {
+        copyTasks[id]?.cancel()
+        securing.insert(id)
+        let previous = copyQueue
+        let task = Task { [copies] in
+            defer { if !Task.isCancelled { securing.remove(id) } }
+            try? await Task.sleep(for: .milliseconds(400))
+            await previous?.value
+            guard !Task.isCancelled, let s = shots.first(where: { $0.id == id }) else { return }
+            if isSafe(s) { return }
+            do {
+                let copy = try await Task.detached { try await Engine.makeCopy(s, copies: copies) }.value
+                guard !Task.isCancelled, let i = shots.firstIndex(where: { $0.id == id }) else { return }
+                if let copy { made[id, default: []].append(copy) }
+                shots[i].copy = copy
+                save()
+            } catch { self.error = "Couldn't keep a safe copy of “\(s.title)”. Don't delete the original video. (\(error.localizedDescription))" }
+        }
+        copyTasks[id] = task
+        copyQueue = task
+    }
+
+    private func change(_ new: [Shot]) {
+        undoStack.append(shots)
+        if undoStack.count > 100 { undoStack.removeFirst() }
+        shots = new
+        save()
+        if showing == .reel { show(.nothing) }
+    }
+
+    func undo() {
+        guard let last = undoStack.popLast() else { return }
+        shots = last.map { s in
+            var s = s
+            if !isSafe(s), let c = made[s.id]?.last(where: { $0.covers(s) }) { s.copy = c }
+            return s
+        }
+        toast = nil
+        save()
+        for s in shots where !isSafe(s) { protect(s.id) }
+        if case .shot(let id) = showing {
+            if let s = shots.first(where: { $0.id == id }) { selection = (s.start - offset)...(s.end - offset) } else { show(.nothing) }
+        } else if showing == .reel { show(.nothing) }
+    }
+
+    // MARK: Match videos
+
+    nonisolated static let types: Set<String> = ["mp4", "mov", "m4v"]
+
+    /// Reads the folder in the background: macOS may first ask for permission, and the window shouldn't wait for that.
+    func refresh() {
+        let folder = folder
+        Task.detached(priority: .userInitiated) {
+            let keys: [URLResourceKey] = [.contentModificationDateKey]
+            let found = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys, options: .skipsHiddenFiles)) ?? []
+            let list = found.filter { Self.types.contains($0.pathExtension.lowercased()) }
+                .map { Video(url: $0, modified: (try? $0.resourceValues(forKeys: Set(keys)))?.contentModificationDate ?? .distantPast) }
+                .sorted { $0.modified > $1.modified }
+            await MainActor.run {
+                guard folder == self.folder, list != self.videos else { return }
+                self.videos = list
+                if !self.shots.isEmpty { self.locate() }
+            }
+        }
+    }
+
+    private func findExistingReel() {
+        let fm = FileManager.default
+        let roots = [fm.urls(for: .moviesDirectory, in: .userDomainMask)[0]]
+        Task.detached {
+            var best: (URL, Date)?
+            for r in roots {
+                let e = fm.enumerator(at: r, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles, .skipsPackageDescendants])
+                while let u = e?.nextObject() as? URL {
+                    if e!.level > 4 { e!.skipDescendants(); continue }
+                    guard Model.types.contains(u.pathExtension.lowercased()), u.lastPathComponent.lowercased().contains("highlight"),
+                          let d = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { continue }
+                    if best == nil || d > best!.1 { best = (u, d) }
+                }
+            }
+            let url = best?.0
+            await MainActor.run { self.suggested = url }
+        }
+    }
+
+    func usedCount(_ url: URL) -> Int { shots.filter { $0.path == url.path }.count }
+
+    // MARK: Showing and playing
+
+    func show(_ what: Showing, at time: Double? = nil, play: Bool = false, returning: Bool = false) {
+        loadToken += 1
+        let token = loadToken
+        if case .video(let u) = showing, duration > 0 { match = (u, head.time, selection) }
+        player.pause()
+        stopAt = nil; seekTarget = nil; seeking = false
+        showing = what
+        stripSpan = 30; scrollLeft = 0
+        selection = nil; duration = 0; offset = 0; reelStarts = []
+        head.time = 0
+        playingShot = nil
+        player.replaceCurrentItem(with: nil)
+
+        switch what {
+        case .nothing: return
+        case .video(let url):
+            Task {
+                do {
+                    let d = try await Engine.videoDuration(url), f = await Engine.frameRate(url)
+                    guard token == loadToken else { return }
+                    duration = d; fps = f
+                    selection = returning ? match?.selection : d <= 60 ? 0...d : nil
+                    fitStrip()
+                    start(AVPlayerItem(url: url), at: time ?? 0, play: play)
+                } catch { if token == loadToken { fail(error) } }
+            }
+        case .shot(let id):
+            guard let s = shots.first(where: { $0.id == id }) else { return }
+            guard let r = Engine.resolve(s, copies: copies) else { return fail(EngineError.missing([s.title])) }
+            Task {
+                do {
+                    let d = try await Engine.videoDuration(r.url), f = await Engine.frameRate(r.url)
+                    guard token == loadToken else { return }
+                    offset = r.offset
+                    duration = d; fps = f
+                    selection = max(0, s.start - offset)...min(d, s.end - offset)
+                    fitStrip()
+                    start(AVPlayerItem(url: r.url), at: time ?? s.start - offset, play: play)
+                } catch { if token == loadToken { fail(error) } }
+            }
+        case .reel:
+            let list = shots
+            Task {
+                do {
+                    let reel = try await Engine.makeReel(list, copies: copies)
+                    guard token == loadToken else { return }
+                    duration = reel.duration
+                    fps = 1 / reel.video.frameDuration.seconds
+                    reelStarts = reel.starts
+                    let item = AVPlayerItem(asset: reel.composition)
+                    item.videoComposition = reel.video
+                    start(item, at: time ?? 0, play: play)
+                } catch { if token == loadToken { close(); fail(error) } }
+            }
+        }
+    }
+
+    private func fail(_ e: Error) { error = e.localizedDescription }
+
+    private func start(_ item: AVPlayerItem, at t: Double, play: Bool) {
+        item.audioTimePitchAlgorithm = .timeDomain
+        player.replaceCurrentItem(with: item)
+        seek(t)
+        if play { player.playImmediately(atRate: rate) }
+    }
+
+    private func tick(_ t: Double) {
+        guard !seeking, duration > 0 else { return }
+        head.time = min(max(0, t), duration)
+        if !reelStarts.isEmpty {
+            let i = reelStarts.lastIndex { $0 <= t + 0.01 }
+            if i != playingShot { playingShot = i }
+        }
+        if let s = stopAt, t >= s { stopAt = nil; player.pause(); seek(s) }
+    }
+
+    func togglePlay() {
+        guard player.currentItem != nil else { return }
+        if head.playing { stopAt = nil; player.pause() } else {
+            if head.time >= duration - 0.05 { seek(0) }
+            player.playImmediately(atRate: rate)
+        }
+    }
+
+    func setRate(_ r: Float) { rate = r; if head.playing { player.rate = r } }
+
+    /// Frame-exact; while dragging, only the latest position is chased so it stays smooth.
+    func seek(_ t: Double) {
+        guard player.currentItem != nil else { return }
+        let t = min(max(0, t), max(0, duration - 1 / fps))
+        head.time = t
+        seekTarget = t
+        chase()
+    }
+
+    private func chase() {
+        guard !seeking, let t = seekTarget else { return }
+        seekTarget = nil; seeking = true
+        let token = loadToken
+        player.seek(to: CMTime(seconds: t + 0.0005, preferredTimescale: 60000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, token == self.loadToken else { return }
+                self.seeking = false
+                self.chase()
+            }
+        }
+    }
+
+    func skip(_ d: Double) { stopAt = nil; seek(head.time + d) }
+
+    func nudge(_ direction: Double) {
+        if jump < 1, head.playing { player.pause() }    // small moves are for finding an exact moment
+        skip(direction * jump)
+    }
+
+    func step(_ frames: Int) {
+        stopAt = nil
+        if head.playing { player.pause() }
+        seek((((head.time * fps).rounded()) + Double(frames)) / fps)
+    }
+
+    /// Two-finger scroll or mouse wheel: slow movement goes frame by frame, Shift goes ten times faster.
+    func scroll(_ e: NSEvent) {
+        guard duration > 0, e.momentumPhase.isEmpty else { return }
+        if e.phase == .began { scrollLeft = 0 }
+        let d = abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY) ? e.scrollingDeltaX : e.scrollingDeltaY
+        guard d != 0 else { return }
+        // Trackpad: 4 points per frame. Mouse wheel: a notch per frame.
+        scrollLeft -= e.hasPreciseScrollingDeltas ? d / 4 : (d > 0 ? 1 : -1)
+        let whole = scrollLeft.rounded(.towardZero)
+        guard whole != 0 else { return }
+        scrollLeft -= whole
+        step(Int(whole) * (e.modifierFlags.contains(.shift) ? 10 : 1))
+    }
+
+    static let rates: [Float] = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2]
+    func changeRate(_ by: Int) {
+        let i = (Self.rates.firstIndex(of: rate) ?? 3) + by
+        if Self.rates.indices.contains(i) { setRate(Self.rates[i]) }
+    }
+
+    /// Pinch out to zoom the strip in, pinch in to see more.
+    func pinch(_ e: NSEvent) {
+        guard duration > 0, showing != .reel else { return }
+        zoom(to: min(stripSpan, duration) / max(0.2, 1 + e.magnification))
+    }
+
+    func zoom(to span: Double) { stripSpan = min(max(1, span), max(1, min(120, duration))) }
+    func zoomIn() { zoom(to: min(stripSpan, duration) / 2) }
+    func zoomOut() { zoom(to: min(stripSpan, duration) * 2) }
+
+    func playSelection() {
+        guard let s = selection else { return }
+        seek(s.lowerBound)
+        stopAt = s.upperBound
+        player.playImmediately(atRate: rate)
+    }
+
+    // MARK: Choosing the shot
+
+    static let usual = 8.0
+    private var match: (url: URL, time: Double, selection: ClosedRange<Double>?)?    // where to come back to after looking at a shot
+    var isVideo: Bool { if case .video = showing { return true }; return false }
+
+    /// Leaves a shot or the reel and goes back to the same moment in the match, with any unfinished selection.
+    func close() {
+        if let match { show(.video(match.url), at: match.time, returning: true) } else { show(.nothing) }
+    }
+
+    func goHome() { show(.nothing); match = nil }
+
+    /// A close-up that leaves some room around the shot.
+    private func fitStrip() {
+        guard let s = selection else { return }
+        stripSpan = min(30, max(10, (s.upperBound - s.lowerBound) * 1.8))
+    }
+
+    var editing: Shot? { if case .shot(let id) = showing { return shots.first { $0.id == id } }; return nil }
+    private var canMark: Bool { duration > 0 && showing != .reel && showing != .nothing }
+
+    func markStart() {
+        guard canMark else { return }
+        let t = head.time
+        let end = selection.map { $0.upperBound > t + 0.1 ? $0.upperBound : t + Self.usual } ?? t + Self.usual
+        setSelection(t, end)
+    }
+
+    func markEnd() {
+        guard canMark else { return }
+        let t = head.time
+        let from = selection.map { $0.lowerBound < t - 0.1 ? $0.lowerBound : t - Self.usual } ?? t - Self.usual
+        setSelection(from, t)
+    }
+
+    var canGrab: Bool { canMark && editing == nil && selection == nil && head.time >= 1 }
+
+    /// One click: adds the last eight seconds and lets the match carry on.
+    func grab() {
+        guard canGrab else { return }
+        selection = clamp(head.time - Self.usual, head.time)
+        addSelection()
+    }
+
+    /// Inside the video, and on whole frames.
+    private func clamp(_ a: Double, _ b: Double) -> ClosedRange<Double> {
+        func frame(_ t: Double) -> Double { (t * fps).rounded() / fps }
+        let lo = min(max(0, frame(a)), max(0, duration - 0.1))
+        return lo...max(lo + 0.1, min(frame(b), duration))
+    }
+
+    /// While a handle is being dragged: shown at once, saved when it is let go.
+    func previewSelection(_ a: Double, _ b: Double) { selection = clamp(a, b) }
+
+    func setSelection(_ a: Double, _ b: Double) {
+        let r = clamp(a, b), lo = r.lowerBound, hi = r.upperBound
+        if let s = editing, let i = shots.firstIndex(where: { $0.id == s.id }) {
+            var new = shots
+            new[i].start = lo + offset
+            new[i].end = min(hi + offset, s.sourceDuration)
+            guard new != shots else { selection = r; return }
+            change(new)
+            protect(s.id)
+        }
+        let fresh = selection == nil
+        selection = lo...hi
+        if fresh { fitStrip() }
+    }
+
+    // MARK: Changing the reel
+
+    func addSelection() {
+        guard case .video(let url) = showing, let r = selection, let size = fileSize(url.path) else { return }
+        let s = Shot(path: url.path, title: ClipName(url).title, start: r.lowerBound, end: r.upperBound, sourceDuration: duration, sourceSize: size)
+        change(shots + [s])
+        protect(s.id)
+        selection = nil
+        justAdded = s.id
+        say("Shot \(shots.count) added. Click it below to trim it, or press ⌘Z to undo.", for: 4)
+    }
+
+    func addWhole(_ urls: [URL], at index: Int? = nil) {
+        let urls = matchOrder(urls.filter { Self.types.contains($0.pathExtension.lowercased()) })
+        guard !urls.isEmpty else { return }
+        Task {
+            var new: [Shot] = [], bad: [String] = []
+            for u in urls {
+                if let d = try? await Engine.videoDuration(u), let size = fileSize(u.path) {
+                    new.append(Shot(path: u.path, title: ClipName(u).title, start: 0, end: d, sourceDuration: d, sourceSize: size))
+                } else { bad.append(u.lastPathComponent) }
+            }
+            if !new.isEmpty {
+                var list = shots
+                list.insert(contentsOf: new, at: min(index ?? list.count, list.count))
+                change(list)
+                new.forEach { protect($0.id) }
+                say(new.count == 1 ? "Added “\(new[0].title)”" : "Added \(new.count) clips")
+            }
+            if !bad.isEmpty { error = "This Mac can't play: " + bad.joined(separator: ", ") }
+        }
+    }
+
+    func remove(_ id: UUID) {
+        let wasShowing = showing == .shot(id)
+        change(shots.filter { $0.id != id })
+        if wasShowing { close() }
+        say("Removed. Press ⌘Z to bring it back")
+    }
+
+    func move(_ id: UUID, to index: Int) {
+        guard let from = shots.firstIndex(where: { $0.id == id }) else { return }
+        var list = shots
+        let s = list.remove(at: from)
+        list.insert(s, at: max(0, min(index, list.count)))
+        if list != shots { change(list) }
+    }
+
+    /// Cuts the shot in two at the playhead, e.g. to drop something from the middle of the old reel.
+    func split() {
+        guard let s = editing, let i = shots.firstIndex(of: s) else { return }
+        let t = head.time + offset
+        guard t > s.start + 0.1, t < s.end - 0.1 else { return say("Move the playhead inside the shot first") }
+        var a = s, b = s
+        a.end = t; b.id = UUID(); b.start = t
+        var list = shots
+        list.replaceSubrange(i...i, with: [a, b])
+        change(list)
+        protect(a.id); protect(b.id)
+        selection = (a.start - offset)...(a.end - offset)
+        say("Split in two")
+    }
+
+    func say(_ s: String, for seconds: Double = 2.5) {
+        toast = s
+        Task { try? await Task.sleep(for: .seconds(seconds)); if toast == s { toast = nil; justAdded = nil } }
+    }
+
+    // MARK: Export
+
+    var total: Double { shots.reduce(0) { $0 + $1.duration } }
+
+    func export() {
+        guard !shots.isEmpty, exportProgress == nil else { return }
+        let panel = NSSavePanel()
+        panel.title = "Export highlights"
+        panel.nameFieldStringValue = "Highlights \(Date().formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())).mp4"
+        panel.allowedContentTypes = [.mpeg4Movie]
+        panel.directoryURL = home.deletingLastPathComponent()   // Movies
+        let choice = ExportChoice()
+        let accessory = NSHostingView(rootView: ExportOptions(choice: choice))
+        accessory.frame.size = accessory.fittingSize
+        panel.accessoryView = accessory
+        guard panel.runModal() == .OK, let dest = panel.url else { return }
+        if shots.contains(where: { $0.path == dest.path }) {
+            error = "“\(dest.lastPathComponent)” is part of your highlights, so it can't be replaced. Choose another name."
+            return
+        }
+        player.pause()
+        exportProgress = 0
+        let list = shots, copies = copies, kind = choice.kind
+        exportTask = Task {
+            do {
+                try await Engine.export(list, copies: copies, to: dest, kind: kind) { p in
+                    Task { @MainActor in if self.exportProgress != nil { self.exportProgress = p } }
+                }
+                NSWorkspace.shared.activateFileViewerSelecting([dest])
+                say("Saved \(dest.lastPathComponent)")
+            } catch {
+                if !Task.isCancelled { self.error = "The export didn't finish. \(error.localizedDescription)" }
+            }
+            exportProgress = nil
+        }
+    }
+
+    /// Plays from just before the last shot, to check how the newest one joins on.
+    func playEnding() {
+        guard let last = shots.last else { return }
+        show(.reel, at: max(0, total - last.duration - 3), play: true)
+    }
+
+    func cancelExport() { exportTask?.cancel() }
+}
+
+final class ExportChoice: ObservableObject { @Published var kind = ExportKind.original }
+
+struct ExportOptions: View {
+    @ObservedObject var choice: ExportChoice
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker("", selection: $choice.kind) {
+                Text("Original quality").tag(ExportKind.original)
+                Text("Sharing version").tag(ExportKind.sharing)
+            }.pickerStyle(.radioGroup).horizontalRadioGroupLayout().labelsHidden()
+            Text(choice.kind == .original
+                 ? "Copies the original video and sound untouched. Takes seconds. Plays on this Mac, but other devices, apps and websites may not play a mix of formats."
+                 : "Re-encodes everything into one format for YouTube, WhatsApp and other devices. Takes longer and loses a little quality.")
+                .font(.callout).foregroundStyle(.secondary).frame(width: 420, height: 50, alignment: .topLeading)
+        }.padding(14)
+    }
+}

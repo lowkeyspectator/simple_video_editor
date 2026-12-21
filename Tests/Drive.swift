@@ -1,0 +1,128 @@
+// Test build only: sends real key, pinch and mouse events through the app and checks what happened.
+import AppKit
+import SwiftUI
+
+@MainActor func drive(_ m: Model) {
+    guard let log = ProcessInfo.processInfo.environment["DRIVE_LOG"] else { return }
+    var lines: [String] = []
+    func ok(_ name: String, _ pass: Bool, _ detail: Any = "") {
+        lines.append("\(pass ? "PASS" : "FAIL")  \(name)  \(detail)")
+        try? lines.joined(separator: "\n").write(toFile: log, atomically: true, encoding: .utf8)
+    }
+    func wait(_ s: Double = 0.25) async { try? await Task.sleep(for: .seconds(s)) }
+    func key(_ c: String, _ code: UInt16 = 0, _ f: NSEvent.ModifierFlags = [], pause: Double = 0.25) async {
+        let w = NSApp.windows.first { $0.title == "simple_video_editor" }!
+        for t in [NSEvent.EventType.keyDown, .keyUp] {
+            NSApp.postEvent(NSEvent.keyEvent(with: t, location: .zero, modifierFlags: f, timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: w.windowNumber, context: nil, characters: c, charactersIgnoringModifiers: c, isARepeat: false, keyCode: code)!, atStart: false)
+        }
+        await wait(pause)
+    }
+    func near(_ a: Double, _ b: Double, _ e: Double = 0.011) -> Bool { abs(a - b) < e }
+    Task {
+        for _ in 0..<40 where m.videos.isEmpty { await wait() }
+        guard !m.videos.isEmpty else { ok("Match videos are listed", false); lines.append("DONE"); ok("stopped", false); return }
+        await wait(1)
+        let w = NSApp.windows.first { $0.title == "simple_video_editor" }!
+        let long = m.videos.first { $0.url.path.contains("Toons") }!.url
+        m.show(.video(long)); await wait(1.5)
+        m.seek(360); await wait()
+        var t = m.head.time
+        ok("default step is 0.25 s", m.jump == 0.25, m.jump)
+        await key("\u{F703}", 124); ok("Right arrow +0.25", near(m.head.time, t + 0.25), m.head.time)
+        await key("\u{F702}", 123); ok("Left arrow -0.25", near(m.head.time, t), m.head.time)
+        m.jump = 2; await key("\u{F703}", 124); ok("Right arrow after changing step to 2 s", near(m.head.time, t + 2), m.head.time); m.jump = 0.25
+        t = m.head.time
+        await key("\u{F703}", 124, .shift); ok("Shift-Right one frame", near(m.head.time, t + 0.02, 0.005), m.head.time - t)
+        await key("\u{F702}", 123, .shift); ok("Shift-Left one frame", near(m.head.time, t, 0.005), m.head.time - t)
+        await key("."); ok(". one frame", near(m.head.time, t + 0.02, 0.005), m.head.time - t)
+        await key(","); ok(", one frame back", near(m.head.time, t, 0.005), m.head.time - t)
+        await key("l"); ok("L +5", near(m.head.time, t + 5), m.head.time - t)
+        await key("j"); ok("J -5", near(m.head.time, t), m.head.time - t)
+        await key(" ", 49, pause: 1); ok("Space plays", m.head.playing && m.head.time > t + 0.3, m.head.time - t)
+        await key(" ", 49); ok("Space pauses", !m.head.playing)
+        await key("["); ok("[ slower", m.rate == 0.75, m.rate)
+        await key("]"); await key("]"); ok("] faster", m.rate == 1.25, m.rate); await key("[")
+        for r in Model.rates {
+            m.setRate(r); m.seek(400); await wait(); let a = m.head.time
+            await key(" ", 49, pause: 0.6); let b = m.head.time, c = Date(); await wait(1.2)
+            let got = (m.head.time - b) / Date().timeIntervalSince(c); await key(" ", 49)
+            ok("plays at \(r)x", a == 400 || near(a, 400) ? abs(got - Double(r)) < 0.12 * Double(r) + 0.03 : false, String(format: "measured %.2fx", got))
+        }
+        m.setRate(1); m.seek(360); await wait()
+        m.togglePlay(); await wait(0.5); let g0 = m.head.time; await key("g")
+        ok("G adds the last 8 s, still playing", m.head.playing && (m.shots.last.map { near($0.end, g0, 0.1) && near($0.duration, 8, 0.03) } ?? false), m.shots.last?.duration as Any)
+        await key(" ", 49); await key("z", 6, .command); ok("Undo takes a grabbed shot back", m.shots.isEmpty)
+        m.seek(0.5); await wait(); await key("g"); ok("G waits until there is something to add", m.shots.isEmpty)
+        m.seek(3); await wait(); await key("g"); ok("G never adds footage not yet watched", m.shots.last.map { $0.start == 0 && near($0.end, 3) } ?? false, m.shots.last as Any)
+        m.seek(354); await wait(); m.setSelection(354, 362)
+        m.show(.reel); await wait(0.5); m.show(.shot(m.shots[0].id)); await wait(0.5); m.close(); await wait(0.8); ok("An unfinished selection survives a look elsewhere", m.selection.map { near($0.lowerBound, 354) && near($0.upperBound, 362) } ?? false, m.selection as Any)
+        m.undo(); ok("No error was shown on the way", m.error == nil && m.shots.isEmpty, m.error as Any)
+        m.seek(356); await wait(); await key("i"); ok("I sets start", m.selection.map { near($0.lowerBound, 356) } ?? false, m.selection as Any)
+        m.seek(358); await wait(); await key("o"); ok("O sets end", m.selection.map { near($0.upperBound, 358) } ?? false, m.selection as Any)
+        await key("p", pause: 1); let mid = m.head.playing; await wait(2); ok("P previews and stops at the end", mid && !m.head.playing && near(m.head.time, 358, 0.03), m.head.time)
+        let s0 = m.stripSpan
+        await key("="); ok("+ zooms in", m.stripSpan == s0 / 2, m.stripSpan)
+        await key("-"); ok("- zooms out", m.stripSpan == s0, m.stripSpan)
+        // Pinch over the trim strip.
+        let at = NSPoint(x: 271 + (w.contentView!.bounds.width - 271) / 2, y: 247)
+        func pinch(_ steps: [(Double, Int64)]) async {
+            for (v, phase) in steps {
+                let c = CGEvent(source: nil)!
+                c.type = CGEventType(rawValue: 29)!
+                c.setIntegerValueField(CGEventField(rawValue: 110)!, value: 8)
+                c.setDoubleValueField(CGEventField(rawValue: 113)!, value: v)
+                c.setIntegerValueField(CGEventField(rawValue: 132)!, value: phase)
+                let g = w.convertPoint(toScreen: at)
+                c.location = CGPoint(x: g.x, y: NSScreen.screens[0].frame.height - g.y)
+                c.setIntegerValueField(CGEventField(rawValue: 51)!, value: Int64(w.windowNumber))
+                c.setIntegerValueField(CGEventField(rawValue: 91)!, value: Int64(w.windowNumber))
+                c.setIntegerValueField(CGEventField(rawValue: 92)!, value: Int64(w.windowNumber))
+                if let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGEventSetWindowLocation") {
+                    unsafeBitCast(f, to: (@convention(c) (CGEvent, CGPoint) -> Void).self)(c, at)
+                }
+                let e = NSEvent(cgEvent: c)!
+                if phase == 1 { lines.append("      pinch event type \(e.type.rawValue) window \(e.window != nil) loc \(e.locationInWindow) target \(at)") }
+                NSApp.postEvent(e, atStart: false); await wait(0.05)
+            }
+            await wait()
+        }
+        let z = m.stripSpan
+        await pinch([(0, 1), (0.25, 2), (0.25, 2), (0.25, 2), (0.25, 2), (0, 4)]); ok("Pinch out zooms in", m.stripSpan < z * 0.7, "\(z) to \(m.stripSpan) s")
+        let z2 = m.stripSpan
+        await pinch([(0, 1), (-0.2, 2), (-0.2, 2), (0, 4)]); ok("Pinch in zooms out", m.stripSpan > z2 * 1.3, "\(z2) to \(m.stripSpan) s")
+        // Mouse side buttons.
+        t = m.head.time
+        for (b, want) in [(4, 0.25), (3, 0.0)] {
+            let c = CGEvent(mouseEventSource: nil, mouseType: .otherMouseDown, mouseCursorPosition: .zero, mouseButton: CGMouseButton(rawValue: UInt32(b))!)!
+            c.setIntegerValueField(.mouseEventButtonNumber, value: Int64(b))
+            NSApp.postEvent(NSEvent(cgEvent: c)!, atStart: false); await wait()
+            ok("Mouse side button \(b)", near(m.head.time, t + want), m.head.time - t)
+        }
+        await key("\r", 36); ok("Return adds", m.shots.count == 1, m.shots.count)
+        await key("z", 6, .command); ok("Cmd-Z undoes", m.shots.isEmpty, m.shots.count)
+        m.seek(500); await wait(); await key("g"); await wait(1); ok("Footage is secured", m.securing.isEmpty && m.shots[0].copy?.covers(m.shots[0]) == true)
+        m.show(.shot(m.shots[0].id)); await wait(1)
+        m.seek(496); await wait(); await key("s"); ok("S splits", m.shots.count == 2, m.shots.count)
+        await key("\u{7F}", 51); ok("Delete removes the open shot", m.shots.count == 1 && m.showing == .video(long), m.shots.count)
+        m.show(.shot(m.shots[0].id)); await wait(1); await key("\u{1B}", 53); await wait(0.6); ok("Esc returns to the same place in the match", m.showing == .video(long) && near(m.head.time, 500, 0.1), m.head.time)
+        for (k, c) in [("e", UInt16(14)), ("o", UInt16(31))] {
+            var opened = false
+            let timer = Timer(timeInterval: 1.2, repeats: false) { _ in MainActor.assumeIsolated {
+                opened = NSApp.modalWindow != nil; if opened { (NSApp.modalWindow as? NSSavePanel)?.cancel(nil) } } }
+            RunLoop.main.add(timer, forMode: .common)
+            await key(k, c, .command, pause: 2.5); ok("Cmd-\(k.uppercased()) opens its window", opened)
+        }
+        m.show(.video(long)); await wait(1.2); m.seek(700); await wait(); m.grab(); m.seek(800); await wait(0.1); m.grab(); await wait(2)
+        m.undo(); let a = m.shots.last!; ok("Undo keeps footage that was already secured", a.copy?.covers(a) == true && near(a.start, 692), a.copy as Any)
+        m.undo(); m.show(.nothing)
+        let clips = m.videos.map(\.url).filter { $0.path.contains("Dec") }.prefix(3)
+        m.addWhole(Array(clips)); await wait(2)
+        await key("e", pause: 1.2); ok("E plays the ending", m.showing == .reel && m.head.playing && m.head.time >= m.total - m.shots.last!.duration - 3.1, "\(m.head.time) of \(m.total)")
+        let i0 = m.playingShot; m.seek(m.total - 0.5); await wait(0.5); ok("Playing shot is highlighted", i0 != nil && m.playingShot == m.shots.count - 1, m.playingShot as Any)
+        m.show(.shot(m.shots[1].id)); await wait(0.8); let u = m.shots
+        for i in 1...20 { m.previewSelection(Double(i) * 0.05, 9) }
+        ok("Dragging a handle doesn't save yet", m.shots == u); m.setSelection(1, 9); ok("Letting go saves once", near(m.shots[1].start, 1, 0.001) && near(m.shots[1].end, 9, 0.001)); m.undo(); ok("One undo restores the trim", m.shots == u); m.show(.nothing)
+        lines.append("DONE"); ok("ready for drag test", m.shots.count == 4, m.shots.count)
+    }
+}
