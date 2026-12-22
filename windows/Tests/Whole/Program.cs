@@ -314,6 +314,7 @@ void Verify(string what, string? file, Expected due)
         else wrong.Add($"#{number} instead of #{right} at {time:0.0000} s");
     }
     Check(wrong.Count == 0, $"{what}: {pictures.Count} pictures, {wrong.Count} wrong, {near} on an edge{(wrong.Count == 0 ? "" : $": {string.Join(", ", wrong.Take(6))}")}");
+    if (wrong.Count > 0) File.Copy(file, Path.Combine(Out, Path.GetFileName(file)), true);
     Check(Math.Abs(pictures[^1].Time - due.Pictures[^1].Time) < 0.04 && pictures[0].Time < 0.001, $"{what}: from {pictures[0].Time:0.0000} to {pictures[^1].Time:0.0000} s, as it should be ({due.Pictures[^1].Time:0.0000} s)");
     var silent = due.Beeps.Where(b => b > 0.05 && b < due.Length - 0.1 && !beeps.Any(x => Math.Abs(x - b) < 0.04)).ToList();
     var off = due.Beeps.SelectMany(b => beeps.Where(x => Math.Abs(x - b) < 0.04).Select(x => x - b)).ToList();
@@ -340,7 +341,8 @@ Part("clips", () =>
     app.Keys(Ctrl, 'E');
     app.Get("1080p*");
     app.Click("1080p*", ControlType.RadioButton);
-    var small = app.Has("Smaller file", 1);
+    // 720p has the same words under it.
+    var small = app.Find("Smaller file", ControlType.Button, 1) is not null;
     app.Keys(Esc);
     if (small) Verify("a smaller 1080p", Export(app, "1080p", true, "Smaller"), due);
     else Console.WriteLine("        This Windows can't make smaller files.");
