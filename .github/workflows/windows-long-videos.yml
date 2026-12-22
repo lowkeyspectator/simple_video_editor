@@ -1,8 +1,8 @@
-# Only in this trial branch: tries the quick way to the sound of long videos.
-name: Sound of long videos
+# Only on this branch: tries the quick way to the pictures of long videos.
+name: Pictures of long videos
 on:
   push:
-    branches: [native-windows-sound]
+    branches: [native-windows-long-videos]
 permissions: { contents: read, actions: read }
 env:
   DOTNET_NOLOGO: true
@@ -17,7 +17,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with: { dotnet-version: 10.0.x }
       - uses: actions/download-artifact@v8
-        with: { name: videos, path: videos, run-id: 51052429995, github-token: "${{ github.token }}" }
+        with: { name: videos, path: videos, run-id: 51073574864, github-token: "${{ github.token }}" }
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
       - run: dotnet run --project windows/Tests/Core -c Release
         env: { VIDEOS: "${{ github.workspace }}/videos" }
@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
-        with: { name: videos, path: videos, run-id: 51052429995, github-token: "${{ github.token }}" }
+        with: { name: videos, path: videos, run-id: 51073574864, github-token: "${{ github.token }}" }
       - name: Install Media Foundation, which Windows Server leaves out
         if: matrix.os == 'windows-latest'
         shell: pwsh

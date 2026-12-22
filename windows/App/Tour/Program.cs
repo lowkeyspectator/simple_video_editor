@@ -91,7 +91,7 @@ void Round(string name)
 }
 
 /// <summary>The same for music and fades.</summary>
-void Tune(string name) => Finishing(() =>
+void Tune(string name)
 {
     var home = Home($"tune-{name}", videos);
     Highlights(home, "Sunny afternoon");
@@ -115,13 +115,6 @@ void Tune(string name) => Finishing(() =>
     app.Shot($"{name}-music-smallest");
     app.Keys(Esc);
     app.Close();
-});
-
-/// <summary>Does something with an app that has music and fades. Nobody else is offered them before the player can do its part.</summary>
-void Finishing(Action what)
-{
-    Environment.SetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_FINISHES", "1");
-    try { what(); } finally { Environment.SetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_FINISHES", null); }
 }
 
 /// <summary>A list of five clips, 37 seconds together. With a song, it also has that under them, and crossfades between them.</summary>
@@ -1019,14 +1012,6 @@ Part("music", () =>
     }
     bool Loud(double level) => Says("music", m => m is { } music && music.TryGetProperty("volume", out var v) && Math.Abs(v.GetDouble() - level) < 0.001);
 
-    using (var plain = new Session(exe, home))
-    {
-        plain.Click("Show all 5 clips");
-        plain.Get("Play all");
-        Check(plain.Find("Add music", null, 0) is null && plain.Find("Fades between clips*", null, 0) is null, "music and fades aren't offered before the player can do them");
-        plain.Close();
-    }
-    Finishing(() =>
     {
         using var app = new Session(exe, home);
         AutomationElement Knob() => app.Get("Music volume", ControlType.Slider);
@@ -1155,7 +1140,7 @@ Part("music", () =>
         Check(app.Has("Your highlights are ready", 180), "highlights with music and fades can be exported");
         app.Click("Done");
         app.Close();
-    });
+    }
     // Once more, big enough to judge every line.
     Desktop.Scale(175);
     try

@@ -34,6 +34,7 @@ public sealed class Engine : IMedia, IDisposable
 
     private readonly Lazy<bool> smaller = new(() => Mf.Has(Windows.Win32.PInvoke.MFT_CATEGORY_VIDEO_ENCODER, Windows.Win32.PInvoke.MFVideoFormat_HEVC, input: false));
     public bool MakesSmaller => smaller.Value;
+    public bool Finishes => true;
 
     public Task<MediaInfo> OpenAsync(string file, CancellationToken cancel = default) => Task.Run(() => Find(file), cancel).WaitAsync(cancel);
 

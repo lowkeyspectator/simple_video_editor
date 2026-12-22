@@ -16,6 +16,9 @@ public sealed partial class App : Application
     public static Settings Settings { get; private set; } = null!;
     public static MainWindow Window { get; private set; } = null!;
 
+    /// <summary>What the app calls itself. In the Microsoft Store it has a name of its own, and its window has to show the same one.</summary>
+    public static string Called { get; } = Native.Packaged ? Windows.ApplicationModel.Package.Current.DisplayName : "simple_video_editor";
+
     // Tests use a folder of their own, so they never touch anyone's highlights.
     private static readonly string? trial = Environment.GetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_HOME");
 
@@ -58,11 +61,7 @@ public sealed partial class App : Application
         Engine.Noticed += Note;
         Engine = new();
         Player = new(Engine);
-        IMedia media = Engine;
-#if DRIVE
-        if (Environment.GetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_FINISHES") is not null) media = new Finishing(Engine);
-#endif
-        Editor = new(new Store(Home), Settings, media, Player);
+        Editor = new(new Store(Home), Settings, Engine, Player);
         GrowIcons();
         Reached("editor");
         Window = new();

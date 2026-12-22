@@ -175,12 +175,24 @@ internal static class Clouds
         var picture = await engine.PictureAsync(new(film, 3, 640, 0));
         Check.That(picture is not null && Films.Number(picture) == 90, $"picture {Size(picture)}");
 
-        // Later Windows needs the space for something else.
+        // Later Windows needs the space for something else. The small pictures keep their last video open for two seconds.
+        cloud.Connect();
         Check.That(!engine.Away(new(film)), "it is said to be away");
-        Check.That(CloudFolder.Empty(film) == 0, "it couldn't be taken off the disk");
+        watch.Restart();
+        int? refused = null;
+        while (refused is null)
+        {
+            try { refused = CloudFolder.Empty(film); }
+            catch (IOException) when (watch.ElapsedMilliseconds < 5000) { await Task.Delay(50); }
+        }
+        Check.Note($"free after {watch.ElapsedMilliseconds} ms");
+        Check.That(refused == 0, $"it couldn't be taken off the disk: 0x{refused:X}");
         Check.That(engine.Away(new(film)), $"nobody noticed that it is gone: {Look(film)}");
+        cloud.Take();
         try { await engine.OpenAsync(film); Check.That(false, "it was opened"); }
         catch (EditorException e) { Check.That(e.Message.Contains("only in the cloud"), e.Message); }
+        var again = Asked(cloud);
+        Check.That(again == "nothing asked for", again);
     }
 
     private static async Task Stop(Engine engine, CloudFolder.Policy policy)

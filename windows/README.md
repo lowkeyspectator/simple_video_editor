@@ -1,10 +1,10 @@
 # Simple Video Editor for Windows
 
-The native Windows version, written in C# with WinUI 3, the toolkit behind Windows 11's own apps. It does what the Mac app does: watch, press one button to keep the last few seconds, trim, reorder, export. `highlights.json` has the same form on every system.
+The native Windows version, written in C# with WinUI 3, the toolkit behind Windows 11's own apps. It does what the Mac app does: watch, press one button to keep the last few seconds, trim, reorder, add music and fades, export. `highlights.json` has the same form on every system.
 
 ## Get it
 
-1. Download `simple_video_editor-1.0-windows-setup.exe` from the [releases page](https://github.com/lowkeyspectator/simple_video_editor/releases). It has the right version for every PC, with an Intel, AMD or Arm processor.
+1. Download `simple_video_editor-1.1-windows-setup.exe` from the [releases page](https://github.com/lowkeyspectator/simple_video_editor/releases). It has the right version for every PC, with an Intel, AMD or Arm processor.
 2. Open it. Windows says that it protected your PC, because the app isn't signed yet and Windows doesn't know it. Click **More info**, then **Run anyway**.
 3. Click **Install**. The app opens, and from then on it is in the Start menu.
 
@@ -22,7 +22,7 @@ HEVC videos, which many phones record, need Microsoft's [HEVC add-on](https://ap
 
 ## Where things are kept
 
-`Videos\simple_video_editor\` holds the highlights list (`highlights.json`), the list as it was when the app last opened (`highlights-backup.json`), and the copied footage (`Shots\`). The window's place and your choices are in `%LOCALAPPDATA%\simple_video_editor\settings.json`. If something unexpected happens, its details are added to `problems.txt` next to that. In the version from the Microsoft Store, both are in `%LOCALAPPDATA%\Packages\<package>\LocalCache\Local\simple_video_editor\`, and Windows deletes them with the app.
+`Videos\simple_video_editor\` holds the highlights list (`highlights.json`), the list as it was when the app last opened (`highlights-backup.json`), and the copied footage and music (`Shots\`). The window's place and your choices are in `%LOCALAPPDATA%\simple_video_editor\settings.json`. If something unexpected happens, its details are added to `problems.txt` next to that. In the version from the Microsoft Store, both are in `%LOCALAPPDATA%\Packages\<package>\LocalCache\Local\simple_video_editor\`, and Windows deletes them with the app.
 
 ## Keys
 

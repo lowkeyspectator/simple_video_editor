@@ -99,13 +99,13 @@ $videos = [Environment]::GetFolderPath('MyVideos')
 $video = Join-Path $videos $sample.Name
 Copy-Item -LiteralPath $sample.FullName $video
 [Hand]::Over($video, $kind)
-$shown = Wait-For { (App).MainWindowTitle -like 'Final*simple_video_editor' } 12
+$shown = Wait-For { (App).MainWindowTitle -like 'Final*Simple Video Highlights' } 12
 Check 'while it runs, it changes to that video' $shown
 One 'it is still one copy'
 $null = $app.CloseMainWindow()
 Check 'it closes' $app.WaitForExit(5000)
 [Hand]::Over($video, $kind)
-Check 'closed, it opens and shows that video' (Wait-For { (App).MainWindowTitle -like 'Final*simple_video_editor' } 30)
+Check 'closed, it opens and shows that video' (Wait-For { (App).MainWindowTitle -like 'Final*Simple Video Highlights' } 30)
 
 "`nPlaying it, adding it to the highlights and exporting them"
 Add-Type -AssemblyName System.Windows.Forms

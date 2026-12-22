@@ -167,7 +167,9 @@ internal sealed class Projector(Gpu gpu, Programme show, bool plain) : IDisposab
         double refreshes = (next.Time - track.Picture!.Time) / show.Parts[track.Part].Pace / step, whole = Math.Round(refreshes);
         var due = show.TimeAt(track.Part, track.Reader.Due);
         if (whole < 1 || Math.Abs(refreshes - whole) > 0.1 || Math.Abs(due - time) > 0.2 * step) return time;
-        return up < whole - 0.5 ? Math.Min(time, due - 0.0001) : Math.Max(time, due + 0.0001);
+        if (up > whole - 0.5) return Math.Max(time, due + 0.0001);
+        // Where every refresh brings a picture, one that waits would only be left out at the next.
+        return whole > 1 ? Math.Min(time, due - 0.0001) : time;
     }
 
     /// <summary>The time of these pictures has come. Right after a pause they can be one ahead.</summary>

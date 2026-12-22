@@ -185,6 +185,8 @@ internal sealed unsafe class CloudFolder : IDisposable
                     if (!Offline) data.Buffer = b;
                     result = CfExecute(&answer, &data);
                 }
+                // Windows refuses a piece that was on its way when the download was stopped, and tells us about the stop a moment later.
+                if (result < 0 && job.Stop.Token.WaitHandle.WaitOne(1000)) return;
                 if (result < 0) { Trouble.Enqueue($"0x{result:X8} for {Path.GetFileName(film)} at {at}"); return; }
                 if (Offline) return;
                 Interlocked.Add(ref sent, part.Length);

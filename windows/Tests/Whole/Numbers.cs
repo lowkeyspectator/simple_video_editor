@@ -26,26 +26,57 @@ internal sealed record Clip(Sample From, double Start, double End)
     public double Length => End - Start;
 }
 
+/// <summary>How one clip gives way to the next: at once, through black, or in a crossfade, which shows both and is that much shorter.</summary>
+internal enum Between { Cut, Black, Both }
+
+/// <summary>What Windows itself finds in a video.</summary>
+/// <param name="Pictures">When each picture comes up, its number, and how bright its 16 cells are: 16 is black, and 235 is white.</param>
+/// <param name="Beeps">When each beep begins.</param>
+/// <param name="Notes">For every tenth of a second, how loud each of the test song's five notes is. 1 is as loud as it gets.</param>
+/// <param name="Trouble">Why it can't be looked at, or null.</param>
+internal sealed record Found(List<(double Time, int Number, byte[] Cells)> Pictures, List<double> Beeps, List<(double Time, double[] Loud)> Notes, string? Trouble);
+
 /// <summary>What the highlights have to look and sound like, worked out from the list alone.</summary>
 internal sealed class Expected
 {
-    /// <summary>When each picture is due, and its number.</summary>
+    /// <summary>When each picture is due, and its number. Where two clips overlap, the picture that shows more.</summary>
     public List<(double Time, int Number)> Pictures { get; } = [];
+    /// <summary>When each beep begins that is loud enough to be found for sure.</summary>
     public List<double> Beeps { get; } = [];
+    /// <summary>When each beep begins, also those that a fade makes quiet.</summary>
+    public List<double> Heard { get; } = [];
     public List<double> Cuts { get; } = [];
+    /// <summary>Where a fade leaves no number that can be read on the screen.</summary>
+    public List<(double From, double To)> Unclear { get; } = [];
     public double Length { get; }
 
-    public Expected(IEnumerable<Clip> clips)
+    private readonly Between between;
+    private readonly List<(Clip Clip, double Start, double In, double Out)> placed = [];
+
+    public Expected(IReadOnlyList<Clip> clips, Between between = Between.Cut)
     {
-        foreach (var clip in clips)
+        this.between = between;
+        for (var i = 0; i < clips.Count; i++)
         {
-            var beep = clip.From.Beep;
-            Cuts.Add(Length);
-            foreach (var (time, number) in clip.From.Pictures.Skip(clip.From.IndexAt(clip.Start)).TakeWhile(p => p.Time < clip.End - 0.004))
-                Pictures.Add((Length + Math.Max(0, time - clip.Start), number));
-            for (var b = Math.Ceiling(clip.Start / beep) * beep; b < clip.End; b += beep) Beeps.Add(Length + b - clip.Start);
+            var (clip, before, after) = (clips[i], Join(i - 1), Join(i));
+            if (between == Between.Both) Length -= before;
+            var start = Length;
+            Cuts.Add(start);
+            placed.Add((clip, start, before, after));
+            var (from, to) = between == Between.Both ? (clip.Start + before / 2, clip.End - after / 2) : (clip.Start, clip.End);
+            foreach (var (time, number) in clip.From.Pictures.Skip(clip.From.IndexAt(from)).TakeWhile(p => p.Time < to - 0.004))
+                Pictures.Add((start + Math.Max(from, time) - clip.Start, number));
+            for (var b = Math.Ceiling(clip.Start / clip.From.Beep) * clip.From.Beep; b < clip.End; b += clip.From.Beep)
+            {
+                Heard.Add(start + b - clip.Start);
+                if (Level(placed[^1], Heard[^1]) > 0.6) Beeps.Add(Heard[^1]);
+            }
+            if (before > 0) Unclear.Add(between == Between.Both ? (start + before * 0.3, start + before * 0.7) : (start - before * 0.44, start + before * 0.44));
             Length += clip.Length;
         }
+
+        // Half a second from each clip to the next, but never more than a third of either.
+        double Join(int first) => between == Between.Cut || first < 0 || first + 1 >= clips.Count ? 0 : Math.Min(0.5, Math.Min(clips[first].Length, clips[first + 1].Length) / 3);
     }
 
     /// <summary>Which picture is due at a time.</summary>
@@ -53,6 +84,67 @@ internal sealed class Expected
     {
         var i = Pictures.FindLastIndex(p => p.Time <= time + Sample.Early);
         return Pictures[Math.Max(0, i)].Number;
+    }
+
+    /// <summary>How much of a clip there is at a time while it's on. Through black, each clip has half of the time, and in the middle there is nothing for a sixth of it.</summary>
+    private double Level((Clip Clip, double Start, double In, double Out) p, double time)
+    {
+        return Math.Min(Ramp(time - p.Start, p.In), Ramp(p.Start + p.Clip.Length - time, p.Out));
+        double Ramp(double since, double join) => join == 0 ? 1 : Math.Clamp(between == Between.Black ? (since - join / 12) / (join * 5 / 12) : since / join, 0, 1);
+    }
+
+    /// <summary>How far the cells of a picture are from what they should be at this time, at most. The brightness goes from 16 to 235.</summary>
+    public double Off(double time, byte[] cells)
+    {
+        var on = placed.Where(p => time > p.Start - 1e-4 && time < p.Start + p.Clip.Length - 1e-4).DefaultIfEmpty(placed[^1]).ToList();
+        var best = double.MaxValue;
+        // On the edge between two pictures either one is right, in each of the two clips.
+        double[] edges = [0, -0.004, 0.004];
+        foreach (var a in edges)
+            foreach (var b in on.Count > 1 ? edges : [0])
+            {
+                var worst = 0.0;
+                for (var cell = 0; cell < cells.Length; cell++)
+                {
+                    var light = 16.0;
+                    for (var i = 0; i < on.Count; i++)
+                    {
+                        var number = on[i].Clip.From.At(on[i].Clip.Start + time - on[i].Start + (i == 0 ? a : b));
+                        if ((number >> (cells.Length - 1 - cell) & 1) != 0) light += 219 * Level(on[i], time);
+                    }
+                    worst = Math.Max(worst, Math.Abs(light - cells[cell]));
+                }
+                best = Math.Min(best, worst);
+            }
+        return best;
+    }
+
+    /// <summary>Whether a fade is on.</summary>
+    public bool Fading(double time) => placed.Any(p => time > p.Start && time < p.Start + p.Clip.Length && Level(p, time) < 1);
+
+    /// <summary>
+    /// Compares the notes in a finished video with the song that has to be under all of it: five seconds with a note each,
+    /// again and again, which fade out during the last two seconds. Tells what is wrong, or null.
+    /// </summary>
+    public string? Song(List<(double Time, double[] Loud)> notes, double volume, out string summary)
+    {
+        var (wrong, compared, most) = (new List<string>(), 0, 0.0);
+        foreach (var (time, loud) in notes)
+        {
+            var within = time % 1;
+            // Every second begins with a chirp. And a beep is so loud that nothing else can be heard next to it.
+            if (within is < 0.06 or > 0.899 || time + 0.1 > Length || Heard.Any(b => time + 0.1 > b - 0.02 && time < b + 0.08)) continue;
+            var due = 0.3 * volume * Math.Clamp((Length - time - 0.05) / Math.Min(2, Length / 3), 0, 1);
+            compared++;
+            for (var i = 0; i < loud.Length; i++)
+            {
+                var off = loud[i] - (i == (int)(time % 5) ? due : 0);
+                most = Math.Max(most, Math.Abs(off));
+                if (Math.Abs(off) > 0.002 + due * 0.1) wrong.Add($"note {i + 1} is {loud[i]:0.0000} loud instead of {loud[i] - off:0.0000} at {time:0.0} s");
+            }
+        }
+        summary = $"the song is heard at all {compared} moments that were compared, at most {most / (0.3 * volume) * 100:0} % louder or quieter than it should be";
+        return compared < Length ? $"only {compared} moments could be compared" : wrong.Count == 0 ? null : $"{wrong.Count} times not: {string.Join(", ", wrong.Take(5))}";
     }
 }
 
@@ -161,11 +253,15 @@ internal sealed record Watched(List<(double At, int Number)> Seen, int Looks, do
         if (seen.Count < 3) { summary = $"only {seen.Count} pictures"; return $"it never played: {string.Join(", ", Seen.Take(8).Select(s => $"#{s.Number} at {s.At:0.00} s"))}"; }
         var strange = new List<string>();
         var found = new List<(double At, double Due)>();
+        var unclear = new List<double>();
         var next = 0;
         foreach (var (at, number) in seen)
         {
+            if (number < 0 && due.Unclear.Count > 0) { unclear.Add(at); continue; }
             var i = due.Pictures.FindIndex(next, p => p.Number == number);
             // A picture that comes back, or one from somewhere else.
+            // The cells and the grey under them are looked at one after the other. In a fade from black the cells can still be dark, and the grey isn't any more.
+            if (i < 0 && number == 0 && due.Unclear.Count > 0) { unclear.Add(at); continue; }
             if (i < 0) { strange.Add($"#{number} at {at:0.000} s"); continue; }
             next = i;
             found.Add((at, due.Pictures[i].Time));
@@ -174,10 +270,12 @@ internal sealed record Watched(List<(double At, int Number)> Seen, int Looks, do
         // The clock of this test and the video's began at different moments, and only that difference may be there.
         var offs = found.Select(f => f.Due - f.At * speed).Order().ToList();
         var middle = offs[offs.Count / 2];
+        // Only in the middle of a fade may there be no number.
+        strange.AddRange(unclear.Where(at => !due.Unclear.Any(u => at * speed + middle > u.From - 0.08 && at * speed + middle < u.To + 0.08)).Select(at => $"no number at {at:0.000} s"));
         var late = found.Max(f => middle - (f.Due - f.At * speed)) / speed;
         var early = found.Max(f => f.Due - f.At * speed - middle) / speed;
         var gaps = found.Zip(found.Skip(1), (a, b) => (a.Due, Took: b.At - a.At)).OrderByDescending(g => g.Took).ToList();
-        var passed = due.Pictures.Count(p => p.Time >= found[0].Due && p.Time <= found[^1].Due);
+        var passed = due.Pictures.Count(p => p.Time >= found[0].Due && p.Time <= found[^1].Due && !due.Unclear.Any(u => p.Time > u.From && p.Time < u.To));
         summary = $"{found.Count} of {passed} pictures seen in {found[^1].At - found[0].At:0.0} s, at most {late * 1000:0} ms late and {early * 1000:0} ms early, longest wait {gaps[0].Took * 1000:0} ms at {gaps[0].Due:0.00} s ({Looks} looks, {Blind * 1000:0} ms apart at most)";
         if (strange.Count > 0) return $"{strange.Count} wrong pictures: {string.Join(", ", strange.Take(6))}";
         var pace = (found[^1].Due - found[0].Due) / (found[^1].At - found[0].At) / speed;
