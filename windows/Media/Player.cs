@@ -52,6 +52,7 @@ public sealed class Player : IPlayer, IDisposable
     private double moment;                      // of the programme, that the next refresh will show
     private bool hurry;                         // the next picture is due already
     private bool stale;                         // the picture on screen has to be found and painted again
+    private int settled = -1;                   // the order that pauses, once what is on screen was looked at
     private bool plain, software;               // without the graphics chip: only decoding, or everything
     private bool drawing;                       // as opposed to reading, in case something goes wrong
     private int tries, broken = -1;             // how often it went wrong lately, and the order that was given up
@@ -320,8 +321,14 @@ public sealed class Player : IPlayer, IDisposable
         if (now.Playing) { Tick(now); return 0; }
         // Ready for the next step. Once in a while it looks whether the graphics chip is still there.
         projector.Prepare(now.From, 1, now.Cancel);
-        // If it was paused while the part that comes was still being opened, its picture is due by now.
-        if (projector.Slides.Count > stage.Slides.Count) Show();
+        // A slow PC shows a late picture rather than none, and in a fade that isn't the one for this moment. The right ones
+        // are looked for once, and again as soon as a part is there that was still being opened.
+        if (settled != now.Number && projector.Late(stage.Slides, now.From) || projector.Slides.Count > stage.Slides.Count)
+        {
+            projector.Find(now.From, now.Cancel);
+            if (!Slide.Same(projector.Slides, stage.Slides)) Show();
+        }
+        settled = now.Number;
         return projector.Lacks(now.From) ? 20 : stage.Warm() ? 0 : 2000;
     }
 
@@ -403,7 +410,9 @@ public sealed class Player : IPlayer, IDisposable
         Advance(sound.At(time + beat.Length * 3 / 2), time, now.Rate);
         double length = beat.Length, place = hurry ? moment : projector!.Even(moment, length / Stopwatch.Frequency * now.Rate, (time - came) / length);
         projector!.Follow(place, now.Cancel);
-        var fresh = projector.Slides != stage!.Slides;
+        // The same list is the usual case, and it has to stay a single comparison. A new list of the same pictures is not a new moment.
+        var slides = projector.Slides;
+        var fresh = slides != stage!.Slides && !Slide.Same(slides, stage.Slides);
         // Going on with the next one is the quickest way to catch up. But something has to move on the screen.
         if ((fresh || Fading(place) && place - stage.Time > Often * now.Rate) && projector.Due(place) && (!projector.Behind(place) || Stopwatch.GetElapsedTime(painted, time).TotalSeconds > Rarely))
         {

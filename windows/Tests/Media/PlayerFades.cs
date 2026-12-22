@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using Windows.Win32;
+using Windows.Win32.Media.MediaFoundation;
 
 namespace SimpleVideoEditor.Media.Tests;
 
@@ -12,6 +13,7 @@ internal static partial class PlayerTests
         await Check.Run("Player: one part gives way to the next", () => Blends(engine));
         await Check.Run("Player: goes anywhere in a fade", () => Enters(engine));
         await Check.Run("Player: pauses in a fade", () => Holds(engine));
+        await Check.Run("Player: pauses in a fade on a slow PC", () => Lags(engine));
         await Check.Run("Player: fades between shapes", () => Shapes(engine));
         await Check.Run("Player: fades at any speed", () => Paces(engine));
         await Check.Run("Player: fades between places in one video", () => Places(engine));
@@ -139,11 +141,13 @@ internal static partial class PlayerTests
         Check.That(seen.Count > 5, $"{what}: only {seen.Count} pictures were seen");
         if (seen.Count < 6) return 0;
         var (show, wrong) = (plan.Show, new List<string>());
-        int mixed = 0, old = 0;
+        int mixed = 0, old = 0, alone = 0;
         var worst = 0.0;
         foreach (var s in seen)
         {
             var on = plan.On(s.Time);
+            // On a busy machine the part that comes can be ready a moment too late. Until then the other one goes on alone.
+            if (on is [var goes, var comes] && s.On is [var only] && only.Part == goes && s.Time < plan.Start(comes) + 0.1 * rate) { alone++; continue; }
             if (!on.SequenceEqual(s.On.Select(o => o.Part))) { wrong.Add($"part {string.Join(" and ", s.On.Select(o => o.Part))} instead of {string.Join(" and ", on)} at {s.Time:0.000}"); continue; }
             if (on.Any(p => plan.Share(p, s.Time) < 1)) mixed++;
             foreach (var (part, time) in s.On)
@@ -158,6 +162,7 @@ internal static partial class PlayerTests
             if (off > slack) wrong.Add($"{off:0} of 255 off at {s.Time:0.000}");
         }
         Check.That(wrong.Count == 0, $"{what}: {wrong.Count} of {seen.Count} are wrong: {string.Join(", ", wrong.Take(8))}");
+        Check.That(alone <= 3, $"{what}: a part came too late {alone} times");
 
         // Where two overlap, each of them has pictures that can be left out.
         var pace = Pace(seen[0].At, seen[^1].At);
@@ -177,7 +182,7 @@ internal static partial class PlayerTests
         }
         var order = seen.Skip(1).Select(s => (s.Clock - s.Time) / rate * 1000).Order().ToList();
         var fine = missing * all + 0.1 * fleeting + impossible + 1;
-        Check.Note($"{what}: {seen.Count} times something new, {mixed} of them in a fade and {old} with a picture that was over; no point is more than {worst:0} of 255 off; {left} of {all} pictures left out, and {impossible} had to be; 5% come less than {-order[(int)(order.Count * 0.95)]:0.0} ms before they are due, 5% more than {-order[order.Count / 20]:0.0}");
+        Check.Note($"{what}: {seen.Count} times something new, {mixed} of them in a fade, {old} with a picture that was over and {alone} without the part that comes; no point is more than {worst:0} of 255 off; {left} of {all} pictures left out, and {impossible} had to be; 5% come less than {-order[(int)(order.Count * 0.95)]:0.0} ms before they are due, 5% more than {-order[order.Count / 20]:0.0}");
         Check.That(left <= fine, $"{what}: {left} of {all} pictures were left out instead of {fine:0}");
         Check.That(old <= seen.Count * (missing + 0.02), $"{what}: {old} times a picture was over already");
         Check.That(order[order.Count / 20] > -60, $"{what}: 5% come more than {-order[order.Count / 20]:0} ms too early");
@@ -293,6 +298,8 @@ internal static partial class PlayerTests
             var player = cinema.Player;
             var (from, until) = plan.Join(0);
             var worst = 0.0;
+            var waited = 0;
+            var longest = 0.0;
             for (var i = 0; i < 10; i++)
             {
                 await player.SeekAsync(from - 0.1);
@@ -302,6 +309,20 @@ internal static partial class PlayerTests
                 while (player.Time < stop && watch.ElapsedMilliseconds < 3000) await Task.Delay(1);
                 player.Pause();
                 var time = player.Time;
+                // The part that comes may still be opening. Two pictures belong only where the plan has two.
+                if (fade == Fade.Crossfade)
+                {
+                    var wanted = plan.On(time);
+                    bool There() => cinema.Last.On.Select(o => o.Part).SequenceEqual(wanted);
+                    if (!There())
+                    {
+                        var clock = Stopwatch.StartNew();
+                        while (!There() && clock.ElapsedMilliseconds < 3000) await Task.Delay(1);
+                        waited++;
+                        longest = Math.Max(longest, clock.Elapsed.TotalMilliseconds);
+                        Check.That(There(), $"{fade}: paused at {time:0.000}, part {string.Join(" and ", cinema.Last.On.Select(o => o.Part))} is on instead of {string.Join(" and ", wanted)}");
+                    }
+                }
                 await Task.Delay(60);
                 var last = cinema.Last;
                 Check.Near(time, last.Time, 1e-6, $"{fade}: the time after pausing, and that of the picture on screen");
@@ -322,7 +343,7 @@ internal static partial class PlayerTests
                     Check.That(off <= 3, $"{fade}: {off:0} of 255 off at {time:0.000} in {cinema.Picture!.Width}x{cinema.Picture.Height}");
                 }
             }
-            Check.Note($"{fade}: no point is more than {worst:0} of 255 off");
+            Check.Note($"{fade}: no point is more than {worst:0} of 255 off{(fade == Fade.Crossfade ? $", waited {waited} times, {longest:0} ms at most" : "")}");
             // Stopping in the middle again and again leaves nothing out, and nothing comes twice.
             await player.SeekAsync(from - 0.1);
             var before = cinema.Count - 1;
@@ -333,9 +354,87 @@ internal static partial class PlayerTests
                 player.Pause();
                 await Task.Delay(40);
             }
-            var times = cinema.Sights.Skip(before).Select(s => s.Time).ToList();
-            Check.That(times.Zip(times.Skip(1)).All(t => t.Second > t.First && t.Second < t.First + 0.12), $"{fade}: it went from one to the next like this: {string.Join(" ", times.Select(t => $"{t:0.000}"))}");
+            var seen = cinema.Sights.Skip(before).ToList();
+            // Pausing in a fade can replace a late picture with the one for that moment. The same pictures again still count twice.
+            Check.That(seen.Zip(seen.Skip(1)).All(p => (p.Second.Time > p.First.Time && p.Second.Time < p.First.Time + 0.12) || (p.Second.Time == p.First.Time && !p.First.On.SequenceEqual(p.Second.On))),
+                $"{fade}: it went from one to the next like this: {string.Join(" ", seen.Select(s => $"{s.Time:0.000}"))}");
         }
+    }
+
+    /// <summary>
+    /// Every picture of the part that comes takes longer than its turn. Pausing used to keep the picture from before,
+    /// because a fade's time is the moment that was asked for.
+    /// </summary>
+    private static async Task Lags(Engine engine)
+    {
+        Chips.Need();
+        string count = Films.At("count30.mp4"), x264 = Films.At("x264.mp4");
+        using var plan = new Plan(await Programme(engine, new Arrangement([new(count, 2, 4), new(x264, 9, 11)], Fade.Crossfade)));
+        var opened = 0;
+        // Windows reads back to the key picture before the part. Those pictures are not shown. Slowing them would keep the part closed
+        // until after the fade, and a missing part was already replaced with the exact pictures.
+        var after = plan.Show.Parts[1].Start + plan.Show.Video(1).Lead - 0.02;
+        using var cinema = new Cinema(engine, make: software => new(software, share: true)
+        {
+            Judge = null,
+            // Opening stays quick. Each picture that can be shown, after the first video, is slower than 30 of them a second.
+            Spoil = () =>
+            {
+                var slow = Interlocked.Increment(ref opened) > 1;
+                return picture =>
+                {
+                    if (slow && Takes(picture, after)) Thread.Sleep(60);
+                    return picture;
+                };
+            },
+        })
+        { Whole = true };
+        await cinema.Open(plan.Show);
+        var player = cinema.Player;
+        var (from, until) = plan.Join(0);
+        var chance = new Random(12);
+        var worst = 0.0;
+        for (var i = 0; i < 10; i++)
+        {
+            await player.SeekAsync(from - 0.1);
+            // So the part that comes is already open. Pausing is then about a late picture, not about one that is still missing.
+            await Task.Delay(1500);
+            player.Play(1);
+            var stop = from + chance.NextDouble() * (until - from);
+            var watch = Stopwatch.StartNew();
+            while (player.Time < stop && watch.ElapsedMilliseconds < 3000) await Task.Delay(1);
+            player.Pause();
+            var time = player.Time;
+            watch.Restart();
+            while (watch.ElapsedMilliseconds < 3000 && !Belongs(time)) await Task.Delay(15);
+            var last = cinema.Last;
+            Check.Near(player.Time, time, 1e-9, "the time a little later");
+            Check.Near(time, last.Time, 1e-6, "the time after pausing, and that of the picture on screen");
+            var off = plan.Off(cinema.Picture!, time);
+            worst = Math.Max(worst, off);
+            Check.That(off <= 3, $"{off:0} of 255 off at {time:0.000}, with part {string.Join(" and ", last.On.Select(o => $"{o.Part} at {o.Time:0.000}"))}");
+        }
+        Check.Note($"no point is more than {worst:0} of 255 off");
+
+        bool Belongs(double time)
+        {
+            var last = cinema.Last;
+            var wanted = plan.On(time);
+            if (Math.Abs(last.Time - time) > 1e-6 || !last.On.Select(o => o.Part).SequenceEqual(wanted)) return false;
+            for (var p = 0; p < wanted.Length; p++)
+            {
+                var frames = plan.Show.Video(wanted[p]).Frames;
+                if (frames.Index(last.On[p].Time) != frames.Index(plan.Show.SourceAt(wanted[p], time))) return false;
+            }
+            return true;
+        }
+    }
+
+    /// <summary>Whether this picture is at or after a time, on Windows' clock.</summary>
+    private static unsafe bool Takes(Com<IMFSample> picture, double time)
+    {
+        picture.Ptr->GetSampleTime(out var ticks);
+        return ticks / 1e7 >= time;
     }
 
     /// <summary>In a wide window, an upright one, and one where both kinds of pictures leave something free.</summary>

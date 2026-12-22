@@ -37,7 +37,12 @@ internal sealed class Programme(Arrangement all, IReadOnlyDictionary<string, Med
 /// <summary>A picture that is on, for the stage.</summary>
 /// <param name="Part">Which part it belongs to, counted from 0.</param>
 /// <param name="Turn">Clockwise, in degrees, to make it upright.</param>
-internal sealed record Slide(int Part, MediaInfo Video, Decoded Picture, int Turn);
+internal sealed record Slide(int Part, MediaInfo Video, Decoded Picture, int Turn)
+{
+    /// <summary>Whether these show the same pictures, including when the list was built again. The time can be read after a picture was let go.</summary>
+    public static bool Same(IReadOnlyList<Slide> one, IReadOnlyList<Slide> other) =>
+        ReferenceEquals(one, other) || (one.Count == other.Count && one.Zip(other).All(s => s.First.Part == s.Second.Part && s.First.Picture.Time == s.Second.Picture.Time));
+}
 
 /// <summary>
 /// Finds the pictures for every moment of what is open: one, or two while a part gives way to the next. That one is
@@ -183,11 +188,17 @@ internal sealed class Projector(Gpu gpu, Programme show, bool plain) : IDisposab
 
     private bool Behind(Track track, double time)
     {
-        if (track.Ended) return false;
-        // Until it is decoded, the video's index says when it comes.
-        var frames = track.Video.Frames;
-        var after = frames.Index(track.Reader.Now!.Time) + 1;
-        return (track.Reader.Next?.Time ?? (after < frames.Count ? frames.At(after) : double.MaxValue)) <= show.SourceAt(track.Part, time);
+        // Until the next one is decoded, the video's index says when it comes.
+        return !track.Ended && (track.Reader.Next?.Time ?? After(track.Video, track.Reader.Now!.Time)) <= show.SourceAt(track.Part, time);
+    }
+
+    /// <summary>One of these pictures is over at that moment, as far as the videos' indexes tell.</summary>
+    public bool Late(IReadOnlyList<Slide> pictures, double time) => pictures.Any(s => After(s.Video, s.Picture.Time) <= show.SourceAt(s.Part, time));
+
+    private static double After(MediaInfo video, double time)
+    {
+        var next = video.Frames.Index(time) + 1;
+        return next < video.Frames.Count ? video.Frames.At(next) : double.MaxValue;
     }
 
     /// <summary>Decodes the following pictures, and gets the next part ready if it comes soon.</summary>
