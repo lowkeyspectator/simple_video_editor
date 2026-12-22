@@ -26,7 +26,7 @@ extension Model {
             var failed = 0
             for item in items {
                 if let movie = try? await item.loadTransferable(type: PickedMovie.self) {
-                    if !(await keep(movie.url, moving: true)) { failed += 1 }
+                    if await keep(movie.url, moving: true) == nil { failed += 1 }
                     try? FileManager.default.removeItem(at: movie.url.deletingLastPathComponent())
                 } else { failed += 1 }
                 importing -= 1
@@ -43,7 +43,7 @@ extension Model {
             var failed = 0
             for url in urls {
                 let scoped = url.startAccessingSecurityScopedResource()
-                if !(await keep(url, moving: false)) { failed += 1 }
+                if await keep(url, moving: false) == nil { failed += 1 }
                 if scoped { url.stopAccessingSecurityScopedResource() }
                 importing -= 1
                 refresh()
@@ -56,7 +56,8 @@ extension Model {
         if failed > 0 { error = failed == 1 ? "One video couldn't be added." : "\(failed) videos couldn't be added." }
     }
 
-    private func keep(_ url: URL, moving: Bool) async -> Bool {
+    /// Where the video is kept, or nil when it couldn't be.
+    func keep(_ url: URL, moving: Bool) async -> URL? {
         let folder = folder
         return await Task.detached(priority: .userInitiated) {
             let fm = FileManager.default
@@ -64,13 +65,13 @@ extension Model {
             let base = url.deletingPathExtension().lastPathComponent
             var dest = folder.appendingPathComponent("\(base).\(ext)"), n = 2
             while fm.fileExists(atPath: dest.path) {
-                if fileSize(dest.path) == fileSize(url.path) { return true }     // already here
+                if fileSize(dest.path) == fileSize(url.path) { return dest }     // already here
                 dest = folder.appendingPathComponent("\(base) \(n).\(ext)"); n += 1
             }
             do {
                 if moving { try fm.moveItem(at: url, to: dest) } else { try fm.copyItem(at: url, to: dest) }
-                return true
-            } catch { return false }
+                return dest
+            } catch { return nil }
         }.value
     }
 

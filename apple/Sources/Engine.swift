@@ -43,6 +43,7 @@ enum EngineError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .missing(let names): return "Can't find the footage for: " + names.joined(separator: ", ")
+            + ". In your clips, choose “Find video…” to show where the video is now, or remove the clip."
         case .empty: return "There are no clips in your highlights yet."
         case .noVideo(let n): return "\(n) has no video that this device can play."
         case .export(let m): return m

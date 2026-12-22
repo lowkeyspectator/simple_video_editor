@@ -175,6 +175,7 @@ struct Storyboard: View {
             .font(.headline).buttonStyle(.plain)
         }
         .padding(18)
+        .modifier(FindingVideos())
         .onDrop(of: [.fileURL], isTargeted: nil) { items in droppedFiles(items) { m.addWhole($0) } }
     }
 
@@ -262,14 +263,16 @@ private struct ShotRow: View {
     private func play() {
         m.show(.reel, at: m.shots.prefix(index).reduce(0) { $0 + $1.duration }, play: true)
     }
-    private func edit() { m.show(.shot(shot.id)) }
+    private var missing: Bool { m.missing.contains(shot.id) }
+    private func edit() { if missing { find() } else { m.show(.shot(shot.id)) } }
+    private func find() { m.findVideo(for: shot.id) }
     private func move(_ to: Int) { m.move(shot.id, to: to) }
     private func earlier() { move(index - 1) }
     private func later() { move(index + 1) }
     private var last: Bool { index + 1 == m.shots.count }
 
     private var detail: String {
-        guard m.located[shot.id] != nil else { return "Missing" }
+        guard !missing else { return "Missing" }
         var parts = [String(format: "%.1f s", shot.duration)]
         if shot.pace != 1 { parts.append(shot.pace.formatted() + "×") }
         if shot.loudness == 0 { parts.append("Muted") } else if shot.loudness < 1 { parts.append(shot.loudness.formatted(.percent)) }
@@ -281,7 +284,12 @@ private struct ShotRow: View {
             let moment = max(0, shot.start - source.offset + min(4, shot.length / 2))
             Thumbnail(request: FrameRequest(url: source.url, time: moment, tolerance: min(1, shot.length / 3)))
         } else {
-            Image(systemName: "exclamationmark.triangle").accessibilityLabel("Missing")
+            Color(white: 0.14).overlay {
+                if missing {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 20))
+                        .foregroundStyle(trimYellow).accessibilityLabel("Missing")
+                }
+            }
         }
     }
 
@@ -289,8 +297,17 @@ private struct ShotRow: View {
         HStack(spacing: 12) {
             artwork.frame(width: 106, height: 60).clipShape(RoundedRectangle(cornerRadius: 9))
             VStack(alignment: .leading, spacing: 4) {
-                Text("Clip \(index + 1)").font(.headline)
-                Text(detail).monospacedDigit()
+                Text(missing ? "Clip \(index + 1)  ·  Missing" : "Clip \(index + 1)").font(.headline)
+                if missing {
+                    // The name tells which video to look for. The whole row is the button.
+                    Text(shot.title).font(.system(size: 11)).lineLimit(1).truncationMode(.middle)
+                    if m.search.checking == shot.id {
+                        ProgressView().controlSize(.small).accessibilityLabel("Checking the video")
+                    } else {
+                        Text("Find video…").font(.system(size: 12, weight: .semibold)).foregroundStyle(.black)
+                            .padding(.horizontal, 10).padding(.vertical, 2).background(trimYellow, in: Capsule())
+                    }
+                } else { Text(detail).monospacedDigit() }
             }
             Spacer()
             Image(systemName: active ? "speaker.wave.2.fill" : "line.3.horizontal")
@@ -313,7 +330,7 @@ private struct ShotRow: View {
         "Clip \(index + 1) of \(m.shots.count), \(shot.title), \(detail)"
     }
     private var status: String {
-        if m.located[shot.id] == nil { return "Missing footage" }
+        if missing { return "Missing footage" }
         return active ? "Current clip" : ""
     }
     private var accessibleRow: some View {
@@ -321,7 +338,7 @@ private struct ShotRow: View {
         .buttonStyle(.plain).onHover { hover = $0 }
         .accessibilityLabel(Text(description))
         .accessibilityValue(Text(status))
-        .accessibilityHint("Open to trim, or use actions to reorder")
+        .accessibilityHint(missing ? "Choose where the video is now" : "Open to trim, or use actions to reorder")
     }
     var body: some View {
         accessibleRow
@@ -330,12 +347,12 @@ private struct ShotRow: View {
         .accessibilityAction(named: Text("Play from here")) { play() }
         .accessibilityAction(named: Text("Remove")) { m.remove(shot.id) }
         .accessibilityAction(named: Text("Duplicate")) { m.duplicate(shot.id) }
-        .help("\(shot.title)\nClick to trim. Drag to reorder.")
+        .help("\(shot.title)\n\(missing ? "Click to find the video." : "Click to trim.") Drag to reorder.")
         .contextMenu { actions }
     }
 
     @ViewBuilder private var actions: some View {
-        Button("Edit clip", action: edit)
+        if missing { Button("Find video…", action: find) } else { Button("Edit clip", action: edit) }
         Button("Play all from here", action: play)
         Button("Duplicate") { m.duplicate(shot.id) }
         Divider()

@@ -155,8 +155,56 @@ import SwiftUI
         m.show(.video(long)); await wait(1); m.seek(400); await wait(); m.markStart(); m.seek(490); await wait(); m.markEnd()
         ok("Both edges of a 90 s selection fit", m.selection.map { near($0.upperBound - $0.lowerBound, 90, 0.05) && m.stripSpan > 90 } ?? false, m.stripSpan)
         m.selection = nil; m.show(.nothing)
+        await driveFinding(m, long, ok, until)
         ok("Export starts at Original", ExportChoice().settings == .original)
         ok("Export starts at 1080p when clips don't match", ExportChoice(mismatched: ["x"]).settings == ExportSettings(height: 1080))
         lines.append("DONE"); ok("ready for drag test", m.shots.count == 4, m.shots.count)
     }
+}
+
+/// Loses the footage of two clips, then finds it again. Needs no window, only the model.
+@MainActor func driveFinding(_ m: Model, _ long: URL, _ ok: (String, Bool, Any) -> Void, _ until: (() -> Bool) async -> Void) async {
+    let fm = FileManager.default, had = m.shots.count
+    let place = m.home.appendingPathComponent("Elsewhere"), away = m.home.appendingPathComponent("Moved")
+    for u in [place, away] { try? fm.createDirectory(at: u, withIntermediateDirectories: true) }
+    let source = m.videos.first { $0.url.path.contains("Short") }!.url
+    let original = place.appendingPathComponent("lost film.mp4"), moved = away.appendingPathComponent("renamed film.mp4")
+    try? fm.copyItem(at: source, to: original)
+    m.addWhole([original]); await until { m.shots.count == had + 1 && m.shots[had].copy != nil && !m.hasPendingCopies }
+    m.duplicate(m.shots[had].id); await until { !m.hasPendingCopies }
+    func lost() -> [Shot] { m.shots.filter { m.missing.contains($0.id) } }
+    func loseCopies() { for s in m.shots { if s.path == original.path || s.path == moved.path, let c = s.copy { try? fm.removeItem(at: m.copies.appendingPathComponent(c.file)) } } }
+    ok("Nothing is missing at first", m.missing.isEmpty && m.shots.count == had + 2, m.missing.count)
+
+    try? fm.moveItem(at: original, to: moved); loseCopies()
+    m.setLevel(m.shots[had].id, 0.5); await until { m.missing.count == 2 }
+    ok("Clips without original or copy are marked missing", m.missing == Set(m.shots[had...].map(\.id)), m.missing.count)
+    m.show(.reel); await until { m.error != nil }
+    ok("Playing says which footage is missing", m.showing != .reel && m.error?.contains("lost film") == true, m.error as Any); m.error = nil
+    m.show(.nothing); m.startExport(); await until { m.error != nil }
+    ok("Exporting says so too, and makes nothing", m.export == nil && m.error?.contains("lost film") == true, m.error as Any); m.error = nil
+
+    let before = m.shots
+    guard before.count == had + 2, m.missing.count == 2 else { return }
+    m.check(long, for: before[had].id); await until { m.search.question != nil }
+    ok("A different video is refused", m.search.question?.found == nil && m.search.question != nil && m.shots == before, m.search.question?.text as Any)
+    m.search.question = nil; await until { m.search.checking == nil }
+    m.check(moved, for: before[had].id); await until { m.missing.isEmpty && !m.hasPendingCopies && m.shots.last?.copy != nil }
+    let after = m.shots
+    ok("Choosing the moved video finds both clips", after[had...].allSatisfy { $0.path == moved.path } && Array(after.prefix(had)) == Array(before.prefix(had)), m.search.question?.text as Any)
+    ok("Their trim and volume are kept", zip(before, after).allSatisfy { $0.start == $1.start && $0.end == $1.end && $0.loudness == $1.loudness }, "")
+    ok("The footage is secured again", after[had...].allSatisfy { s in s.copy?.covers(s) == true && s.copy.map { fm.fileExists(atPath: m.copies.appendingPathComponent($0.file).path) } == true }, "")
+    m.undo(); await until { m.missing.count == 2 }
+    ok("Undo goes back to the missing video", m.shots.map(\.path) == before.map(\.path) && m.missing.count == 2, m.missing.count)
+    m.redo(); await until { m.missing.isEmpty && !m.hasPendingCopies }
+    ok("Redo finds it again", m.shots.map(\.path) == after.map(\.path) && m.missing.isEmpty, m.missing.count)
+    m.undo(); await until { m.missing.count == 2 }
+
+    // The same name and size in the video folder needs no question.
+    let home = m.folder.appendingPathComponent("lost film.mp4"), steps = m.canRedo
+    try? fm.copyItem(at: moved, to: home); m.refresh(); await until { m.missing.isEmpty && !m.hasPendingCopies && m.shots[had].path == home.path }
+    ok("The same video in the folder is used by itself", m.missing.isEmpty && m.shots[had...].allSatisfy { $0.path == home.path } && m.canRedo == steps, m.missing.count)
+    m.remove(m.shots[had].id); m.remove(m.shots[had].id); m.toast = nil
+    try? fm.removeItem(at: home); m.refresh(); await until { !m.videos.contains { $0.url.lastPathComponent == "lost film.mp4" } }
+    ok("The list is as it was", m.shots.count == had && m.error == nil, m.error as Any)
 }

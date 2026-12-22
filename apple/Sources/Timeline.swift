@@ -166,6 +166,7 @@ private struct Rail: View {
     private var span = 1.0
     private let track = CALayer(), progress = CALayer(), cursor = CALayer()
     private let marks = CAShapeLayer(), noise = CAShapeLayer(), selection = CALayer()
+    private let wave = Waveform()
     private let left = CALayer(), right = CALayer()
     private let start = CALayer(), end = CALayer()
     private let yellow = CGColor(srgbRed: 1, green: 0.82, blue: 0.19, alpha: 1)
@@ -188,6 +189,7 @@ private struct Rail: View {
         backgroundColor = .clear
         #endif
         if trimming {
+            root.addSublayer(wave.layer)        // under the shades, so it dims with the pictures
             for shade in [left, right] {
                 shade.backgroundColor = shaded
                 root.addSublayer(shade)
@@ -267,6 +269,14 @@ private struct Rail: View {
                 noise.frame = bounds
                 noise.fillColor = yellow
                 noise.path = dots
+            } else {
+                #if os(macOS)
+                let bottom: CGFloat = 0
+                #else
+                let bottom = bounds.height - Waveform.height
+                #endif
+                wave.show(model.currentURL, origin: origin, span: span,
+                          in: CGRect(x: inset, y: bottom, width: width, height: Waveform.height))
             }
             highlight(model.selection)
             position(model.head.time)

@@ -42,6 +42,9 @@ private struct Project: Codable { var shots: [Shot] }
     private var usage: [String: Int] = [:]
     /// Where each shot's footage is; missing shots aren't in here. Looked up once, not on every redraw.
     @Published private(set) var located: [UUID: Resolved] = [:]
+    /// Shots looked for and not found. A shot that was only just added is in neither.
+    @Published private(set) var missing: Set<UUID> = []
+    @Published var search = VideoSearch()
     @Published private(set) var scanning = true
     /// The shot on screen while the whole reel plays.
     @Published private(set) var playingShot: Int?
@@ -213,15 +216,20 @@ private struct Project: Codable { var shots: [Shot] }
 
     private func locate() {
         locating?.cancel()
-        let list = shots, directory = copies
+        let list = shots, directory = copies, videos = videos.map(\.url)
         checkingCopies = !list.isEmpty
         locating = Task {
             guard !Task.isCancelled else { return }
             let result = await Task.detached(priority: .utility) {
                 Engine.locations(list, copies: directory, checkBackups: true)
             }.value
+            let lost = Set(list.map(\.id)).subtracting(result.found.keys)
+            let mended = lost.isEmpty ? nil : await Relink.automatic(list, missing: lost, videos: videos)
             guard !Task.isCancelled else { return }
+            // A repair, not an edit, so there is nothing to undo. Changing the list looks everything up again.
+            if let mended { shots = mended; save(); return }
             checkingCopies = false
+            if missing != lost { missing = lost }
             if located != result.found { located = result.found }
             for s in list where !result.safe.contains(s.id) && !securing.contains(s.id) && result.found[s.id] != nil {
                 protect(s.id)
@@ -276,6 +284,16 @@ private struct Project: Codable { var shots: [Shot] }
         if showing == .reel { show(.nothing) }
     }
 
+    /// Points missing clips at the video the person found.
+    func relink(_ ids: Set<UUID>, to found: Footage) {
+        let old = shots
+        change(Relink.apply(found, to: ids, in: old))
+        for (was, now) in zip(old, shots) where was.id != now.id {
+            protect(now.id)
+            if showing == .shot(was.id) { show(.shot(now.id)) }
+        }
+    }
+
     func undo() {
         guard let last = undoStack.popLast() else { return }
         redoStack.append(shots)
@@ -322,7 +340,11 @@ private struct Project: Codable { var shots: [Shot] }
             await MainActor.run {
                 guard !Task.isCancelled, folder == self.folder else { return }
                 if self.scanning { self.scanning = false }
-                guard list != self.videos else { return }
+                guard list != self.videos else {
+                    // Footage outside this folder may be back, such as on a drive that was connected again.
+                    if !self.missing.isEmpty { self.locate() }
+                    return
+                }
                 self.videos = list
                 if !self.shots.isEmpty { self.locate() }
             }
@@ -428,7 +450,10 @@ private struct Project: Codable { var shots: [Shot] }
         return (asset, range.end.seconds, rate > 0 ? Double(rate) : 30)
     }
 
-    private func fail(_ e: Error) { error = e.localizedDescription }
+    private func fail(_ e: Error) {
+        error = e.localizedDescription
+        if case EngineError.missing = e { locate() }    // so the clips list shows it too
+    }
 
     private func start(_ item: AVPlayerItem, at t: Double, play: Bool) {
         item.audioTimePitchAlgorithm = .timeDomain
