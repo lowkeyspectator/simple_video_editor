@@ -31,7 +31,7 @@ foreach (var file in Directory.GetFiles(samples, "*.mp4"))
     File.SetLastWriteTime(copy, new DateTime(2026, 7, 26, 15, 30, 0).AddDays(-6 * Array.FindIndex(order, Path.GetFileName(file).StartsWith)));
 }
 
-const ushort Ctrl = 0x11, Shift = 0x10, Alt = 0x12, Tab = 0x09, Enter = 0x0D, Esc = 0x1B, Space = 0x20, Start = 0x24, Left = 0x25, Up = 0x26, Right = 0x27, F1 = 0x70, F11 = 0x7A;
+const ushort Ctrl = 0x11, Shift = 0x10, Alt = 0x12, Tab = 0x09, Enter = 0x0D, Esc = 0x1B, Space = 0x20, Left = 0x25, Up = 0x26, Right = 0x27, F1 = 0x70, F11 = 0x7A;
 
 string Home(string name, string folder)
 {
@@ -112,6 +112,10 @@ void Fill(Session app, string name)
 void Measure(Session app, string when)
 {
     var line = app.Get("Position in video", ControlType.Slider);
+    var length = ((RangeValuePattern)line.GetCurrentPattern(RangeValuePattern.Pattern)).Current.Maximum;
+    // The knob counts as a part of the line. At one of its ends it would make the line longer than it is, and on the yellow part it would cover that.
+    ((RangeValuePattern)line.GetCurrentPattern(RangeValuePattern.Pattern)).SetValue(length * 0.75);
+    app.Settle();
     var (start, end) = (app.Get("Start of the clip"), app.Get("End of the clip"));
     var (strip, all, a, b) = (app.Get("Trim strip").Current.BoundingRectangle, line.Current.BoundingRectangle, start.Current.BoundingRectangle, end.Current.BoundingRectangle);
     // The sky is as bright everywhere in this video. Outside the clip it is dimmed to a third.
@@ -124,7 +128,6 @@ void Measure(Session app, string when)
     // The yellow part is a little higher than the line, so nothing else is beside its uppermost dots.
     var gold = Desktop.Row(all.Left, all.Top + all.Height / 2 - 2.5 * a.Width / 16, all.Width);
     bool Yellow(System.Drawing.Color c) => c is { R: > 200, G: > 160, B: < 120 };
-    var length = ((RangeValuePattern)line.GetCurrentPattern(RangeValuePattern.Pattern)).Current.Maximum;
     double from = app.Value(start) / length * all.Width, to = app.Value(end) / length * all.Width;
     int first = Array.FindIndex(gold, Yellow), last = Array.FindLastIndex(gold, Yellow) + 1;
     Check(Math.Abs(first - from) <= 2 && Math.Abs(last - to) <= 2, $"{when} the yellow part of the line is as long as the clip (dots {first} to {last}, out of the times {from:0.0} to {to:0.0})");
@@ -175,6 +178,7 @@ Part("start", () =>
         var appears = Appears(app, clock);
         var changes = Film($"start-{name}", 4);
         Console.WriteLine($"        {name}: the window appears after {appears.Result:0} ms, and the last change comes {changes.LastOrDefault() - appears.Result:0} ms later");
+        Console.WriteLine($"        {File.ReadLines(Path.Combine(home, "start.txt")).Last()}");
         app.CloseMainWindow();
         if (!app.WaitForExit(8000)) app.Kill();
     }
@@ -364,11 +368,13 @@ Part("cost", () =>
     Rest(3);
     Console.WriteLine($"        in a small window {app.Cost(4)}");
     app.Size(1280, 860);
-    Desktop.Point(640, 300);
-    Desktop.Point(660, 320);
+    app.Keys(Space);
+    app.Get("Play");
     var line = app.Get("Position in video").Current.BoundingRectangle;
     Desktop.Click(line.X + line.Width * 0.98, line.Y + line.Height / 2);
-    Check(app.Has("Play"), "a video stops at its end");
+    app.Keys(Space);
+    Rest(3);
+    Check(app.Has("Play") && app.Value(app.Get("Position in video")) > 94, "a video stops at its end");
     Rest(1);
     var (work, clock) = (app.Work, Stopwatch.StartNew());
     Rest(3);
@@ -637,6 +643,14 @@ Part("dropped", () =>
         var (x, y) = Middle(app.Get("Clip 2 of 2*"));
         end = Desktop.DropFiles([Directory.GetFiles(videos, "Riding*")[0]], x, y - 24, () => app.Shot("drop-between"));
         Check(app.Has("Clip 2 of 3, Riding over the pass*"), $"or between two clips ({end})");
+        (x, y) = Middle(app.Get("Clip 3 of 3*"));
+        end = Desktop.DropFiles([Directory.GetFiles(videos, "First*")[0]], x, y + 20, () => app.Shot("drop-last"));
+        Check(app.Has("Clip 4 of 4, First snow*"), $"or after the last one ({end})");
+        app.Click("Clip 4 of 4*");
+        app.Keys(0x2E);
+        app.Keys(Alt, Left);
+        app.Click("Show all 3 clips");
+        (x, y) = Middle(app.Get("Clip 2 of 3*"));
         end = Desktop.DropFiles([Directory.GetFiles(videos, "Dancing*")[0]], x, y - 24, () => { }, plain: true);
         Check(app.Has("Clip 2 of 4, Dancing in the hall*", 4), $"also from programs that only give the names ({end})");
     }
@@ -757,7 +771,42 @@ Part("trouble", () =>
     app.Close();
 });
 
-// The five screens that show what the app is, as sharp as this machine can draw them.
+// What happens outside of the app while it is open.
+Part("outside", () =>
+{
+    Desktop.Dark(false);
+    var folder = Path.Combine(root, "Camera");
+    Directory.CreateDirectory(folder);
+    var home = Home("outside", folder);
+    var (city, beach) = (Directory.GetFiles(videos, "City*")[0], Directory.GetFiles(videos, "Beach*")[0]);
+    File.Copy(city, Path.Combine(folder, Path.GetFileName(city)));
+    using var app = new Session(exe, home);
+    app.Size(1280, 860);
+    app.Get("Watch video, City at night*");
+    var copy = Path.Combine(folder, Path.GetFileName(beach));
+    File.Copy(beach, copy);
+    Check(app.Has("Trim video, Beach day*"), "a new video in the folder appears by itself");
+    app.Settle();
+    app.Shot("two-videos");
+    File.Delete(copy);
+    Check(app.Gone("Trim video, Beach day*"), "and one that is deleted goes away");
+    // Something else holds the place where the list is written.
+    using (new FileStream(Path.Combine(home, "highlights.json.new"), FileMode.Create, FileAccess.Write, FileShare.None))
+    {
+        app.RightClick("Watch video, City at night*");
+        app.Click("Add whole video to highlights");
+        app.AskToClose();
+        Check(app.Has("Close anyway", 15), "closing waits as long as the list can't be saved");
+        Rest(0.5);
+        app.Shot("closing-unsaved");
+    }
+    var clock = Stopwatch.StartNew();
+    while (app.Running && clock.Elapsed.TotalSeconds < 15) Rest(0.1);
+    Check(!app.Running, $"once it can, the app closes by itself ({clock.Elapsed.TotalSeconds:0.0} s)");
+    var list = Path.Combine(home, "highlights.json");
+    Check(File.Exists(list) && File.ReadAllText(list).Contains("City at night"), "and nothing is lost");
+});
+
 /// <summary>The pictures to show people, with something in every place. A window bigger than the screen gives finer ones.</summary>
 void Album(string name, bool dark, System.Drawing.Rectangle place)
 {
@@ -793,11 +842,15 @@ void Album(string name, bool dark, System.Drawing.Rectangle place)
     Desktop.Point(place.X + place.Width / 2, place.Y + place.Height / 2);
     Take("2-playing");
     app.Keys(Alt, Left);
-    app.Press("Show all 5 clips");
+    // With the mouse, or a frame would show what has the keyboard.
+    app.Click("Show all 5 clips");
+    Desktop.Point(2, 2);
     Take("4-clips");
     app.Keys(Esc);
     app.Keys(Ctrl, 'E');
-    app.Get("Export highlights");
+    app.Click("1080p, Best for sharing");
+    app.Click("Original*");
+    Desktop.Point(2, 2);
     Take("5-export");
     app.Press("Export…");
     Rest(2);
@@ -819,7 +872,7 @@ Part("best", () =>
         {
             var scale = Desktop.Scale(step);
             var place = step == 150 ? new System.Drawing.Rectangle(40, 20, Math.Min(1280 * scale / 100, Desktop.Whole.Width - 80), Math.Min(820 * scale / 100, Desktop.Whole.Height - 100))
-                : new System.Drawing.Rectangle(0, 0, 1280 * scale / 100, 820 * scale / 100);
+                : new System.Drawing.Rectangle(0, 0, 1280 * scale / 100, 860 * scale / 100);
             Console.WriteLine($"        {place.Width}×{place.Height} at {scale} %, on a screen of {Desktop.Whole.Width}×{Desktop.Whole.Height}");
             foreach (var dark in (bool[])[false, true])
             {
@@ -857,7 +910,6 @@ Part("scales", () =>
             Rest(0.5);
             app.Letter('i');
             app.Get("Start of the clip");
-            app.Keys(Start);        // so that the white knob doesn't cover an end of the yellow part
             app.Settle();
             app.Shot($"scale-{scale}-trim");
             Measure(app, $"at {scale} %");
@@ -879,6 +931,44 @@ Part("text", () =>
     Desktop.Dark(false);
     Desktop.TextSize(200);
     try { Round("text"); } finally { Desktop.TextSize(100); }
+});
+
+// Only when it is asked for by name: the same few things over and over, to find what goes wrong once in a hundred times.
+if (parts.Contains("often")) Part("often", () =>
+{
+    Desktop.Dark(true);
+    var dice = new Random(7);
+    var (clock, done, last) = (Stopwatch.StartNew(), 0, new Queue<string>());
+    while (clock.Elapsed.TotalMinutes < 6)
+    {
+        using var app = new Session(exe, Home("often", videos));
+        app.Size(1280, 860);
+        app.Click("Watch video, Sunset on the lake*");
+        (string Name, Action Do)[] choices =
+        [
+            ("play or pause", () => app.Keys(Space)), ("play or pause", () => app.Keys(Space)), ("play or pause", () => app.Keys(Space)),
+            ("point", () => { Desktop.Point(640, 300); Desktop.Point(660, 320); }), ("point", () => { Desktop.Point(640, 300); Desktop.Point(660, 320); }),
+            ("wait", () => Rest(3)), ("look", () => app.Has("Position in video", 0)), ("look", () => app.Has("Position in video", 0)),
+            ("a frame", () => app.Keys(Shift, Right)), ("on", () => app.Letter('l')), ("back", () => app.Keys(Left)),
+            ("full screen", () => app.Keys(F11)), ("another video", () =>
+            {
+                app.Keys(Alt, Left);
+                Rest(0.4);
+                app.Click(((string[])["Watch video, Sunset on the lake*", "Trim video, Riding over the pass*", "Trim video, City at night*"])[dice.Next(3)]);
+            }),
+            ("choose", () => { app.Letter('i'); app.Has("Start of the clip", 2); app.Keys(Esc); }),
+            ("the line", () => { if (app.Find("Position in video", null, 0) is { } line && line.Current.BoundingRectangle is { IsEmpty: false } r) Desktop.Click(r.X + r.Width * dice.NextDouble(), r.Y + r.Height / 2); }),
+        ];
+        for (var i = 0; i < 120 && app.Running && clock.Elapsed.TotalMinutes < 6; i++, done++)
+        {
+            var (name, act) = choices[dice.Next(choices.Length)];
+            last.Enqueue($"{clock.Elapsed.TotalSeconds:0.0} {name}");
+            if (last.Count > 12) last.Dequeue();
+            try { act(); }
+            catch (Exception e) when (!app.Running) { Console.WriteLine($"        {e.Message}"); }
+        }
+        Check(app.Running, $"after {done} times it still runs{(app.Running ? "" : $" ({string.Join(", ", last)}, gone at {clock.Elapsed.TotalSeconds:0.0})")}");
+    }
 });
 
 Console.WriteLine($"\n{(Failures == 0 ? "Everything works." : $"{Failures} checks failed.")}");

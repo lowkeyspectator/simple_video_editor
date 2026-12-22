@@ -5,8 +5,7 @@
     xmlns:views="using:SimpleVideoEditor.Views"
     AutomationProperties.Name="Videos" CharacterReceived="LetterTyped" HighContrastAdjustment="None" IsTabStop="True" PreviewKeyDown="KeyPressed" UseSystemFocusVisuals="False">
     <Grid
-        x:Name="Root" AllowDrop="True" Background="Transparent"
-        DragEnter="FilesOver" DragOver="FilesOver" DragLeave="FilesGone" Drop="FilesDropped">
+        x:Name="Root" AllowDrop="True" Background="Transparent" DragLeave="FilesGone" Drop="FilesDropped">
 
         <Border x:Name="Drag" Height="48" VerticalAlignment="Top" Background="Transparent" />
 

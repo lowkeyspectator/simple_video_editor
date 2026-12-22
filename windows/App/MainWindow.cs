@@ -86,16 +86,23 @@ public sealed partial class MainWindow : Window
     public async void Appear()
     {
         Activate();
+        App.Reached("open");
         await Task.WhenAny(View.Filled, Task.Delay(500));
+        App.Reached("filled");
         var painted = new TaskCompletionSource();
         var frames = 2;
         CompositionTarget.Rendered += Count;
         await Task.WhenAny(painted.Task, Task.Delay(1000));
         CompositionTarget.Rendered -= Count;
         Native.Cloak(Handle, false);
+        App.Reached("seen", last: true);
         View.Appeared();
 
-        void Count(object? sender, RenderedEventArgs e) { if (--frames == 0) painted.TrySetResult(); }
+        void Count(object? sender, RenderedEventArgs e)
+        {
+            App.Reached("a frame");
+            if (--frames == 0) painted.TrySetResult();
+        }
     }
 
     /// <summary>The layout still changes while the window closes, but its title bar is gone by then.</summary>
@@ -126,8 +133,10 @@ public sealed partial class MainWindow : Window
     private void LimitSize()
     {
         if (AppWindow.Presenter is not OverlappedPresenter p) return;
-        p.PreferredMinimumWidth = (int)(560 * Scale);
-        p.PreferredMinimumHeight = (int)(440 * Scale);
+        int width = (int)(560 * Scale), height = (int)(440 * Scale);
+        // Every time these are set the window is measured again, and this is asked for each step of making it bigger.
+        if (p.PreferredMinimumWidth != width) p.PreferredMinimumWidth = width;
+        if (p.PreferredMinimumHeight != height) p.PreferredMinimumHeight = height;
     }
 
     private void Moved(AppWindowChangedEventArgs e)

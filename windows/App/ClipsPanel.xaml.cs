@@ -146,29 +146,21 @@ public sealed partial class ClipsPanel : UserControl
 
     // MARK: Files dropped between the clips
 
-    /// <summary>Where dropped files would go in.</summary>
-    public int Aimed { get; private set; }
-
-    /// <summary>Shows a line where the files would land. False when the pointer isn't over the list.</summary>
-    public bool Aim(DragEventArgs? e)
+    /// <summary>Where files would go in if they were dropped now. The list makes room there by itself. Null when they aren't over its rows.</summary>
+    public int? Aim(DragEventArgs e)
     {
-        var inside = e?.GetPosition(List) is { X: >= 0, Y: >= -70 } p && p.X <= List.ActualWidth && p.Y <= List.ActualHeight + 70;
-        Line.Visibility = Look.When(inside);
-        if (!inside) return false;
-        // Rows that are scrolled out of view have no place to measure.
-        var rows = Enumerable.Range(0, items.Count).Select(i => (Index: i, Row: List.ContainerFromIndex(i) as ListViewItem)).Where(r => r.Row is not null)
-            .Select(r => (r.Index, Top: r.Row!.TransformToVisual(List).TransformPoint(default).Y, Height: r.Row.ActualHeight)).ToList();
-        var y = 0.0;
-        Aimed = 0;
-        foreach (var row in rows)
+        var at = e.GetPosition(List);
+        if (at.X < 0 || at.X > List.ActualWidth || at.Y < 0 || at.Y > List.ActualHeight) return null;
+        int? place = null;
+        for (var i = 0; i < items.Count; i++)
         {
-            (Aimed, y) = (row.Index, row.Top - 2);
-            if (e!.GetPosition(List).Y < row.Top + row.Height / 2) break;
-            (Aimed, y) = (row.Index + 1, row.Top + row.Height + 2);
+            // Rows that are scrolled out of view have no place to measure.
+            if (List.ContainerFromIndex(i) is not ListViewItem row) continue;
+            var top = row.TransformToVisual(List).TransformPoint(default).Y;
+            if (at.Y < top + row.ActualHeight / 2) return i;
+            place = at.Y < top + row.ActualHeight + 4 ? i + 1 : null;
         }
-        Line.Width = Math.Max(0, List.ActualWidth - 28);
-        Canvas.SetTop(Line, Math.Clamp(y - 1.5, 0, Math.Max(0, List.ActualHeight - 3)));
-        return true;
+        return place;
     }
 
     // MARK: Buttons
