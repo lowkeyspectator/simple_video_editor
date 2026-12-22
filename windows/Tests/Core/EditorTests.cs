@@ -339,6 +339,112 @@ public class EditorTests
     });
 
     [Fact]
+    public void TheHighlightsGoOnFromTheSameMomentWhenAClipChanges() => Run(async (bench, editor) =>
+    {
+        var file = await Open(bench);
+        foreach (var at in (double[])[10, 30, 50]) { editor.Select(at, at + 5); editor.AddSelection(); }
+        Guid a = editor.Shots[0].Id, b = editor.Shots[1].Id, c = editor.Shots[2].Id;
+        async Task Goes(double to, int clip, Action change)
+        {
+            var playing = editor.Head.Playing;
+            var marks = 0;
+            void Count(object? sender, System.ComponentModel.PropertyChangedEventArgs e) { if (e.PropertyName == nameof(Editor.PlayingShot)) marks++; }
+            var before = editor.PlayingShot;
+            editor.PropertyChanged += Count;
+            change();
+            Assert.False(editor.Ready);
+            Assert.Equal(clip, editor.PlayingShot);
+            await Ui.Until(() => editor.Ready);
+            editor.PropertyChanged -= Count;
+            Assert.Equal((Showing.Reel, clip, playing), (editor.Showing, editor.PlayingShot, bench.Player.Playing));
+            Assert.Equal((to, to), (Math.Round(bench.Player.Time, 6), Math.Round(editor.Head.Time, 6)));
+            Assert.Equal(editor.Shots.Select(s => (s.Pace, s.Loudness)), bench.Player.Parts.Select(p => (p.Pace, p.Volume)));
+            // The list of clips scrolls to the one that is marked, so nothing else may be marked in between.
+            Assert.Equal(before == clip ? 0 : 1, marks);
+        }
+
+        await editor.ShowAsync(Showing.Reel, 6, play: true);
+        bench.Player.Time = 7;      // 2 s into the second one. The screen lags behind that.
+        await Goes(7, 1, () => editor.SetLevel(b, 0.5));
+        await Goes(9, 1, () => editor.SetPace(b, 0.5));     // in slow motion, that moment comes later
+        await Goes(4, 0, () => editor.Move(b, 0));
+        await Goes(4, 0, () => editor.SetLevel(c, 0));
+        await Goes(4, 0, () => editor.Duplicate(b));
+        await Goes(4, 0, editor.Undo);
+        await Goes(9, 1, () => editor.Move(c, 0));
+        // On with the next one, if there is one.
+        await Goes(5, 1, () => editor.Remove(b));
+        await Goes(0, 0, () => editor.Remove(a));
+        await Goes(0, 0, editor.Undo);
+        await Goes(0, 0, editor.Undo);
+        bench.Player.Time = 8;
+        editor.Tick();
+        foreach (var (to, clip) in ((double, int)[])[(3, 0), (3, 0), (8, 1), (6.5, 1), (6.5, 1)]) await Goes(to, clip, editor.Undo);
+        foreach (var (to, clip) in ((double, int)[])[(6.5, 1), (8, 1)]) await Goes(to, clip, editor.Redo);
+
+        // A clip was made shorter. What it lost can't be shown.
+        await editor.ShowAsync(Showing.Trim(a));
+        editor.Select(12, 15);
+        await editor.ShowAsync(Showing.Reel, 1);
+        await Goes(3, 0, editor.Undo);
+        editor.Seek(1);
+        await Goes(0, 0, editor.Redo);
+        await Goes(2, 0, editor.Undo);
+        editor.Seek(4.95);
+        await Goes(2.9, 0, editor.Redo);
+
+        // Two changes in a hurry, the second before anything can be seen of the first.
+        var until = new TaskCompletionSource();
+        await Goes(20.8, 2, () =>
+        {
+            bench.Media.Slow = (file, until);
+            editor.SetPace(a, 0.5);
+            editor.Move(a, 2);
+            until.SetResult();
+        });
+
+        foreach (var s in editor.Shots) editor.Remove(s.Id);
+        Assert.Equal((Showing.Library, null), (editor.Showing, editor.PlayingShot));
+        editor.Undo();
+        Assert.Equal(Showing.Library, editor.Showing);
+    });
+
+    [Fact]
+    public void ClosingAClipLeadsBackToWhereItWasOpened() => Run(async (bench, editor) =>
+    {
+        var file = await Open(bench);
+        foreach (var at in (double[])[10, 30, 50]) { editor.Select(at, at + 5); editor.AddSelection(); }
+        editor.Seek(200);
+        var clip = Showing.Trim(editor.Shots[0].Id);
+        async Task Back(Showing to, Action leave)
+        {
+            leave();
+            await Ui.Until(() => editor.Showing == to && editor.Ready == (to != Showing.Library));
+            if (to != Showing.Library) Assert.Equal(200, bench.Player.Time, 3);
+        }
+
+        // The highlights and the clips were opened while a video was on screen.
+        await editor.ShowAsync(Showing.Reel);
+        await editor.ShowAsync(clip);
+        await Back(Showing.Video(file), editor.Close);
+        // Undo takes away the very clip that is being trimmed.
+        await editor.ShowAsync(Showing.Trim(editor.Shots[^1].Id));
+        await Back(Showing.Video(file), editor.Undo);
+
+        // Nothing that is opened from the library leads back to the video that was open before.
+        await editor.ShowAsync(Showing.Reel);
+        await Back(Showing.Library, () => editor.Show(Showing.Library));
+        await editor.ShowAsync(clip);
+        await Back(Showing.Library, editor.Close);
+        await editor.ShowAsync(Showing.Video(file), 200);
+        await editor.ShowAsync(Showing.Reel);
+        await Back(Showing.Library, () => { foreach (var s in editor.Shots) editor.Remove(s.Id); });
+        editor.Undo();
+        await editor.ShowAsync(Showing.Trim(editor.Shots[0].Id));
+        await Back(Showing.Library, editor.Close);
+    });
+
+    [Fact]
     public void PreviewStopsWhereTheClipEnds() => Run(async (bench, editor) =>
     {
         await Open(bench);
@@ -688,12 +794,50 @@ public class EditorTests
         editor.Dismiss();
         Assert.Equal(Showing.Library, editor.Showing);
 
-        // It stops working later.
+        // It stops working later. Another part of it may still play.
         bench.Player.Trouble = null;
         await editor.ShowAsync(Showing.Video(file));
         bench.Player.Fail(new EditorException("The graphics chip is gone."));
+        Assert.Equal("The graphics chip is gone.", editor.Problem?.Text);
         editor.Dismiss();
-        Assert.Equal(Showing.Library, editor.Showing);
+        Assert.Equal((Showing.Video(file), true), (editor.Showing, editor.Ready));
+    });
+
+    [Fact]
+    public void SaysWhatCanNotBePlayedInTheWordsOfTheScreen() => Run(async (bench, editor) =>
+    {
+        var file = await Open(bench);
+        editor.Select(10, 20);
+        editor.AddSelection();
+        editor.GoHome();
+        foreach (var (what, words) in ((Showing, string)[])
+        [
+            (Showing.Video(file), "This video can't be played here."),
+            (Showing.Trim(editor.Shots[0].Id), "This clip can't be played here."),
+            (Showing.Reel, "Your highlights can't be played here. You can still try to export them."),
+        ])
+        {
+            // Whatever is wrong with it, there is nothing to see, so its screen closes.
+            foreach (var trouble in (Exception[])[EditorException.NoVideo("Game"), new InvalidOperationException("0x887A0005"), new EditorException("It can't be read.", new IOException())])
+            {
+                bench.Player.Trouble = trouble;
+                await editor.ShowAsync(what);
+                Assert.Equal((words, null), (editor.Problem?.Text, editor.Problem?.Store));
+                editor.Dismiss();
+                Assert.Equal(Showing.Library, editor.Showing);
+            }
+            // It only stopped part-way, so it stays.
+            bench.Player.Trouble = null;
+            await editor.ShowAsync(what);
+            bench.Player.Fail(EditorException.NoVideo("Game"));
+            Assert.Equal(words, editor.Problem?.Text);
+            editor.Dismiss();
+            Assert.Equal((what, true), (editor.Showing, editor.Ready));
+            // Where to get what is missing says more than that it can't be played.
+            bench.Player.Fail(new MissingCodecException("Game", "HEVC", "ms-windows-store://pdp/?ProductId=1"));
+            Assert.Equal(("This PC can't play “Game” yet. It uses HEVC, which needs an add-on from the Microsoft Store.", "ms-windows-store://pdp/?ProductId=1"), (editor.Problem?.Text, editor.Problem?.Store));
+            editor.GoHome();
+        }
     });
 
     [Fact]

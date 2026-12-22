@@ -34,8 +34,8 @@ public sealed partial class Editor
         var cancel = (loading = new()).Token;
         if (Toast?.Added is not null) Toast = null;     // it points at the list on the screen being left
         if (Showing.Screen == Screen.Video && Duration > 0) before = (Showing.File!, Head.Time, Selection);
+        if (what.Screen == Screen.Library) before = null;       // nothing that is opened there leads back to an earlier video
         if (what.Screen == Screen.Reel) reelPlace = (at ?? 0, play);
-        player.Close();
         stuck = false;
         stopAt = null;
         target = null;
@@ -44,7 +44,10 @@ public sealed partial class Editor
         moments?.Cancel();
         FindingMoments = false;
         Ready = false;
-        (Open, Duration, offset, ReelStarts, PlayingShot) = (null, 0, 0, [], null);
+        (Open, Duration, offset, ReelStarts) = (null, 0, 0, []);
+        // Highlights that are laid out again keep their mark in the list of clips.
+        if (what != Showing) PlayingShot = null;
+        player.Close();     // not before that, or the place where it stops would count
         Selection = null;
         Span = 30;
         Head.Time = 0;
@@ -108,10 +111,12 @@ public sealed partial class Editor
         async Task Begin(Arrangement parts, double time)
         {
             Head.Time = Math.Clamp(time, 0, Duration);
+            FindPlaying(Head.Time);
             seeking = true;
             var opening = parts.Plain ? player.OpenAsync(parts.Parts, Head.Time, cancel) : player.OpenAsync(parts, Head.Time, cancel);
             if (play) player.Play(Speed);
-            await opening;
+            try { await opening; }
+            catch (Exception e) when (e is not OperationCanceledException) { throw Unplayable(e); }
             if (cancel.IsCancellationRequested) return;
             Ready = true;
             seeking = false;
@@ -149,11 +154,7 @@ public sealed partial class Editor
         else Show(Showing.Library);
     }
 
-    public void GoHome()
-    {
-        Show(Showing.Library);
-        before = null;
-    }
+    public void GoHome() => Show(Showing.Library);
 
     /// <summary>Goes back to where the person came from.</summary>
     private void Leave()
@@ -185,18 +186,27 @@ public sealed partial class Editor
         var t = player.Time;
         if (!double.IsFinite(t)) return;
         Head.Time = Math.Clamp(t, 0, Duration);
-        if (ReelStarts.Count > 0)
-        {
-            var i = 0;
-            while (i + 1 < ReelStarts.Count && ReelStarts[i + 1] <= t + 0.01) i++;
-            PlayingShot = i;
-        }
+        FindPlaying(t);
         if (stopAt is { } stop && t >= stop - 0.0001)
         {
             stopAt = null;
             player.Pause();
             Seek(stop);
         }
+    }
+
+    private void FindPlaying(double time)
+    {
+        if (ReelStarts.Count > 0) PlayingShot = ClipAt(ReelStarts, time);
+    }
+
+    /// <summary>The clip that is on at a moment, or about to be.</summary>
+    /// <param name="starts">When each of them begins.</param>
+    private static int ClipAt(IReadOnlyList<double> starts, double time)
+    {
+        var i = 0;
+        while (i + 1 < starts.Count && starts[i + 1] <= time + 0.01) i++;
+        return i;
     }
 
     // The screen's samples lag behind the video. Edits use the time being shown, or the
@@ -271,6 +281,7 @@ public sealed partial class Editor
         if (Duration <= 0) return;
         time = Math.Clamp(time, 0, Last);
         Head.Time = time;
+        FindPlaying(time);
         target = slack > 0 && Open?.Frames.Key(time, slack) is { } key ? key : time;
         Chase();
     }

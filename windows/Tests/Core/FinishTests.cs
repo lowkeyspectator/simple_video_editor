@@ -226,15 +226,43 @@ public class FinishTests
         Assert.Null(Saved(bench)["fade"]);
         Assert.Null(Saved(bench)["music"]);
 
-        // Changing the clips closes them, and undoing that doesn't bring them back on screen. Music and fades stay with the clips.
+        // Music and fades stay with the clips, whatever happens to those.
         editor.Undo();
         editor.Remove(editor.Shots[0].Id);
-        Assert.Equal(Screen.Library, editor.Showing.Screen);
         editor.SetFade(Fade.Crossfade);
         editor.Undo();
         editor.Undo();
         Assert.Equal((2, "Song", Fade.None), (editor.Shots.Count, editor.Finish.Music?.Title, editor.Finish.Fade));
-        Assert.Equal(Screen.Library, editor.Showing.Screen);
+        await Ui.Until(() => editor.Ready);
+        Assert.Equal(Screen.Reel, editor.Showing.Screen);
+    });
+
+    [Fact]
+    public void AClipThatMovesTakesItsMomentAlongInACrossfade() => Ui.Run(async () =>
+    {
+        using var bench = new Bench();
+        bench.Media.Finishes = true;
+        var (editor, player) = (bench.Editor, bench.Player);
+        FromAMac(bench);
+        editor.Start();
+        var second = editor.Shots[1].Id;
+        async Task Is(double time, Action change)
+        {
+            change();
+            await Ui.Until(() => editor.Ready);
+            Assert.Equal((Screen.Reel, time), (editor.Showing.Screen, Math.Round(player.Time, 6)));
+        }
+        // They begin at 0 s and 9.5 s.
+        await editor.ShowAsync(Showing.Reel, 12);
+        await Is(2.5, () => editor.Move(second, 0));
+        await Is(12, editor.Undo);
+        // While both are on, it is the one that is coming.
+        editor.Seek(9.7);
+        await Is(0.2, editor.Redo);
+        await Is(9.7, editor.Undo);
+        // Without fades, the first one is still on then.
+        await Is(9.7, () => editor.SetFade(Fade.None));
+        await Is(19.7, () => editor.Move(second, 0));
     });
 
     [Fact]

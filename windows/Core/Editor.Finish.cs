@@ -84,11 +84,33 @@ public sealed partial class Editor
     // Where the highlights were opened the last time, and whether they were to play.
     private (double Time, bool Play) reelPlace;
 
-    /// <summary>Music and fades can be changed while the highlights play. They go on from the same place.</summary>
-    private void Replay()
+    /// <summary>
+    /// Everything can be changed while the highlights play. They go on from the same place. After a change to the clips,
+    /// that is the same moment of the same clip, wherever it is now, or the beginning of the next one if it was removed.
+    /// </summary>
+    /// <param name="old">What there was before, if the clips were changed.</param>
+    private void Replay(Saved? old = null)
     {
+        if (Shots.Count == 0) { Show(Showing.Library); return; }
         // They may still be opening after the last change.
-        var (time, play) = Duration > 0 ? (Head.Time, Head.Playing) : reelPlace;
+        var (time, play) = Duration > 0 ? (Now, Head.Playing) : reelPlace;
+        var clip = PlayingShot;
+        if (old is { Shots.Count: > 0 })
+        {
+            var starts = Arrangement.Lay([.. old.Shots.Select(s => s.Duration)], Finishes ? old.Finish.Fade : Fade.None).Starts;
+            var i = ClipAt(starts, time);
+            var was = old.Shots[i];
+            var at = IndexOf(was.Id);
+            clip = at >= 0 ? at : Math.Min(i, Shots.Count - 1);
+            var into = 0.0;
+            if (at >= 0)
+            {
+                var now = Shots[at];
+                into = Math.Clamp((was.Start + (time - starts[i]) * was.Pace - now.Start) / now.Pace, 0, Math.Max(0, now.Duration - 0.1));
+            }
+            time = StartOf(clip.Value) + into;
+        }
         Show(Showing.Reel, time, play);
+        PlayingShot = clip;
     }
 }

@@ -70,8 +70,9 @@ public sealed partial class Editor : Observable, IDisposable
         player.Changed += PlayerChanged;
         player.Failed += e =>
         {
-            stuck = true;
-            Fail(e);
+            // It stays on screen: another part of it may play, or it may work without a fade.
+            Fail(Unplayable(e));
+            Locate();       // so the list of clips shows what is missing
         };
         var saved = settings.Current;
         Jump = Array.IndexOf(Jumps, saved.Jump) >= 0 ? saved.Jump : 0.25;
@@ -125,7 +126,7 @@ public sealed partial class Editor : Observable, IDisposable
 
     public Problem? Problem { get; private set => Set(ref field, value); }
 
-    // What is on screen couldn't be opened, or stopped working for good.
+    // What is on screen couldn't be opened.
     private bool stuck;
 
     /// <summary>The person has read about the problem. Leaves a screen that has nothing to show.</summary>
@@ -137,6 +138,14 @@ public sealed partial class Editor : Observable, IDisposable
     public Toast? Toast { get; private set => Set(ref field, value); }
 
     private void Fail(Exception e) => Problem = Problem.From(e);
+
+    /// <summary>For what was found, but can't be played. Words that say what to do about it, or what is missing, are kept.</summary>
+    private EditorException Unplayable(Exception e) => e is EditorException { Plain: false, InnerException: null } told ? told : new(Showing.Screen switch
+    {
+        Screen.Reel => "Your highlights can't be played here. You can still try to export them.",
+        Screen.Clip => "This clip can't be played here.",
+        _ => "This video can't be played here.",
+    }, e);
 
     /// <summary>Why a file couldn't be written, and what may help. Windows can guard folders such as Videos, and then says "no" or that the new file wasn't found.</summary>
     internal static string Why(Exception e)
@@ -476,7 +485,7 @@ public sealed partial class Editor : Observable, IDisposable
     {
         Remember();
         Replace(new(list, finish));
-        if (Showing.Screen == Screen.Reel) Show(Showing.Library);
+        if (Showing.Screen == Screen.Reel) Replay(undo[^1]);
     }
 
     /// <summary>What is there now can be brought back.</summary>
@@ -513,10 +522,10 @@ public sealed partial class Editor : Observable, IDisposable
         Replace(last with { Shots = [.. last.Shots.Select(s => s.Copy?.Covers(s) != true && made.TryGetValue(s.Id, out var all) && all.FindLast(c => c.Covers(s)) is { } copy ? s with { Copy = copy } : s)] });
         Toast = null;
         foreach (var s in Shots) if (s.Copy?.Covers(s) != true) Protect(s.Id);
-        if (Showing.Screen == Screen.Reel) { if (same) Replay(); else Show(Showing.Library); }
+        if (Showing.Screen == Screen.Reel) Replay(same ? null : to[^1]);
         else if (Showing.Screen == Screen.Clip)
         {
-            if (Editing is not { } shot) Show(Showing.Library);
+            if (Editing is not { } shot) Close();
             // The footage on screen may still be opening, or be a copy that doesn't reach that far.
             else if (shot.Start - offset < -0.03 || shot.End - offset > Duration + 0.06) Show(Showing);
             else
