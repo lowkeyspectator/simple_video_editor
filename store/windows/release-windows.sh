@@ -4,7 +4,8 @@
 #
 #   release-windows.sh COMMIT EMPTY_FOLDER        (run it from inside the repository)
 #
-# GitHub only tests again what a push touches. So push an empty commit first, which tests everything, and use that one.
+# GitHub only tests again what a push touches. A tag whose name begins with windows-test- tests everything, so push one first:
+#   git push origin COMMIT:refs/tags/windows-test-1.2
 # Needs gh, signed in, and check-windows.py beside this script.
 
 set -euo pipefail
@@ -16,9 +17,11 @@ COMMIT=$(git rev-parse --verify --quiet "$1^{commit}") || stop "There's no commi
 OUT=$2
 [ -z "$(ls -A "$OUT" 2> /dev/null)" ] || stop "$OUT isn't empty."
 
-run=$(gh run list --repo "$REPO" --workflow windows.yml --commit "$COMMIT" --limit 1 --json databaseId,status,conclusion --jq '.[0]|[.databaseId,.status,.conclusion]|join(" ")')
+# The run of such a tag, if there is one. Otherwise the newest run of this commit, which only counts if it tested everything, too.
+run=$(gh run list --repo "$REPO" --workflow windows.yml --commit "$COMMIT" --limit 20 --json databaseId,status,conclusion,headBranch \
+    --jq '(map(select(.headBranch|startswith("windows-test-"))) + .)[0]|[.databaseId,.status,.conclusion]|join(" ")')
 read -r id status conclusion <<< "$run"
-[ -n "${id:-}" ] || stop "GitHub hasn't built $COMMIT."
+[ -n "${id:-}" ] || stop "GitHub hasn't built $COMMIT. Push it with a tag:  git push origin $COMMIT:refs/tags/windows-test-1.2"
 [ "$status" = completed ] || stop "GitHub is still building it: https://github.com/$REPO/actions/runs/$id"
 jobs=$(gh api --paginate "repos/$REPO/actions/runs/$id/jobs?per_page=100" --jq '.jobs[]|[.conclusion,.name]|join(" ")')
 # How Windows greets a download only takes pictures, and the guide is no part of the download.
