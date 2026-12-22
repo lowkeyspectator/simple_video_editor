@@ -203,8 +203,21 @@ internal static class PlayerTests
         return all[Math.Max(0, all.FindLastIndex(w => w.Time <= from + 0.0005))..];
     }
 
-    /// <summary>How long it takes from one refresh to the next, in seconds. Measured first, because Windows leaves some out on these machines.</summary>
-    private static double refresh = 1 / 60.0;
+    /// <summary>
+    /// When the screen refreshed. Somebody watches that all the time, because the machines that run this have no real
+    /// screen, and Windows leaves out more refreshes at one time than at another. Nobody can show a picture then.
+    /// </summary>
+    private static readonly List<long> refreshes = [];
+
+    /// <summary>How long it took from one refresh to the next on average, in seconds.</summary>
+    private static double Pace(long from, long until)
+    {
+        lock (refreshes)
+        {
+            var count = refreshes.Count(t => t > from && t <= until);
+            return count < 10 ? 1 / 60.0 : Stopwatch.GetElapsedTime(from, until).TotalSeconds / count;
+        }
+    }
 
     /// <summary>Compares what was seen with what should have been, and tells how punctual it was.</summary>
     /// <param name="missing">How many of the pictures may be left out, from 0 to 1, apart from those that are up for hardly longer than a refresh.</param>
@@ -228,7 +241,8 @@ internal static class PlayerTests
         Check.That(wrong.Count == 0, $"{wrong.Count} of {seen.Count} are wrong: {string.Join(", ", wrong.Take(8))}");
         Check.That(seen.Count > 5, $"only {seen.Count} pictures were seen");
         if (seen.Count < 6) return;
-        var fleeting = wanted.Take(next).Zip(wanted.Skip(1)).Select(w => (w.Second.Time - w.First.Time) / rate / refresh).Where(r => r < 1.5).Sum(r => Math.Max(0, 1 - r) + 0.1);
+        var pace = Pace(seen[0].Sight.At, seen[^1].Sight.At);
+        var fleeting = wanted.Take(next).Zip(wanted.Skip(1)).Select(w => (w.Second.Time - w.First.Time) / rate / pace).Where(r => r < 1.5).Sum(r => Math.Max(0, 1 - r) + 0.1);
         Check.That(left <= missing * next + fleeting, $"{left} of {next} pictures were left out instead of {missing * next + fleeting:0}: {string.Join(", ", holes.Take(12))}");
 
         // The first one was there before the sound.
@@ -236,23 +250,31 @@ internal static class PlayerTests
         var rhythm = seen.Skip(1).Zip(seen.Skip(2)).Select(p => Ms(p.Second.Sight.At - p.First.Sight.At) - (p.Second.Sight.Time - p.First.Sight.Time) / rate * 1000).ToList();
         var order = off.Order().ToList();
         Check.Note($"{seen.Count} pictures, {left} left out; handed to Windows {-off.Average():0.0} ms before they are due, 5% less than {-order[(int)(order.Count * 0.95)]:0.0}, 5% more than {-order[order.Count / 20]:0.0}, from {-order[^1]:0.0} to {-order[0]:0.0}; " +
-            $"the rhythm is {Math.Sqrt(rhythm.Average(r => r * r)):0.0} ms off, {rhythm.Max(Math.Abs):0.0} at most");
+            $"the rhythm is {Math.Sqrt(rhythm.Average(r => r * r)):0.0} ms off, {rhythm.Max(Math.Abs):0.0} at most; the screen refreshed every {pace * 1000:0.0} ms");
         Check.That(order[order.Count / 20] > -60, $"5% come more than {-order[order.Count / 20]:0} ms too early");
         Check.That(order[(int)(order.Count * 0.95)] < late, $"5% come more than {order[(int)(order.Count * 0.95)]:0} ms too late");
     }
 
     // MARK: Checks
 
-    private static void Refreshes()
+    private static async Task Refreshes()
     {
         var beat = new Beat();
         beat.Look();
-        beat.Wait();
-        var times = Enumerable.Range(0, 200).Select(_ => beat.Wait()).ToList();
+        new Thread(() =>
+        {
+            while (true)
+            {
+                var time = beat.Wait();
+                lock (refreshes) refreshes.Add(time);
+            }
+        }) { IsBackground = true, Priority = ThreadPriority.AboveNormal }.Start();
+        await Task.Delay(3500);
+        List<long> times;
+        lock (refreshes) times = [.. refreshes.Skip(1)];
         var gaps = times.Zip(times.Skip(1)).Select(p => Ms(p.Second - p.First)).Order().ToList();
         Check.Note($"Windows says {Stopwatch.Frequency / (double)beat.Length:0.00} refreshes a second. Waiting for one takes {gaps.Average():0.00} ms on average, 90% from {gaps[10]:0.00} to {gaps[^10]:0.00}, {gaps[^1]:0.00} at most");
         Check.That(gaps.Average() is > 1.5 and < 40, "that is no refresh");
-        refresh = gaps.Average() / 1000;
     }
 
     /// <summary>
@@ -483,7 +505,10 @@ internal static class PlayerTests
             for (var i = 1; i <= 30; i++) ahead.Add(await Go(at + i, video.Frames.At(at + i)));
             var back = new List<double>();
             for (var i = 29; i >= 0; i--) back.Add(await Go(at + i, video.Frames.At(at + i)));
-            Check.Note($"{name}: 40 jumps take {jumps.Average():0} ms on average, {jumps.Max():0} at most, and something nearer is there after {first.Average():0} ms, {first.Max():0} at most; a step ahead {ahead.Average():0.0} ms, back {back.Average():0} ms, {back.Max():0} at most");
+            // The further the last key picture is away, the longer it takes to go back. In these videos that is at the end.
+            var late = new List<double>();
+            for (var i = video.Frames.Count - 1; late.Count < 9; i--) late.Add(await Go(i, video.Frames.At(i)));
+            Check.Note($"{name}: 40 jumps take {jumps.Average():0} ms on average, {jumps.Max():0} at most, and something nearer is there after {first.Average():0} ms, {first.Max():0} at most; a step ahead {ahead.Average():0.0} ms, back {back.Average():0} ms, {back.Max():0} at most, and {late.Skip(1).Average():0} ms at the end of the video");
 
             async Task<double> Go(int n, double time)
             {
