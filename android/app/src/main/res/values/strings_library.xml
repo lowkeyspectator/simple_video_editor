@@ -10,8 +10,8 @@
     <string name="videos_search_clear">Clear the words</string>
     <string name="videos_sort">Sort videos</string>
     <string name="videos_sorted">Sort videos, now by: %1$s</string>
-    <string name="videos_newest">Newest</string>
-    <string name="videos_oldest">Oldest</string>
+    <string name="videos_newest">Last added</string>
+    <string name="videos_oldest">First added</string>
     <string name="videos_name">Name</string>
 
     <!-- Adding -->
@@ -34,5 +34,5 @@
     <string name="video_forget">Remove from this list</string>
     <string name="video_more">More for “%1$s”</string>
     <string name="video_added">%1$d added</string>
-    <string name="video_lost">Can\'t be found</string>
+    <string name="video_lost">Can’t be found</string>
 </resources>

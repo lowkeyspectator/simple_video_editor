@@ -29,8 +29,10 @@ class Options(
     /** Titles of the clips with their own speed or volume. */
     val adjusted: List<String>,
     val clips: Int,
+    /** What an untouched copy couldn't hold. */
+    val extras: Finish.Extras? = null,
 ) {
-    val original get() = check != null && check.problem == null
+    val original get() = check != null && check.problem == null && extras == null
     /** How much sooner than chosen a clip begins when nothing may be re-encoded. */
     val early get() = check?.early?.maxOrNull() ?: 0.0
     /** Untouched is best, unless clips would then begin noticeably early. */
@@ -57,21 +59,26 @@ class Exporter(private val context: Context, private val copies: File) {
         }
     }
 
-    suspend fun options(shots: List<Shot>): Options = withContext(Dispatchers.IO) {
+    suspend fun options(shots: List<Shot>, finish: Finish = Finish()): Options = withContext(Dispatchers.IO) {
         val clips = ready(shots)
+        finish.music?.let { Song.find(context, it, copies) }
         val adjusted = shots.filter { it.adjusted }.map { it.title }
         val job = currentCoroutineContext()
         Options(
-            plan = Plan(clips.map { Cut(it.facts, it.shot.duration, it.shot.pace) }, Render::canEncode),
+            plan = plan(clips, finish),
             check = if (adjusted.isEmpty()) Splice(context) { job.ensureActive() }.use { it.check(clips.map(Ready::piece)) } else null,
-            adjusted = adjusted, clips = shots.size,
+            adjusted = adjusted, clips = shots.size, extras = finish.extras(shots.size),
         )
     }
 
-    suspend fun export(shots: List<Shot>, choice: Choice, progress: (Float) -> Unit): Finished = withContext(Dispatchers.IO) {
+    private fun plan(clips: List<Ready>, finish: Finish) = Plan(clips.map { Cut(it.facts, it.shot.duration, it.shot.pace) }, finish.fade, Render::canEncode)
+
+    suspend fun export(shots: List<Shot>, choice: Choice, finish: Finish = Finish(), progress: (Float) -> Unit): Finished = withContext(Dispatchers.IO) {
         val clips = ready(shots)
+        val song = finish.music?.let { Song.find(context, it, copies) }
         val job = currentCoroutineContext()
-        val plan = Plan(clips.map { Cut(it.facts, it.shot.duration, it.shot.pace) }, Render::canEncode)
+        val plan = plan(clips, finish)
+        check(!choice.original || finish.extras(shots.size) == null) { "An untouched copy can't hold music or fades" }
         val recipe = if (choice.original) null else plan.recipe(choice)
         val resolver = context.contentResolver
         val videos = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -102,13 +109,14 @@ class Exporter(private val context: Context, private val copies: File) {
                     Render.export(context, clips.map { c ->
                         val sound = if (c.facts.hasSound) Source(context, c.piece.uri).use { s -> s.sound } else null
                         Render.Clip(c.piece, c.shot.pace, c.shot.loudness, sound, c.facts.fps)
-                    }, recipe, it.fileDescriptor) { p -> progress(p * 0.97f) }
+                    }, recipe, it.fileDescriptor, finish.fade, song) { p -> progress(p * 0.97f) }
                     seconds = plan.seconds
-                    joins = clips.runningFold(0.0) { t, c -> t + c.shot.duration }.dropLast(1)
+                    joins = plan.seams.starts
                 }
             }
             job.ensureActive()
-            if (!sound(uri, seconds, joins, clips.any { it.facts.hasSound && it.shot.loudness > 0 })) throw Trouble(context.getString(R.string.check_failed))
+            val heard = song != null && song.loudness > 0 || clips.any { it.facts.hasSound && it.shot.loudness > 0 }
+            if (!sound(uri, seconds, joins, heard)) throw Trouble(context.getString(R.string.check_failed))
             progress(1f)
             resolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
             Finished(uri, Media.name(context, uri), Media.size(context, uri) ?: 0, seconds)

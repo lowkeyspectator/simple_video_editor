@@ -132,6 +132,10 @@ class ExportsTest {
         assertTrue(notice(2)!!.says(Notification.EXTRA_TEXT)!!, notice(2)!!.says(Notification.EXTRA_TEXT)!!.startsWith("0:57 · "))
         assertEquals(app.getString(R.string.share), notice(2)!!.actions.single().title)
         until("only that is left") { notice(1) == null && service() == null }
+        shell("am start -n ${app.packageName}/${MainActivity::class.java.name}")
+        until("the app is on screen") { Exports.watched }
+        until("the notification has gone") { notice(2) == null }
+        assertTrue("the app says it now", Exports.stage is Exports.Stage.Done)
     }
 
     @Test fun cancelsFromTheNotification() {

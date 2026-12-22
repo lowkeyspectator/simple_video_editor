@@ -1,3 +1,3 @@
 <resources>
-    <string name="export_too_long">This took longer than Android allows in one day, so it was stopped. Choose a smaller size, or make the reel shorter.</string>
+    <string name="export_too_long">This took longer than Android allows in one day, so it was stopped. Choose a smaller size, or make your highlights shorter.</string>
 </resources>

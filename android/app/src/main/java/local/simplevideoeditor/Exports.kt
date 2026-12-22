@@ -49,7 +49,7 @@ object Exports {
     private var job: Job? = null
     private var excuse: String? = null
 
-    fun start(context: Context, copies: File, shots: List<Shot>, choice: Choice) {
+    fun start(context: Context, copies: File, shots: List<Shot>, choice: Choice, finish: Finish = Finish()) {
         if (stage == Stage.Running) return
         val app = context.applicationContext
         progress = 0f
@@ -57,7 +57,7 @@ object Exports {
         stage = Stage.Running
         job = scope.launch {
             stage = try {
-                Stage.Done(Exporter(app, copies).export(shots, choice) { progress = it })
+                Stage.Done(Exporter(app, copies).export(shots, choice, finish) { progress = it })
             } catch (_: CancellationException) {
                 excuse?.let { Stage.Failed(it) } ?: Stage.None
             } catch (e: Exception) {
@@ -177,12 +177,15 @@ class ExportService : Service() {
         NotificationChannelCompat.Builder(DONE, NotificationManagerCompat.IMPORTANCE_DEFAULT).setName(getString(R.string.channel_done)).build(),
     ))
 
-    private companion object {
-        const val CANCEL = "cancel"
-        const val PROGRESS = "progress"
-        const val DONE = "done"
-        const val RUNNING = 1
-        const val FINISHED = 2
-        const val FIXED = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    companion object {
+        private const val CANCEL = "cancel"
+        private const val PROGRESS = "progress"
+        private const val DONE = "done"
+        private const val RUNNING = 1
+        private const val FINISHED = 2
+        private const val FIXED = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+
+        /** The app is on screen again and shows itself how the export went. */
+        fun seen(context: Context) = NotificationManagerCompat.from(context).cancel(FINISHED)
     }
 }

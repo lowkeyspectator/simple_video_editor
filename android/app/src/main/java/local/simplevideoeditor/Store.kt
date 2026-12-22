@@ -9,6 +9,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
@@ -46,24 +47,27 @@ class Store(val home: File) {
     /** Videos shared from other apps, which only lend them for a moment. */
     val brought = File(home, "Videos")
 
-    /** What only other versions of the app know, such as music and fades. It stays in the list. */
+    /** What only other versions of the app know, such as another kind of fade. It stays in the list until it is replaced. */
     private var others = emptyMap<String, JsonElement>()
 
-    class Opened(val shots: List<Shot>, val used: Set<String>, val setAside: String? = null)
+    class Opened(val shots: List<Shot>, val finish: Finish, val used: Set<String>, val setAside: String? = null)
 
     fun open(now: Long = System.currentTimeMillis()): Opened {
-        if (!list.exists()) return Opened(emptyList(), used())
+        if (!list.exists()) return Opened(emptyList(), Finish(), used())
         return try {
             val text = list.readText()
             val all = json.parseToJsonElement(text).jsonObject
             val shots = json.decodeFromJsonElement<Project>(all).shots
-            others = all - "shots"
+            // Something unexpected here must never cost anyone their clips.
+            val music = all["music"]?.let { runCatching { json.decodeFromJsonElement<Music>(it) }.getOrNull() }
+            val fade = Fade.entries.firstOrNull { it.key != null && JsonPrimitive(it.key) == all["fade"] }
+            others = all - setOfNotNull("shots", music?.let { "music" }, fade?.let { "fade" })
             val used = used()
             // The list as it was when the app opened, in case something goes wrong later.
             if (shots.isNotEmpty()) runCatching { write(backup, text) }
-            Opened(shots, used)
+            Opened(shots, Finish(fade ?: Fade.NONE, music), used)
         } catch (e: Exception) {
-            Opened(emptyList(), used(), setAside(list, now))
+            Opened(emptyList(), Finish(), used(), setAside(list, now))
         }
     }
 
@@ -80,7 +84,11 @@ class Store(val home: File) {
     private fun used(): Set<String> = COPY.findAll(lists()).map { it.value }.toSet()
 
     @Throws(IOException::class)
-    fun save(shots: List<Shot>) = write(list, json.encodeToString(JsonObject(json.encodeToJsonElement(Project(shots)).jsonObject + others)))
+    fun save(shots: List<Shot>, finish: Finish) {
+        val all = json.encodeToJsonElement(Project(shots)).jsonObject + others
+        val added = listOfNotNull(finish.music?.let { "music" to json.encodeToJsonElement(it) }, finish.fade.key?.let { "fade" to JsonPrimitive(it) })
+        write(list, json.encodeToString(JsonObject(all + added)))
+    }
 
     fun videos(now: Long = System.currentTimeMillis()): List<Video> {
         if (!shelf.exists()) return emptyList()
@@ -112,23 +120,24 @@ class Store(val home: File) {
             encodeDefaults = true
             explicitNulls = false
         }
-        private val COPY = Regex("""[0-9A-F\-]{36}-\d+-\d+\.mp4""")
+        /** Footage, and music. */
+        private val COPY = Regex("""[0-9A-F\-]{36}-\d+-\d+\.mp4|music-[0-9A-F\-]{36}\.\w+""")
     }
 }
 
 /** Every change to the reel can be taken back, and taken back again. */
-class History(private val limit: Int = 100) {
-    private val past = ArrayDeque<List<Shot>>()
-    private val future = ArrayDeque<List<Shot>>()
+class History<T : Any>(private val limit: Int = 100) {
+    private val past = ArrayDeque<T>()
+    private val future = ArrayDeque<T>()
     val canUndo get() = past.isNotEmpty()
     val canRedo get() = future.isNotEmpty()
 
-    fun changed(before: List<Shot>) {
+    fun changed(before: T) {
         past.addLast(before)
         if (past.size > limit) past.removeFirst()
         future.clear()
     }
 
-    fun undo(now: List<Shot>): List<Shot>? = past.removeLastOrNull()?.also { future.addLast(now) }
-    fun redo(now: List<Shot>): List<Shot>? = future.removeLastOrNull()?.also { past.addLast(now) }
+    fun undo(now: T): T? = past.removeLastOrNull()?.also { future.addLast(now) }
+    fun redo(now: T): T? = future.removeLastOrNull()?.also { past.addLast(now) }
 }

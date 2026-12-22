@@ -91,6 +91,14 @@ class PlanTest {
         assertTrue("this phone can make nothing else", Plan(listOf(cut(3840, 2160))) { _, _, hevc -> hevc }.recipe(Choice(2160, compatible = true)).hevc)
     }
 
+    @Test fun olderDevicesAreOnlyAChoiceIfItChangesSomething() {
+        assertTrue(Plan(listOf(cut(1920, 1080))).both(Choice(1080)))
+        assertFalse("this phone can't make HEVC", Plan(listOf(cut(1920, 1080))) { _, _, hevc -> !hevc }.both(Choice(1080)))
+        val large = Plan(listOf(cut(3840, 2160))) { w, _, hevc -> hevc || w <= 1920 }
+        assertFalse("nor H.264 this large", large.both(Choice(2160)))
+        assertTrue(large.both(Choice(1080)))
+    }
+
     @Test fun filesAreAsBigAsTheyNeedToBe() {
         fun bitrate(c: Cut, lines: Int, shape: Shape = Shape.AUTO) = Plan(listOf(c)).recipe(Choice(lines, shape = shape)).bitrate
         val good = cut(1920, 1080)

@@ -49,7 +49,7 @@
     <string name="export_fill">Crop to fill the picture</string>
     <string name="export_rate">Frame rate</string>
     <string name="export_rate_same">Same as footage (%1$d)</string>
-    <string name="export_rate_is">%1$d fps</string>
+    <string name="export_rate_is">%1$d&#160;fps</string>
     <string name="export_older">Play on older devices</string>
 
     <!-- What to know about a choice -->

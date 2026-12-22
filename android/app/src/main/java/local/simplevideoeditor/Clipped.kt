@@ -5,7 +5,9 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.ExperimentalApi
+import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
@@ -25,6 +27,7 @@ import androidx.media3.extractor.SeekMap
 import androidx.media3.extractor.SeekPoint
 import androidx.media3.extractor.TrackOutput
 import kotlin.math.max
+import kotlin.math.min
 
 /** Where a clip's sound really begins: an export starts reading it a little early and cuts it to the sample. */
 class RunUp {
@@ -42,6 +45,7 @@ class RunUp {
  *
  * An item's tag can ask for more. A [RunUp] also lets in the last packets before a clip, for an export to cut to size.
  * [Own] gives a clip of the reel its own speed: every time in the file is divided by it, so the player needn't know.
+ * In a reel with music, clips that have no sound get silence, because the player's sound runs only along with a clip's.
  */
 @OptIn(UnstableApi::class, ExperimentalApi::class)
 class Clipped(context: Context) : MediaSource.Factory {
@@ -72,18 +76,27 @@ class Clipped(context: Context) : MediaSource.Factory {
     /** Speaks the file's own time to the file, and the player's time to the player. */
     private class Reader(reader: Extractor, private val start: Long, private val end: Long, private val runUp: RunUp?,
                          private val own: Own?, private val pace: Double) : ForwardingExtractor(reader) {
+        private var quiet: Quiet? = null
+
         override fun seek(position: Long, timeUs: Long) {
             runUp?.from = C.TIME_UNSET
+            quiet?.until = C.TIME_UNSET
             super.seek(position, (timeUs * pace).toLong())
         }
 
         override fun init(output: ExtractorOutput) = super.init(object : ForwardingExtractorOutput(output) {
+            private var sound = false
+
             override fun track(id: Int, type: Int): TrackOutput = super.track(id, type).let {
                 when (type) {
-                    C.TRACK_TYPE_VIDEO -> Picture(it, end, pace)
-                    C.TRACK_TYPE_AUDIO -> Sound(it, start, runUp, own, pace)
+                    C.TRACK_TYPE_VIDEO -> Picture(it, end, pace) { time -> quiet?.reach(time) }
+                    C.TRACK_TYPE_AUDIO -> { sound = true; Sound(it, start, runUp, own, pace) }
                     else -> it
                 }
+            }
+            override fun endTracks() {
+                if (own?.score != null && !sound && quiet == null) quiet = Quiet(super.track(QUIET, C.TRACK_TYPE_AUDIO), own, pace)
+                super.endTracks()
             }
             override fun seekMap(map: SeekMap) = super.seekMap(if (pace == 1.0) map else Paced(map, pace))
         })
@@ -95,12 +108,35 @@ class Clipped(context: Context) : MediaSource.Factory {
         private fun paced(p: SeekPoint) = SeekPoint((p.timeUs / pace).toLong(), p.position)
     }
 
-    private class Picture(track: TrackOutput, private val end: Long, private val pace: Double) : ForwardingTrackOutput(track) {
+    private class Picture(track: TrackOutput, private val end: Long, private val pace: Double, private val reached: (Long) -> Unit) : ForwardingTrackOutput(track) {
         override fun format(format: Format) = super.format(
             if (pace == 1.0 || format.frameRate <= 0) format else format.buildUpon().setFrameRate((format.frameRate * pace).toFloat()).build())
 
-        override fun sampleMetadata(time: Long, flags: Int, size: Int, offset: Int, crypto: TrackOutput.CryptoData?) =
+        override fun sampleMetadata(time: Long, flags: Int, size: Int, offset: Int, crypto: TrackOutput.CryptoData?) {
             super.sampleMetadata((time / pace).toLong(), if (time < end) flags else flags and C.BUFFER_FLAG_KEY_FRAME.inv(), size, offset, crypto)
+            reached(time)
+        }
+    }
+
+    /** Silence for as long as there are pictures. */
+    private class Quiet(private val track: TrackOutput, own: Own, private val pace: Double) {
+        var until = C.TIME_UNSET
+
+        init {
+            track.format(Format.Builder().setId(QUIET).setSampleMimeType(MimeTypes.AUDIO_RAW).setPcmEncoding(C.ENCODING_PCM_16BIT)
+                .setSampleRate(RATE).setChannelCount(1).setCustomData(own).build())
+        }
+
+        fun reach(time: Long) {
+            if (until == C.TIME_UNSET) until = time
+            while (time > until) {
+                val size = min((time - until) * RATE / C.MICROS_PER_SECOND, RATE.toLong()).toInt() * 2
+                if (size == 0) break
+                track.sampleData(ParsableByteArray(size), size)
+                track.sampleMetadata((until / pace).toLong(), C.BUFFER_FLAG_KEY_FRAME, size, 0, null)
+                until += size / 2 * C.MICROS_PER_SECOND / RATE
+            }
+        }
     }
 
     private class Sound(track: TrackOutput, private val start: Long, private val runUp: RunUp?, private val own: Own?, private val pace: Double) : ForwardingTrackOutput(track) {
@@ -124,5 +160,7 @@ class Clipped(context: Context) : MediaSource.Factory {
 
     private companion object {
         const val EARLY = 100_000L      // enough for any decoder to get going
+        const val QUIET = 1_000_000     // a track number that no file has
+        const val RATE = 8_000
     }
 }

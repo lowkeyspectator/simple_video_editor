@@ -1,0 +1,34 @@
+<resources>
+    <!-- Music under all of the clips -->
+    <string name="music">Music</string>
+    <string name="music_add">Add music</string>
+    <string name="music_adding">Adding…</string>
+    <string name="music_adding_said">Adding music</string>
+    <string name="music_said">%1$s, volume %2$s</string>
+    <string name="music_volume">Music volume</string>
+    <string name="music_replace">Replace music…</string>
+    <string name="music_remove">Remove music</string>
+    <string name="music_is">Plays under all of your clips, repeats if it is shorter, and fades out at the end.</string>
+    <string name="music_removed">Music removed</string>
+    <string name="music_unusable">“%1$s” can’t be used. It may be protected, or not a sound file this device can play.</string>
+    <string name="music_short">“%1$s” is too short to use as music.</string>
+    <string name="music_missing">The music “%1$s” can’t be found or played. Choose it again, or remove it from your highlights.</string>
+
+    <!-- What happens between clips -->
+    <string name="fades">Between clips</string>
+    <string name="fades_said">Fades between clips</string>
+    <string name="fades_none">No fades</string>
+    <string name="fades_black">Fade to black</string>
+    <string name="fades_cross">Crossfade</string>
+    <string name="fades_choose_none">None</string>
+    <string name="fades_choose_black">Fade through black</string>
+    <string name="fades_is">A crossfade overlaps your clips, so the highlights get slightly shorter.</string>
+
+    <!-- Why the export can't be an untouched copy -->
+    <string name="export_why_music">Original isn’t available because an untouched copy can’t hold music.</string>
+    <string name="export_why_fades">Original isn’t available because an untouched copy can’t hold fades.</string>
+    <string name="export_why_both">Original isn’t available because an untouched copy can’t hold music and fades.</string>
+    <string name="export_nor_music">An untouched copy can’t hold music either.</string>
+    <string name="export_nor_fades">An untouched copy can’t hold fades either.</string>
+    <string name="export_nor_both">An untouched copy can’t hold music and fades either.</string>
+</resources>

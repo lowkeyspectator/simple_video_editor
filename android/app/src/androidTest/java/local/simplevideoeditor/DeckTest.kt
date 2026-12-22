@@ -173,7 +173,7 @@ class DeckTest {
             var i = 0
             // A finger doesn't wait for the pictures, but they have to come all the same.
             while (synchronized(seen) { seen.distinct().size } < 7) {
-                assertTrue("$name shows too few pictures on the way: $seen", System.nanoTime() - began < 10e9)
+                assertTrue("$name shows too few pictures on the way: ${synchronized(seen) { seen.toString() }}", System.nanoTime() - began < 10e9)
                 deck.seek(1 + (i++ % 60) * 0.2, slack = 0.5)
                 delay(16)
             }
@@ -248,9 +248,10 @@ class DeckTest {
                 before = deck.time
                 delay(8)
             }
-            val skipped = synchronized(seen) { seen.zipWithNext { a, b -> b - a }.max() }
+            val all = synchronized(seen) { seen.toList() }
+            val skipped = all.zipWithNext { a, b -> b - a }.max()
             println("$what: at most $skipped frames at once")
-            assertTrue("$what: $skipped frames at once in $seen", skipped < 20)
+            assertTrue("$what: $skipped frames at once in $all", skipped < 20)
             assertEquals("$what: the picture at ${deck.time}", deck.time, last!! / 30.0 + picture, 0.2)
             // Jumping to where there is no sound is no different.
             for (to in listOf(0.7, 1.4)) {

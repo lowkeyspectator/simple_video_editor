@@ -35,7 +35,7 @@ class FindTest {
     /** Opens the app with these lists, unless it goes on with those it has. */
     private fun run(shots: List<Shot>? = null, videos: List<Video>? = null, state: Bundle? = null, test: suspend (Editor, SavedStateHandle) -> Unit) = runBlocking {
         home.mkdirs()
-        Store(home).run { shots?.let(::save); videos?.let { save(Shelf(it)) } }
+        Store(home).run { shots?.let { save(it, Finish()) }; videos?.let { save(Shelf(it)) } }
         withContext(Dispatchers.Main) {
             val saved = SavedStateHandle.createHandle(state, null)
             val editor = Editor(app.applicationContext as Application, saved, home, settings)

@@ -79,8 +79,15 @@ class Deck(context: Context, private val failed: (PlaybackException) -> Unit = {
         private set
     var parts by mutableStateOf(emptyList<Part>())
         private set
+    /** How the clips of the reel give way to each other. */
+    var seams by mutableStateOf(Seams(Fade.NONE, emptyList()))
+        private set
     var fps = 30.0
         private set
+    /** Clips that are still seen while the next one comes in. */
+    val leaving = Leaving(context)
+    /** How dark a fade through black makes the picture at the moment. Changes with every frame, so read it only where it is drawn. */
+    val dark get() = if (seams.fade == Fade.BLACK) 1 - seams.level(time).toFloat() else 0f
 
     private var rate = 1f
     private var pace = 1.0
@@ -112,6 +119,7 @@ class Deck(context: Context, private val failed: (PlaybackException) -> Unit = {
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) { if (parts.isNotEmpty() && item != null) index = player.currentMediaItemIndex }
             override fun onPlayerError(error: PlaybackException) {
                 val now = SystemClock.elapsedRealtime()
+                leaving.clear()         // it might have been one decoder too many
                 // Should the player get stuck or lose its decoder, starting again from the same place usually helps.
                 if (now - revived > 10_000) { revived = now; player.prepare() } else failed(error)
             }
@@ -140,9 +148,10 @@ class Deck(context: Context, private val failed: (PlaybackException) -> Unit = {
         start(play)
     }
 
-    fun open(reel: List<Part>, at: Double = 0.0, play: Boolean = false) {
+    fun open(reel: List<Part>, at: Double = 0.0, play: Boolean = false, fade: Fade = Fade.NONE, song: Song? = null) {
         clear()
         parts = reel
+        seams = Seams(fade, reel.map { it.length })
         duration = reel.last().end
         fps = 30.0
         val i = part(at)
@@ -150,10 +159,17 @@ class Deck(context: Context, private val failed: (PlaybackException) -> Unit = {
         rate = 1f
         adjust(1.0, 1.0)
         time = at
+        leaving.open(reel, seams)
         head(at)
         player.setSeekParameters(SeekParameters.EXACT)
-        player.setMediaItems(reel.map { MediaItem.Builder().setUri(it.piece.uri).setClippingConfiguration(Render.clipping(it.piece)).setTag(Own(it.pace, it.loudness)).build() },
-            i, ms(at - reel[i].start))
+        val score = if (song == null && seams.joins.isEmpty()) null else Score(reel.map { Voiced(it.piece, it.pace, it.loudness) }, seams, song)
+        player.setMediaItems(reel.mapIndexed { n, p ->
+            // Where clips cross, one ends here as soon as the next begins.
+            val overlap = seams.overlap(n + 1)
+            val clip = Render.clipping(if (overlap > 0) p.piece.copy(end = p.piece.end - overlap * p.pace) else p.piece)
+            MediaItem.Builder().setUri(p.piece.uri).setClippingConfiguration(clip)
+                .setTag(Own(p.pace, p.loudness, score, n, (clip.startPositionUs / p.pace).toLong())).build()
+        }, i, ms(at - reel[i].start))
         start(play)
     }
 
@@ -167,7 +183,9 @@ class Deck(context: Context, private val failed: (PlaybackException) -> Unit = {
         player.stop()
         player.clearMediaItems()
         player.isScrubbingModeEnabled = false
+        leaving.clear()
         parts = emptyList()
+        seams = Seams(Fade.NONE, emptyList())
         uri = null
         duration = 0.0
         time = 0.0
@@ -182,13 +200,14 @@ class Deck(context: Context, private val failed: (PlaybackException) -> Unit = {
     fun rest() {
         pause()
         player.stop()
+        leaving.rest()
     }
 
     fun wake() {
         if (!empty && player.playbackState == Player.STATE_IDLE) { seek(time); player.prepare() }
     }
 
-    fun release() = player.release()
+    fun release() { player.release(); leaving.release() }
 
     // Playing
 
@@ -234,13 +253,15 @@ class Deck(context: Context, private val failed: (PlaybackException) -> Unit = {
         if (goal != null || !playing) return
         val now = position()
         if (now != time) time = now
+        leaving.follow(now, true, rate)
         stopAt?.let { if (now >= it - 0.5 / fps) { pause(); seek(it - 1 / fps) } }
     }
 
     private fun position(): Double {
         val t = player.currentPosition / 1000.0
-        val p = parts.getOrNull(player.currentMediaItemIndex) ?: return t.coerceIn(0.0, duration)
-        return (p.start + t).coerceIn(p.start, p.end)
+        val i = player.currentMediaItemIndex
+        val p = parts.getOrNull(i) ?: return t.coerceIn(0.0, duration)
+        return (p.start + t).coerceIn(p.start, parts.getOrNull(i + 1)?.start ?: p.end)
     }
 
     // Moving
@@ -263,6 +284,7 @@ class Deck(context: Context, private val failed: (PlaybackException) -> Unit = {
         val i = part(at)
         index = i
         player.seekTo(i, ms(at - parts[i].start))
+        if (player.isScrubbingModeEnabled) leaving.hide() else leaving.follow(to, playing, rate)
     }
 
     fun skip(seconds: Double) = seek(moment + seconds)
@@ -310,6 +332,7 @@ class Deck(context: Context, private val failed: (PlaybackException) -> Unit = {
     private fun settle() {
         if (goal != null || playing || empty) return
         time = if (parts.isEmpty()) (shown.now() ?: position()).coerceIn(0.0, duration) else position()
+        leaving.follow(time, false, rate)
         // A frame or two may still be on their way to the screen.
         if (!shown.still()) main.postDelayed(::settle, 40)
     }
@@ -326,7 +349,7 @@ class Deck(context: Context, private val failed: (PlaybackException) -> Unit = {
             experimentalSetEnableMediaCodecVideoRendererPrewarming(true)
         }
         override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean) =
-            Voice(DefaultAudioSink.Builder(context).setAudioOutputProvider(Prompt(context)).build())
+            Voice(Blend(context, around(DefaultAudioSink.Builder(context).setAudioOutputProvider(Prompt(context)).build())))
 
         override fun buildAudioRenderers(context: Context, mode: Int, selector: MediaCodecSelector, fallback: Boolean, sink: AudioSink,
                                          handler: Handler, listener: AudioRendererEventListener, out: ArrayList<Renderer>) {
@@ -334,6 +357,13 @@ class Deck(context: Context, private val failed: (PlaybackException) -> Unit = {
                 override fun onPositionReset(position: Long, joining: Boolean, toKeyFrame: Boolean) {
                     super.onPositionReset(position, joining, toKeyFrame)
                     (sink as Voice).begin(position)
+                }
+
+                override fun render(position: Long, elapsed: Long) {
+                    super.render(position, elapsed)
+                    if (hasReadStreamToEnd()) try { (sink as Voice).keep(position) } catch (e: Exception) {
+                        throw createRendererException(e, null, PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED)
+                    }
                 }
             }
         }
@@ -363,5 +393,10 @@ class Deck(context: Context, private val failed: (PlaybackException) -> Unit = {
         @Synchronized fun still() = count == 0 || moments[(count - 1) % 16] <= System.nanoTime()
 
         @Synchronized fun clear() { count = 0 }
+    }
+
+    internal companion object {
+        /** Lets tests hear what goes to the loudspeaker. */
+        var around: (AudioSink) -> AudioSink = { it }
     }
 }

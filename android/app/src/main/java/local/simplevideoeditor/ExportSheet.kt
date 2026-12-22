@@ -314,7 +314,9 @@ private fun Details(o: Options, c: Choice, pick: (Choice) -> Unit) = AnimatedVis
         Column(Modifier.padding(top = 12.dp).clip(RoundedCornerShape(18.dp)), Arrangement.spacedBy(2.dp)) {
             AnimatedVisibility(c.shape != Shape.AUTO) { OnOff(R.string.export_fill, Icons.Crop, c.fill) { pick(c.copy(fill = it)) } }
             if (o.plan.rates.isNotEmpty()) Rate(o.plan, c, pick)
-            OnOff(R.string.export_older, Icons.Phone, c.compatible) { pick(c.copy(compatible = it)) }
+            // Many phones can only make H.264. Then there is nothing to choose.
+            val both = remember(o, c) { c.original || o.plan.both(c) }
+            AnimatedVisibility(both) { OnOff(R.string.export_older, Icons.Phone, c.compatible) { pick(c.copy(compatible = it)) } }
         }
     }
 }
@@ -373,7 +375,7 @@ private fun Rate(plan: Plan, c: Choice, pick: (Choice) -> Unit) {
 /** What is good to know before pressing Export. */
 @Composable
 private fun Notes(o: Options, c: Choice, modifier: Modifier = Modifier) {
-    val hevc = remember(o, c) { !c.original && o.plan.recipe(c).hevc }
+    val older = remember(o, c) { !c.original && c.compatible && o.plan.both(c) }
     val why = o.check?.let { check ->
         when (check.problem) {
             null -> null
@@ -386,9 +388,10 @@ private fun Notes(o: Options, c: Choice, modifier: Modifier = Modifier) {
     val notes = listOfNotNull(
         stringResource(R.string.export_note_original).takeIf { c.original },
         stringResource(R.string.export_note_early, length(o.early)).takeIf { c.original && o.early >= 0.1 },
-        stringResource(R.string.export_note_older).takeIf { !c.original && !hevc },
+        stringResource(R.string.export_note_older).takeIf { older },
         stringResource(R.string.export_note_hdr).takeIf { !c.original && o.plan.hdr },
         why,
+        o.extras?.let { stringResource(if (why == null) untouched(it) else either(it)) },
     )
     Column(modifier) {
         for (note in notes) Row(Modifier.padding(vertical = 4.dp), Arrangement.spacedBy(10.dp)) {
@@ -396,6 +399,18 @@ private fun Notes(o: Options, c: Choice, modifier: Modifier = Modifier) {
             Text(note, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
         }
     }
+}
+
+private fun untouched(extras: Finish.Extras) = when (extras) {
+    Finish.Extras.MUSIC -> R.string.export_why_music
+    Finish.Extras.FADES -> R.string.export_why_fades
+    Finish.Extras.BOTH -> R.string.export_why_both
+}
+
+private fun either(extras: Finish.Extras) = when (extras) {
+    Finish.Extras.MUSIC -> R.string.export_nor_music
+    Finish.Extras.FADES -> R.string.export_nor_fades
+    Finish.Extras.BOTH -> R.string.export_nor_both
 }
 
 // Making it

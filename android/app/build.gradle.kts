@@ -14,7 +14,7 @@ android {
         applicationId = "io.github.lowkeyspectator.simplevideoeditor"
         minSdk = 29
         targetSdk = 37
-        versionCode = 2
+        versionCode = 4
         versionName = "1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

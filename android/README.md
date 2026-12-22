@@ -1,6 +1,6 @@
 # simple_video_editor for Android
 
-The Android version of [simple_video_editor](../README.md): pick the best moments out of long videos and join them into one growing highlights video. It is a native app for phones and tablets with Android 10 or later.
+The Android version of [simple_video_editor](../README.md): pick the best moments out of long videos and join them into one growing highlights video. It is a native app for phones and tablets with Android 10 or later. Its name there is **Simple Video Highlights**, or just **Highlights** under the icon.
 
 It works like the Mac app: one tap adds the last few seconds while the video plays on, clips are trimmed to the frame, loud moments are found for you, and the result is exported untouched or at a size you choose. The app has no access to your files or the internet. You pick the videos it may read. See the [privacy policy](https://github.com/lowkeyspectator/simple_video_editor/blob/main/PRIVACY.md).
 
@@ -9,7 +9,10 @@ It works like the Mac app: one tap adds the last few seconds while the video pla
 1. Tap **Add videos** and pick some from your photo library or files. You can also share a video with the app from another app, or drag it in.
 2. Watch until just after a good moment, then tap **Add last 8 seconds**. The video keeps playing. For an exact length, tap **Start here** and drag the yellow edges.
 3. The clips line up below. Tap one to trim it, change its speed or volume, or split it. Hold one for more choices, or keep holding and drag it to another place.
-4. Tap **Play all** to watch the whole video, then **Export…** to save it to your gallery.
+4. Tap the number at the end of the line to see all of your clips in a list. Under it you can add one music file for the whole video, and choose what happens between clips: a crossfade, a fade through black, or nothing.
+5. Tap **Play all** to watch the whole video, then **Export…** to save it to your gallery.
+
+The app copies the footage that your clips use, so you can delete the original videos. If a video was moved or renamed, choose **Find video…** in its menu and show the app where it is now.
 
 On the picture:
 
@@ -42,7 +45,7 @@ Or build the app first and install it yourself:
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-On the phone it is called **Simple Video Editor**. The first build needs the internet, to fetch Gradle and the libraries.
+The first build needs the internet, to fetch Gradle and the libraries.
 
 ## Release
 
@@ -56,13 +59,13 @@ The app is written to `app/build/outputs/apk/release`. Without the variables it 
 
 ## Tests
 
-The fast tests need no phone. They cover choosing clips, the saved list and its backup, undo, loud moments, which sizes an export offers, how HEVC recordings are told apart in one file, and the header of finished files.
+The fast tests need no phone. They cover choosing clips, the saved list and its backup, undo, loud moments, the sound under the film strip, recognising a moved video, music and fades, which sizes an export offers, how HEVC recordings are told apart in one file, and the header of finished files.
 
 ```bash
 ./gradlew testDebugUnitTest
 ```
 
-The device tests play, join and export small videos on a phone or emulator, and check every frame and the timing of the sound. They take a few minutes. The app is removed afterwards, together with its clips, so don't run them on a phone where you use it.
+The device tests play, join and export small videos on a phone or emulator, and check every frame and the timing of the sound. Those for music and fades also compare what is played with the finished video. One touches menus and looks at the screen itself, because a menu can be there for a screen reader without anybody seeing it. They take a few minutes. The app is removed afterwards, together with its clips, so don't run them on a phone where you use it.
 
 ```bash
 ./gradlew connectedDebugAndroidTest
@@ -82,26 +85,32 @@ Their videos, in `app/src/androidTest/assets`, are drawn by `tests/make-videos.s
 |---|---|
 | `Shot.kt`, `Store.kt` | A clip, reading video names, saving the lists, undo and redo |
 | `Marks.kt`, `Loudness.kt`, `Plan.kt` | The rules: where a clip begins and ends, what counts as a loud moment, which exports are offered |
+| `Finish.kt` | Music and fades: how long two clips overlap, where each clip begins, how loud and how dark every moment is |
 | `Editor.kt` | App state, and everything you can do in the app |
 | `Media.kt`, `Frames.kt`, `Listen.kt` | Reading videos, still pictures, how loud the sound is |
 | `Deck.kt`, `Clipped.kt`, `Voice.kt` | Playing a video or the whole reel, exact to the frame and without gaps |
+| `Blend.kt`, `Leaving.kt` | Music and fades while the reel plays: all of its sound mixed into one, and the last pictures of a clip over the first ones of the next |
 | `Splice.kt` | Joining clips without re-encoding, and copying the footage they use |
 | `Render.kt` | Exporting at a chosen size, shape, speed and volume |
+| `Crossing.kt`, `Mix.kt` | Music and fades in the exported picture and sound |
+| `Tape.kt`, `Rates.kt` | Reading a sound file from any moment, over and over, at the speed the video needs |
 | `Settings.kt` | What a decoder has to know about each recording, so that clips from different cameras can be joined |
 | `Header.kt` | The last touch to a finished file, so that iPhones and Macs keep its sound in step and can jump to every picture |
 | `Export.kt`, `Exports.kt` | Choosing between the two, checking and saving the result, carrying on in the background |
 | `MainActivity.kt`, `App.kt`, `Keys.kt` | Startup, moving between the screens, keyboard |
 | `Library.kt` | Your videos, adding more, and the first launch |
 | `Player.kt`, `Timeline.kt` | Watching, scrubbing and trimming |
-| `Reel.kt` | The clips in your highlights |
+| `Levels.kt`, `Waveform.kt` | The sound under the film strip while a clip is trimmed |
+| `Relink.kt`, `FindVideo.kt` | Finding videos that were moved |
+| `Reel.kt`, `Finishes.kt` | The clips in your highlights, with the music and fades under them |
 | `ExportSheet.kt` | Export choices and progress |
 | `Theme.kt`, `Parts.kt`, `Icons.kt` | Colors and type, buttons and menus, icons |
 
 ## Where things are kept
 
-Inside the app, in a folder named `Highlights`: the highlights list (`highlights.json`), the list as it was when the app last opened (`highlights-backup.json`), the copied footage (`Shots/`), your videos (`library.json`) and videos that another app shared (`Videos/`). Deleting the app deletes them. Finished videos go to `Movies/Highlights` in your gallery and stay.
+Inside the app, in a folder named `Highlights`: the highlights list (`highlights.json`), the list as it was when the app last opened (`highlights-backup.json`), the copied footage and music (`Shots/`), your videos (`library.json`) and videos that another app shared (`Videos/`). Deleting the app deletes them. Finished videos go to `Movies/Highlights` in your gallery and stay.
 
-The highlights list has the same form as the Mac app's, and each app can open the other's. It names videos by where they are, though, so on another device its clips show as missing.
+The highlights list has the same form as the Mac app's, and each app can open the other's. It names videos by where they are, though, so on another device its clips show as missing, and the music has to be chosen again.
 
 ## Keys
 
@@ -127,7 +136,8 @@ With a keyboard attached. Hold the search key to see them on the screen.
 
 - It has only been tried on emulators, with Android 10 and Android 17. No real phone or tablet yet.
 - **Original quality can begin a clip a little early.** Without re-encoding, a video can only be cut at certain frames, often a second or two apart. The app says so before you export. At a chosen size every clip begins exactly where you set it.
-- **Original quality needs clips of the same kind:** the same picture size, rotation, video format and kind of sound, and no clip with its own speed or volume. When one doesn't fit, the app names it, and exporting at a chosen size still works.
+- **Original quality needs clips of the same kind:** the same picture size, rotation, video format and kind of sound, no clip with its own speed or volume, and no music or fades. When something doesn't fit, the app says what, and exporting at a chosen size still works.
 - HDR videos keep their HDR in Original quality only.
+- **Play all needs a second video decoder for a crossfade.** Where a phone has none to spare, you see a plain cut there. The exported video has the crossfade all the same.
 - On the Android 10 emulator, exports at a chosen size fail, because its video encoder is handed pictures of one pixel. Phones have their own encoder, so this should only concern the emulator.
 - On the Android 17 emulator videos may not play at all. Start it with `-feature -HardwareDecoder`.

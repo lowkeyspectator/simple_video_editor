@@ -4,7 +4,6 @@ import android.content.Context
 import android.media.metrics.LogSessionId
 import androidx.annotation.OptIn
 import androidx.media3.common.C
-import androidx.media3.common.Effect
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Metadata
@@ -25,6 +24,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.container.Mp4OrientationData
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.RgbMatrix
 import androidx.media3.muxer.BufferInfo
 import androidx.media3.muxer.Mp4Muxer
 import androidx.media3.muxer.Muxer
@@ -42,7 +42,6 @@ import androidx.media3.transformer.Effects
 import androidx.media3.transformer.EncoderUtil
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
-import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import com.google.common.collect.ImmutableList
@@ -64,7 +63,13 @@ import kotlinx.coroutines.withContext
 /** Makes the reel at a chosen size, shape, speed and volume. The phone's video chip does the work. */
 @OptIn(UnstableApi::class, ExperimentalApi::class)
 object Render {
-    class Clip(val piece: Piece, val pace: Double, val loudness: Double, val sound: Format?, val fps: Double)
+    class Clip(val piece: Piece, val pace: Double, val loudness: Double, val sound: Format?, val fps: Double) {
+        val length get() = (piece.end - piece.start) / pace
+        val heard get() = sound != null && loudness > 0
+        /** The clip from [from] to [to] seconds after it began. */
+        fun part(from: Double, to: Double) = Clip(piece.copy(start = piece.start + from * pace, end = if (to < length) piece.start + to * pace else piece.end),
+            pace, loudness, sound, fps)
+    }
 
     /** Lets tests put something between the library and the encoders. */
     internal var around: (Codec.EncoderFactory) -> Codec.EncoderFactory = { it }
@@ -75,12 +80,12 @@ object Render {
     }
 
     /** Other apps can take the video chip away for a moment, so when it lets this one down, a second try is worth it. */
-    suspend fun export(context: Context, clips: List<Clip>, recipe: Recipe, file: FileDescriptor, progress: (Float) -> Unit) {
+    suspend fun export(context: Context, clips: List<Clip>, recipe: Recipe, file: FileDescriptor, fade: Fade = Fade.NONE, song: Song? = null, progress: (Float) -> Unit) {
         var most = 0f
         fun further(p: Float) { if (p > most) { most = p; progress(p) } }
-        try { once(context, clips, recipe, file, ::further) } catch (e: ExportException) {
+        try { once(context, clips, recipe, file, fade, song, ::further) } catch (e: ExportException) {
             if (e.errorCode !in chip) throw e
-            once(context, clips, recipe, file, ::further)
+            once(context, clips, recipe, file, fade, song, ::further)
         }
         withContext(Dispatchers.IO) { Header.complete(file) }
     }
@@ -88,38 +93,56 @@ object Render {
     private val chip = setOf(ExportException.ERROR_CODE_DECODER_INIT_FAILED, ExportException.ERROR_CODE_DECODING_FAILED,
         ExportException.ERROR_CODE_ENCODER_INIT_FAILED, ExportException.ERROR_CODE_ENCODING_FAILED, ExportException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED)
 
-    private suspend fun once(context: Context, clips: List<Clip>, recipe: Recipe, file: FileDescriptor, progress: (Float) -> Unit): ExportResult =
+    private suspend fun once(context: Context, clips: List<Clip>, recipe: Recipe, file: FileDescriptor, fade: Fade, song: Song?, progress: (Float) -> Unit): ExportResult =
         withContext(Dispatchers.Main.immediate) {
             val out = FileOutputStream(file)        // the library closes it, but not the file itself
             out.channel.truncate(0).position(0)
-            val heard = clips.filter { it.sound != null && it.loudness > 0 }
-            val rate = heard.mapNotNull { it.sound?.sampleRate }.distinct().singleOrNull()?.takeIf { it == 44_100 } ?: 48_000
-            val items = clips.mapIndexed { i, c -> item(c, recipe, rate, silent = c !in heard, last = i == clips.lastIndex) }
-            val sequence = if (heard.isEmpty()) EditedMediaItemSequence.withVideoFrom(items) else EditedMediaItemSequence.withAudioAndVideoFrom(items)
-            val composition = Composition.Builder(sequence)
+            val music = song?.takeIf { it.loudness > 0 }
+            val rates = clips.filter { it.heard }.map { it.sound!!.sampleRate } + listOfNotNull(music?.rate)
+            val rate = rates.distinct().singleOrNull()?.takeIf { it == 44_100 } ?: 48_000
+            val seams = Seams(fade, clips.map { it.length })
+            val mix = if (rates.isEmpty() || music == null && seams.joins.isEmpty()) null
+                else Mix(context, Score(clips.map { Voiced(it.piece, it.pace, if (it.heard) it.loudness else 0.0) }, seams, music), rate, patient = true)
+            // Where clips cross, one ends here as soon as the next begins. The rest of its picture comes from a second
+            // sequence below, and the rest of its sound from the mix.
+            val tails = seams.tails { 1 / min(clips[it].fps * clips[it].pace, recipe.fps.toDouble()) }
+            val items = clips.mapIndexed { i, c ->
+                item(if (i < tails.size) c.part(0.0, c.length - seams.joins[i]) else c, recipe, rate, last = i == clips.lastIndex, opaque = tails.isNotEmpty())
+            }
+            val reel = if (rates.isEmpty()) EditedMediaItemSequence.withVideoFrom(items) else EditedMediaItemSequence.withAudioAndVideoFrom(items)
+            val below = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_VIDEO))
+            for (t in tails) {
+                if (t.gap > 0) below.addGap(t.gap.micros)
+                below.addItem(item(clips[t.clip].part(t.from, clips[t.clip].length), recipe, rate, last = false, opaque = true))
+            }
+            val composition = Composition.Builder(if (tails.isEmpty()) listOf(reel) else listOf(reel, below.build()))
                 // Bright HDR footage would look washed out on most screens and in most apps.
                 .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
+                .setEffects(Effects(listOfNotNull(mix?.let(::Mixed)), if (fade == Fade.BLACK) listOf(Dips(seams)) else emptyList()))
+                .apply { if (tails.isNotEmpty()) setVideoCompositorSettings(Crossing(seams)) }
                 .build()
             val encoders = DefaultEncoderFactory.Builder(context)
                 .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(recipe.bitrate).setiFrameIntervalSeconds(2f).build())
                 .setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder().setBitrate(Plan.SOUND_BITRATE).build())
                 .build()
+            val into = Into(out, seams.end)
+            // Not every phone's video chip can read two large clips at once. The slower way is always there.
+            val decoders = DefaultDecoderFactory.Builder(context).setEnableDecoderFallback(tails.isNotEmpty()).build()
             val transformer = Transformer.Builder(context)
                 .setVideoMimeType(if (recipe.hevc) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264)
                 .setAudioMimeType(MimeTypes.AUDIO_AAC)
                 .setEncoderFactory(around(Encoders(context, encoders)))
-                .setMuxerFactory(Into(out, clips.sumOf { (it.piece.end - it.piece.start) / it.pace }))
-                .setAssetLoaderFactory(DefaultAssetLoaderFactory(context, DefaultDecoderFactory.Builder(context).build(), Clock.DEFAULT,
+                .setMuxerFactory(into)
+                .setAssetLoaderFactory(DefaultAssetLoaderFactory(context, decoders, Clock.DEFAULT,
                     Clipped(context), DataSourceBitmapLoader.Builder(context).build()))
                 .setMaxDelayBetweenMuxerSamplesMs(60_000)
                 .setUsePlatformDiagnostics(false)
                 .build()
             coroutineScope {
                 val watch = launch {
-                    val holder = ProgressHolder()
                     while (true) {
                         delay(100)
-                        if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) progress(holder.progress / 100f)
+                        progress((into.written.seconds / seams.end).toFloat().coerceAtMost(1f))
                     }
                 }
                 try {
@@ -133,11 +156,12 @@ object Render {
                 } finally {
                     watch.cancel()
                     transformer.cancel()        // waits until nothing is being written any more
+                    mix?.close()
                 }
             }
         }
 
-    private fun item(c: Clip, r: Recipe, rate: Int, silent: Boolean, last: Boolean): EditedMediaItem {
+    private fun item(c: Clip, r: Recipe, rate: Int, last: Boolean, opaque: Boolean): EditedMediaItem {
         val runUp = RunUp()
         val media = MediaItem.Builder().setUri(c.piece.uri).setClippingConfiguration(clipping(c.piece)).setTag(runUp).build()
         val sound = ArrayList<AudioProcessor>()
@@ -145,11 +169,11 @@ object Render {
         sound += ChannelMixingAudioProcessor().apply { for (n in 1..8) putChannelMixingMatrix(stereo(n)) }
         sound += SonicAudioProcessor().apply { setOutputSampleRateHz(rate) }
         // Android 10's encoder keeps the last of what it is given to itself, so it is given a little more than is needed.
-        if (!silent) sound += InStep(media.clippingConfiguration, c.pace, runUp, extra = if (last) RUN_UP + PACKET else 0)
-        if (!silent && c.loudness < 1) sound += GainProcessor(DefaultGainProvider.Builder(c.loudness.toFloat()).build())
+        sound += InStep(media.clippingConfiguration, c.pace, runUp, extra = if (last) RUN_UP + PACKET else 0)
+        if (c.heard && c.loudness < 1) sound += GainProcessor(DefaultGainProvider.Builder(c.loudness.toFloat()).build())
         val layout = if (r.crop) Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP else Presentation.LAYOUT_SCALE_TO_FIT
-        val picture = listOf<Effect>(Presentation.createForWidthAndHeight(r.width, r.height, layout))
-        val item = EditedMediaItem.Builder(media).setRemoveAudio(silent).setEffects(Effects(sound, picture))
+        val picture = listOfNotNull(Presentation.createForWidthAndHeight(r.width, r.height, layout), Crossing.Opaque.takeIf { opaque })
+        val item = EditedMediaItem.Builder(media).setRemoveAudio(!c.heard).setEffects(Effects(sound, picture))
         if (c.pace != 1.0) item.setSpeed(SpeedParameters(Constant(c.pace.toFloat()), true))
         // A clip at double speed would otherwise have twice the frames, and take twice the space.
         if (c.fps * c.pace > r.fps * 1.03) item.setFrameRate(r.fps)
@@ -161,7 +185,7 @@ object Render {
         .setEndPositionUs(p.end.micros - SLACK)
         .build()
 
-    private fun stereo(channels: Int): ChannelMixingMatrix = when {
+    fun stereo(channels: Int): ChannelMixingMatrix = when {
         channels <= 2 -> ChannelMixingMatrix.createForConstantGain(channels, 2)
         channels <= 6 -> ChannelMixingMatrix.createForConstantPower(channels, 2)
         // Front left, front right, centre, bass, then pairs at the back and sides.
@@ -243,6 +267,31 @@ object Render {
         }
     }
 
+    /** Adds the music and the fades to the sound of the clips. */
+    private class Mixed(private val mix: Mix) : BaseAudioProcessor() {
+        private var at = 0L
+
+        override fun onConfigure(format: AudioProcessor.AudioFormat) = format
+        override fun onFlush(metadata: AudioProcessor.StreamMetadata) { at = 0 }
+
+        override fun queueInput(input: ByteBuffer) {
+            if (!input.hasRemaining()) return
+            val count = input.remaining() / inputAudioFormat.bytesPerFrame
+            val sound = replaceOutputBuffer(input.remaining()).put(input)
+            sound.flip()
+            mix.add(sound, at)
+            at += count
+        }
+    }
+
+    /** Darkens the picture where one clip gives way to the next. */
+    private class Dips(private val seams: Seams) : RgbMatrix {
+        override fun getMatrix(time: Long, hdr: Boolean): FloatArray {
+            val light = seams.level(time.seconds).toFloat()
+            return FloatArray(16) { if (it == 15) 1f else if (it % 5 == 0) light else 0f }
+        }
+    }
+
     private class Constant(private val speed: Float) : SpeedProvider {
         override fun getSpeed(timeUs: Long) = speed
         override fun getNextSpeedChangeTimeUs(timeUs: Long) = C.TIME_UNSET
@@ -272,6 +321,9 @@ object Render {
 
     /** Writes into a file that is already open, because the phone's gallery hands out files rather than paths. */
     private class Into(private val out: FileOutputStream, private val seconds: Double) : Muxer.Factory {
+        /** How far the picture has got. */
+        @Volatile var written = 0L
+
         override fun create(path: String): Muxer {
             val muxer = Mp4Muxer.Builder(SeekableMuxerOutput.of(out)).build()
             return object : Muxer by muxer {
@@ -292,7 +344,10 @@ object Render {
                 // The first packet holds the run-up, so everything is moved until that ends at zero. The times that encoders
                 // give can't be used as they are: Android 10 is a packet later than Android 17.
                 override fun writeSampleData(track: Int, data: ByteBuffer, info: BufferInfo) {
-                    if (track != sound) return muxer.writeSampleData(track, data, info)
+                    if (track != sound) {
+                        written = max(written, info.presentationTimeUs)
+                        return muxer.writeSampleData(track, data, info)
+                    }
                     if (late == C.TIME_UNSET) late = info.presentationTimeUs + RUN_UP * C.MICROS_PER_SECOND / rate
                     val time = info.presentationTimeUs - late
                     if (time < seconds.micros) muxer.writeSampleData(track, data, BufferInfo(time, info.size, info.flags))

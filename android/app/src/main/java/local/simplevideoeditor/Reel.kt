@@ -410,6 +410,7 @@ private fun FullList(editor: Editor, spots: Spots?, modifier: Modifier, sheet: B
                 Modifier.padding(horizontal = 12.dp).offset { IntOffset(0, mover.place) }.graphicsLayer { with(mover) { lifted(1.03f) } })
         }
     }
+    Finishes(editor, Modifier.padding(16.dp, 12.dp, 16.dp, 0.dp))
     Row(Modifier.padding(16.dp, 12.dp, 16.dp, 16.dp), Arrangement.spacedBy(10.dp)) {
         QuietButton(stringResource(R.string.play_all), { leave { editor.playReel() } }, Modifier.weight(1f).then(if (spots != null) Modifier.spot(spots, "reel") else Modifier), Icons.Play)
         MainButton(stringResource(R.string.export), { leave(editor::openExport) }, Modifier.weight(1f), Icons.Export)

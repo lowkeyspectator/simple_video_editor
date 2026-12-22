@@ -1,4 +1,4 @@
-// Makes the small videos the Android tests use. Run on a Mac:
+// Makes the small videos and the music the Android tests use. Run on a Mac:
 //   swiftc -O make-videos.swift -o /tmp/make-videos && /tmp/make-videos ../app/src/androidTest/assets
 // Every frame carries its own number as 16 black or white blocks along the top, and every whole
 // second starts with a short tone, so a test can tell exactly which frame and sound it is looking at.
@@ -230,6 +230,19 @@ func join(_ names: [String], seconds: Double, into name: String, in folder: URL)
     print(name)
 }
 
+/// Three seconds of music: a steady tone, but silent for the last second, so a test can tell where it begins again.
+func music(_ name: String, in folder: URL) throws {
+    let url = folder.appendingPathComponent(name)
+    try? FileManager.default.removeItem(at: url)
+    let file = try AVAudioFile(forWriting: url, settings: [
+        AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 48_000])
+    let sound = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 3 * 44_100)!
+    sound.frameLength = sound.frameCapacity
+    for i in 0..<Int(sound.frameLength) { sound.floatChannelData![0][i] = i < 2 * 44_100 ? 0.5 * sin(2 * .pi * Float(i) / 100) : 0 }
+    try file.write(from: sound)
+    print(name)
+}
+
 let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 var recipes = [
@@ -256,4 +269,7 @@ if CommandLine.arguments.contains("scenes") {   // bigger ones, for looking at t
     ]
 }
 for r in recipes { try await make(r, in: folder) }
-if !CommandLine.arguments.contains("scenes") { try await join(["camera.mp4", "simple.mp4"], seconds: 1, into: "two-settings.mp4", in: folder) }
+if !CommandLine.arguments.contains("scenes") {
+    try await join(["camera.mp4", "simple.mp4"], seconds: 1, into: "two-settings.mp4", in: folder)
+    try music("music.m4a", in: folder)
+}

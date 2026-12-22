@@ -6,6 +6,7 @@ import android.content.pm.ActivityInfo
 import android.provider.Settings
 import android.view.OrientationEventListener
 import android.view.SurfaceView
+import android.view.TextureView
 import android.view.View
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
@@ -70,6 +71,7 @@ import androidx.compose.material3.ButtonShapes
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
@@ -94,6 +96,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -166,6 +169,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.round
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.toOffset
 import androidx.compose.ui.unit.toRect
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -297,48 +301,51 @@ fun PlayerScreen(editor: Editor, spots: Spots, chrome: () -> Float, modifier: Mo
         ours
     }
 
-    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-        Layout(
-            listOf(
-                { Picture(editor, spots, mode) },
-                { Answers(editor, look, covering) },
-                { TopBar(editor, look, mode, dressed, covering, edges, Modifier.fades(fades)) },
-                { Controls(editor, spots, look, mode, dressed, covering, edges, stays, fades) },
-                { Panel(editor, spots, beside, edges, open) },
-                { Notes(editor, mode, Modifier.fades(stays)) },
-            ), Modifier.fillMaxSize().then(awake).then(keys).then(hands)
-        ) { slots, limits ->
-            val (video, answers, top, controls, panel) = slots.map { it.single() }
-            val w = limits.maxWidth
-            val h = limits.maxHeight
-            val side = panel.measure(Constraints(minHeight = h, maxHeight = h))
-            val room = if (beside) w - side.width else w
-            val left = if (beside && layoutDirection == LayoutDirection.Rtl) side.width else 0
-            val bar = top.measure(Constraints(minWidth = room, maxWidth = room))
-            val desk = controls.measure(Constraints(minWidth = room, maxWidth = room))
-            val gap = 8.dp.roundToPx()
-            val margin = if (beside) 16.dp.roundToPx() else 0
-            val area = when {
-                covering -> IntRect(0, 0, w, h)
-                low -> IntRect(0, edges.getTop(this) + gap, w, h - desk.height)
-                else -> IntRect(left, bar.height, left + room, h - desk.height - if (beside) 12.dp.roundToPx() else gap)
-            }
-            look.area = area
-            glide.go(fit(deck.shape, area, margin), if (beside) 16.dp.toPx() else 0f, window)
-            val place = glide.goal
-            val picture = video.measure(Constraints.fixed(place.width, place.height))
-            val signs = answers.measure(Constraints.fixed(max(1, area.width), max(1, area.height)))
-            val note = slots[5].single().measure(Constraints(maxWidth = min(room - 2 * gap, 560.dp.roundToPx())))
-            layout(w, h) {
-                picture.placeWithLayer(place.left, place.top) { with(glide) { move() } }
-                signs.place(area.left, area.top)
-                bar.place(left, 0)
-                desk.place(left, h - desk.height)
-                side.place(if (layoutDirection == LayoutDirection.Rtl) 0 else w - side.width, 0)
-                // With the buttons out of the way, only the yellow one is left to stay clear of.
-                val clear = if (covering) lerp(88.dp.roundToPx(), desk.height, shown.value) else desk.height
-                note.place(left + (room - note.width) / 2, h - clear - gap - note.height)
-            }
+    Layout(
+        listOf(
+            { Picture(editor, spots, mode) },
+            { Leaving(deck, if (beside) 16.dp else 0.dp) },
+            { Answers(editor, look, covering) },
+            { TopBar(editor, look, mode, dressed, covering, edges, Modifier.fades(fades)) },
+            { Controls(editor, spots, look, mode, dressed, covering, edges, stays, fades) },
+            { Panel(editor, spots, beside, edges, open) },
+            { Notes(editor, mode, Modifier.fades(stays)) },
+        ), Modifier.fillMaxSize().then(awake).then(keys).then(hands)
+    ) { slots, limits ->
+        val (video, before, answers, top, controls) = slots.map { it.single() }
+        val panel = slots[5].single()
+        val w = limits.maxWidth
+        val h = limits.maxHeight
+        val side = panel.measure(Constraints(minHeight = h, maxHeight = h))
+        val room = if (beside) w - side.width else w
+        val left = if (beside && layoutDirection == LayoutDirection.Rtl) side.width else 0
+        val bar = top.measure(Constraints(minWidth = room, maxWidth = room))
+        val desk = controls.measure(Constraints(minWidth = room, maxWidth = room))
+        val gap = 8.dp.roundToPx()
+        val margin = if (beside) 16.dp.roundToPx() else 0
+        val area = when {
+            covering -> IntRect(0, 0, w, h)
+            low -> IntRect(0, edges.getTop(this) + gap, w, h - desk.height)
+            else -> IntRect(left, bar.height, left + room, h - desk.height - if (beside) 12.dp.roundToPx() else gap)
+        }
+        look.area = area
+        // Under a clip that still covers it, a picture of another shape is in its place at once.
+        glide.go(fit(deck.shape, area, margin), if (beside) 16.dp.toPx() else 0f, window, Snapshot.withoutReadObservation { max(deck.leaving.opacity, deck.dark) > 0.5f })
+        val place = glide.goal
+        val picture = video.measure(Constraints.fixed(place.width, place.height))
+        val old = before.measure(Constraints.fixed(max(1, area.width), max(1, area.height)))
+        val signs = answers.measure(Constraints.fixed(max(1, area.width), max(1, area.height)))
+        val note = slots[6].single().measure(Constraints(maxWidth = min(room - 2 * gap, 560.dp.roundToPx())))
+        layout(w, h) {
+            picture.placeWithLayer(place.left, place.top) { with(glide) { move() } }
+            old.placeWithLayer(area.left, area.top) { with(glide) { follow(area) } }
+            signs.place(area.left, area.top)
+            bar.place(left, 0)
+            desk.place(left, h - desk.height)
+            side.place(if (layoutDirection == LayoutDirection.Rtl) 0 else w - side.width, 0)
+            // With the buttons out of the way, only the yellow one is left to stay clear of.
+            val clear = if (covering) lerp(88.dp.roundToPx(), desk.height, shown.value) else desk.height
+            note.place(left + (room - note.width) / 2, h - clear - gap - note.height)
         }
     }
 }
@@ -390,10 +397,10 @@ private class Glide(private val scope: CoroutineScope) {
             return Rect(center.x - half.width, center.y - half.height, center.x + half.width, center.y + half.height)
         }
 
-    fun go(place: IntRect, round: Float, frame: IntSize) {
+    fun go(place: IntRect, round: Float, frame: IntSize, now: Boolean) {
         if (place == goal && frame == window) return
-        val jump = frame != window || goal.isEmpty
-        from = if (jump) place.toRect() else now
+        val jump = now || frame != window || goal.isEmpty
+        from = if (jump) place.toRect() else this.now
         corner = if (jump) round else lerp(corner, corners, way)
         corners = round
         goal = place
@@ -410,6 +417,17 @@ private class Glide(private val scope: CoroutineScope) {
     fun letGo() {
         val start = pulled
         letting = scope.launch { animate(1f, 0f, animationSpec = spec!!) { v, _ -> pulled = start * v } }
+    }
+
+    /** Moves everything in [area] along with a picture that is dragged. */
+    fun GraphicsLayerScope.follow(area: IntRect) {
+        val scale = 1 - 0.3f * (pulled.y / max(1, window.height)).coerceIn(0f, 1f)
+        val middle = goal.toRect().center - area.topLeft.toOffset()
+        transformOrigin = TransformOrigin(middle.x / max(1, area.width), middle.y / max(1, area.height))
+        scaleX = scale
+        scaleY = scale
+        translationX = pulled.x
+        translationY = pulled.y
     }
 
     fun GraphicsLayerScope.move() {
@@ -534,7 +552,20 @@ private fun Picture(editor: Editor, spots: Spots, mode: Mode) {
         LaunchedEffect(Unit) { spots.video?.requestFocus() }
         LaunchedEffect(touch) { if (touch) spots.video?.requestFocus() }
         Cover(editor)
+        Box(Modifier.fillMaxSize().drawBehind { deck.dark.let { if (it > 0) drawRect(Color.Black, alpha = it) } })
     }
+}
+
+/** A clip that is still there while the next one comes in. It is black around it, because the next one may be wider or taller. */
+@Composable
+private fun Leaving(deck: Deck, margin: Dp) = Layout({
+    val leaving = deck.leaving
+    if (leaving.needed) AndroidView({ context -> TextureView(context).also { leaving.show(it); it.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO } },
+        Modifier.clip(RoundedCornerShape(margin)), onRelease = { leaving.hide(it) })
+}, Modifier.graphicsLayer { alpha = max(deck.leaving.opacity, if (deck.leaving.awake) 0.004f else 0f) }.background(if (deck.leaving.needed) Color.Black else Color.Transparent)) { views, limits ->
+    val place = fit(deck.leaving.shape, IntRect(0, 0, limits.maxWidth, limits.maxHeight), margin.roundToPx())
+    val view = views.firstOrNull()?.measure(Constraints.fixed(place.width, place.height))
+    layout(limits.maxWidth, limits.maxHeight) { view?.place(place.left, place.top) }
 }
 
 private fun View.takesKeys() {
@@ -794,7 +825,7 @@ private fun TopBar(editor: Editor, look: Look, mode: Mode, form: Form, covering:
         AnimatedVisibility(editor.canRedo, enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
             RoundButton(Icons.Redo, stringResource(R.string.redo), editor::redo)
         }
-        More(editor, look, mode, form)
+        More(editor, look, mode, form, musicPicker(editor))
     }
 }
 
@@ -813,7 +844,12 @@ private fun Title(editor: Editor, mode: Mode, form: Form) {
 }
 
 @Composable
-private fun More(editor: Editor, look: Look, mode: Mode, form: Form) = Choices(look, { open -> RoundButton(Icons.More, stringResource(R.string.more), open) }) {
+private fun More(editor: Editor, look: Look, mode: Mode, form: Form, choose: () -> Unit) = Choices(look, { open -> RoundButton(Icons.More, stringResource(R.string.more), open) }) {
+    if (mode == Mode.REEL) {
+        MusicItems(editor, choose, apart = true)
+        Choice(Icons.Fades, stringResource(R.string.fades), Fade.entries, editor.finish.fade, { named(it) }, editor::fade)
+        if (page == null) HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+    }
     if (mode == Mode.TRIM && form.low) editor.editing?.let { s ->
         Item(Icons.Cut, stringResource(R.string.player_split), onClick = editor::split)
         Choice(Icons.Speed, stringResource(R.string.player_speed), Marks.paces, s.pace, { times(it) }) { editor.pace(s.id, it) }

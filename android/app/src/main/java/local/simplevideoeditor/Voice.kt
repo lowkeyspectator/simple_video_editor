@@ -29,8 +29,11 @@ import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.min
 
-/** A clip's own speed and volume, for [Clipped] and [Voice]. */
-class Own(val pace: Double, val loudness: Double) {
+/**
+ * What makes a clip of the reel its own, for [Clipped], [Voice] and [Blend]: its speed, its volume, and if the reel has
+ * music or fades, which clip of it this is, and [from] where in its own time it begins.
+ */
+class Own(val pace: Double, val loudness: Double, val score: Score? = null, val index: Int = 0, val from: Long = 0) {
     val plain get() = pace == 1.0 && loudness == 1.0
 }
 
@@ -71,8 +74,22 @@ class Voice(private val phone: AudioSink) : ForwardingAudioSink(phone) {
 
     override fun handleDiscontinuity() = then { phone.handleDiscontinuity(); line?.begin(); fresh = true }
 
+    override fun setOutputStreamOffsetUs(offset: Long) = then { phone.setOutputStreamOffsetUs(offset) }
+
     /** The player goes on from [position], whether there is sound at once or only later. */
-    fun begin(position: Long) { next = position; fresh = true }
+    fun begin(position: Long) {
+        next = position
+        fresh = true
+        (phone as? Blend)?.begin(position)
+    }
+
+    /** Called again and again once the clip has no more sound. The music may have to go on without it. */
+    fun keep(position: Long) {
+        val blend = phone as? Blend ?: return
+        if (!blend.low(position)) return
+        line?.end()
+        if (settle()) blend.keep()
+    }
 
     private fun then(action: () -> Unit) {
         val l = line

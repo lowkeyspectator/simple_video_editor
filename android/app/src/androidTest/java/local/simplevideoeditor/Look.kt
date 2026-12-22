@@ -21,7 +21,11 @@ import java.io.File
 import java.io.FileDescriptor
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.abs
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
 
 /** Decodes a file as a player would and reports what it finds: the number on each frame, and when tones begin. */
@@ -41,6 +45,14 @@ object Look {
     class Packet(val time: Long, val key: Boolean, val bytes: ByteArray)
     class Track(val format: MediaFormat, val packets: List<Packet>)
     data class Frame(val time: Long, val number: Int) { override fun toString() = "$number@$time" }
+    /** How light a picture is, from 0 to 255, in 32 x 18 places. */
+    class Light(val time: Long, val at: IntArray) {
+        val mean get() = at.average()
+        /** The columns in this part of the width, from 0 to 1. */
+        fun mean(from: Double, to: Double) = at.filterIndexed { i, _ -> (i % 32 + 0.5) / 32 in from..to }.average()
+        fun off(other: List<Double>) = at.indices.map { abs(at[it] - other[it]) }.average()
+        fun off(other: Light) = off(other.at.map { it.toDouble() })
+    }
 
     /** [system] reads with Android's own reader, which apps such as Photos use; otherwise with the player's. */
     fun track(uri: Uri, kind: String, system: Boolean = false): Track? {
@@ -121,14 +133,29 @@ object Look {
         private val codec = decoder(t, reader.surface)
         private var used = false
 
-        fun show(packets: List<Packet>, seen: (Frame) -> Boolean) {
+        fun show(packets: List<Packet>, seen: (Frame) -> Boolean) = look(packets) { time, image -> seen(Frame(time, number(image))) }
+
+        fun look(packets: List<Packet>, seen: (Long, Image) -> Boolean) {
             if (used) codec.flush()
             used = true
             run(codec, packets) { i, info ->
                 val nothing = info.size == 0 && info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                 codec.releaseOutputBuffer(i, !nothing)
-                nothing || seen(Frame(info.presentationTimeUs, next().use(::number)))
+                nothing || next().use { seen(info.presentationTimeUs, it) }
             }
+        }
+
+        fun light(image: Image): IntArray {
+            val crop = image.cropRect
+            val y = image.planes[0]
+            val sum = IntArray(32 * 18)
+            val n = IntArray(32 * 18)
+            for (py in 0 until crop.height() step 2) for (px in 0 until crop.width() step 2) {
+                val i = py * 18 / crop.height() * 32 + px * 32 / crop.width()
+                sum[i] += y.buffer.get((py + crop.top) * y.rowStride + (px + crop.left) * y.pixelStride).toInt() and 0xff
+                n[i]++
+            }
+            return IntArray(sum.size) { ((sum[it].toDouble() / n[it] - 16) * 255 / 219).roundToInt().coerceIn(0, 255) }
         }
 
         private fun next(): Image {
@@ -226,6 +253,19 @@ object Look {
         listOf(if (kind == 21) 18 else kind, bits.removeRange(flags, flags + size).toString(), unit.drop(at))
     }
 
+    /** The pictures that are on screen at these [times]. */
+    fun light(uri: Uri, vararg times: Double): List<Light> {
+        val t = track(uri, "video/")!!
+        val shown = t.packets.map { it.time }.sorted()
+        val wanted = times.map { time -> shown.last { it <= time.micros + SLACK } }
+        val found = sure {
+            val all = HashMap<Long, List<Int>>()
+            Viewer(t).use { viewer -> viewer.look(t.packets) { time, image -> if (time in wanted) all[time] = viewer.light(image).toList(); true } }
+            wanted.map { all.getValue(it) }
+        }
+        return wanted.mapIndexed { i, time -> Light(time, found[i].toIntArray()) }
+    }
+
     /** When each tone begins, in seconds on the same clock as the frames. */
     fun tones(uri: Uri): List<Double> {
         val t = track(uri, "audio/")!!
@@ -265,6 +305,44 @@ object Look {
             n++
         }
         return found
+    }
+
+    /** A file with sound that isn't packed. */
+    fun wav(name: String, rate: Int, samples: ShortArray, channels: Int = 1) = File(Look.app.cacheDir, name).also { f ->
+        val size = samples.size * 2
+        f.writeBytes(ByteBuffer.allocate(44 + size).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray()); putInt(36 + size); put("WAVEfmt ".toByteArray()); putInt(16)
+            putShort(1); putShort(channels.toShort()); putInt(rate); putInt(rate * channels * 2); putShort((channels * 2).toShort()); putShort(16)
+            put("data".toByteArray()); putInt(size); samples.forEach { putShort(it) }
+        }.array())
+    }
+
+    /** The sound of a file from the same moment on as its picture, one channel of it. */
+    class Heard(val rate: Int, private val samples: ShortArray) {
+        val seconds get() = samples.size.toDouble() / rate
+        /** How high the sound's curve is at a sample, from -1 to 1. */
+        fun at(n: Int) = samples.getOrElse(n) { 0 } / 32768.0
+        /** As loud as it is on average, where 1 is as loud as can be. */
+        fun loudness(from: Double, to: Double): Double {
+            val part = samples.copyOfRange((from * rate).toInt(), (to * rate).toInt())
+            return sqrt(part.sumOf { (it / 32768.0).pow(2) } / part.size)
+        }
+    }
+
+    fun hear(uri: Uri): Heard {
+        val t = track(uri, "audio/")!!
+        val rate = t.format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+        val delay = if (t.format.containsKey(MediaFormat.KEY_ENCODER_DELAY)) t.format.getInteger(MediaFormat.KEY_ENCODER_DELAY) else 0
+        val all = ArrayList<ShortArray>()
+        hear(t) { codec, i, info ->
+            val channels = codec.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            val b = codec.getOutputBuffer(i)!!.asShortBuffer()
+            all += ShortArray(info.size / 2 / channels) { b.get(it * channels) }
+        }
+        val samples = ShortArray(all.sumOf { it.size })
+        var n = 0
+        for (part in all) { part.copyInto(samples, n); n += part.size }
+        return Heard(rate, samples.copyOfRange(delay, samples.size))
     }
 
     /** The highest sample in every [step] seconds. */

@@ -34,11 +34,13 @@ class StoreTest {
     private fun copyName(n: Int) = "3F2504E0-4F89-41D3-9A0C-%012X-%d-%d.mp4".format(n, n * 100, n * 100 + 1200)
     private fun clip(n: Int, copied: Boolean = true) = Shot(path = "content://videos/$n", title = "Clip $n", start = n.toDouble(), end = n + 8.0,
         sourceDuration = 100.0, sourceSize = 1000, copy = if (copied) SafeCopy(copyName(n), n.toDouble(), 12.0) else null)
+    private fun Store.save(shots: List<Shot>) = save(shots, Finish())
     private fun copied(vararg names: String) = names.map { File(store.copies.apply { mkdirs() }, it).apply { writeText("footage") } }
 
     @Test fun beginsEmpty() {
         val o = store.open()
         assertTrue(o.shots.isEmpty() && o.used.isEmpty() && store.videos().isEmpty())
+        assertEquals(Finish(), o.finish)
         assertNull(o.setAside)
         store.tidy(o.used)
         assertFalse("nothing is made before it is needed", home.exists())
@@ -121,19 +123,82 @@ class StoreTest {
         assertEquals(listOf(Shot("A", "p", "t", 1.0, 5.0, 9.0, 3)), store.open().shots)
     }
 
+    private fun musicName(n: Int, kind: String = "m4a") = "music-3F2504E0-4F89-41D3-9A0C-%012X.%s".format(n, kind)
+
+    // Written by the Mac app, which puts the parts in alphabetical order.
+    private val withMusic = """{
+        "fade" : "crossfade",
+        "music" : { "file" : "${musicName(1)}", "title" : "Summer “1\/2”", "volume" : 0.25 },
+        "shots" : []
+    }"""
+
+    @Test fun musicAndFadesAreTheSameOnTheMac() {
+        home.mkdirs()
+        list.writeText(withMusic)
+        val o = store.open()
+        assertEquals(Finish(Fade.CROSS, Music(musicName(1), "Summer “1/2”", 0.25)), o.finish)
+        store.save(o.shots, o.finish)
+        assertEquals(Store.json.parseToJsonElement(withMusic), Store.json.parseToJsonElement(list.readText()))
+        // What isn't used isn't mentioned.
+        store.save(o.shots, Finish(music = Music(musicName(1), "Loud")))
+        assertEquals("""{"shots":[],"music":{"file":"${musicName(1)}","title":"Loud"}}""", Store.json.parseToJsonElement(list.readText()).toString())
+        store.save(o.shots, Finish(Fade.BLACK))
+        assertEquals("""{"shots":[],"fade":"black"}""", Store.json.parseToJsonElement(list.readText()).toString())
+        assertEquals(Finish(Fade.BLACK), Store(home).open().finish)
+        store.save(o.shots, Finish())
+        assertEquals("""{"shots":[]}""", Store.json.parseToJsonElement(list.readText()).toString())
+    }
+
+    @Test fun nothingUnexpectedCostsAnyoneTheirClips() {
+        val clips = listOf(clip(1), clip(2))
+        for (odd in listOf(""""fade": "sparkle", "music": 7""", """"fade": 3, "music": {"title": "No file"}""", """"fade": null, "music": null""",
+            """"fade": ["black"], "music": {"file": "f", "title": "t", "volume": "loud"}""")) {
+            store.save(clips)
+            list.writeText("{$odd, " + list.readText().trimStart().drop(1))
+            val o = store.open()
+            assertNull(odd, o.setAside)
+            assertEquals(odd, Finish(), o.finish)
+            assertEquals(odd, clips, o.shots)
+            // It stays as it is for the version that knows what to do with it.
+            store.save(clips.take(1))
+            assertEquals(Store.json.parseToJsonElement("{$odd}"), JsonObject(Store.json.parseToJsonElement(list.readText()).jsonObject - "shots"))
+            // Unless something else is chosen here.
+            store.save(clips, Finish(Fade.BLACK, Music(musicName(1), "Song")))
+            assertEquals(Finish(Fade.BLACK, Music(musicName(1), "Song")), store.open().finish)
+        }
+    }
+
     @Test fun keepsWhatOnlyOtherVersionsKnow() {
         home.mkdirs()
-        val name = "music-3F2504E0-4F89-41D3-9A0C-0305E82C3301.m4a"
-        val finish = """"fade": "crossfade", "music": {"file": "$name", "title": "Summer", "volume": 0.5}"""
-        list.writeText("""{"shots": [], $finish}""")
-        val music = copied(name).single()
+        val more = """"titles": {"font": "Round", "file": "${musicName(3)}"}, "version": 3"""
+        list.writeText("""{"shots": [], $more}""")
+        val (theirs, nobodys) = copied(musicName(3), musicName(4))
         store.tidy(store.open().used)
         val clip = clip(1)
-        store.save(listOf(clip))
+        store.save(listOf(clip), Finish(Fade.BLACK))
         val now = Store.json.parseToJsonElement(list.readText()).jsonObject
-        assertEquals(Store.json.parseToJsonElement("{$finish}"), JsonObject(now - "shots"))
+        assertEquals(Store.json.parseToJsonElement("{$more}"), JsonObject(now - "shots" - "fade"))
         assertEquals(listOf(clip), store.open().shots)
-        assertTrue(music.exists())
+        assertTrue(theirs.exists())
+        assertFalse(nobodys.exists())
+    }
+
+    @Test fun musicStaysForAsLongAsSomethingNamesIt() {
+        val (first, second) = copied(musicName(1), musicName(2, "mp3"))
+        val other = copied("music.mp3", "music-1.m4a", musicName(1) + ".bak", "Summer.m4a")
+        store.save(listOf(clip(1)), Finish(music = Music(first.name, "One")))
+        store.tidy(store.open().used)
+        assertTrue(first.exists())
+        assertFalse("nobody wanted it", second.exists())
+        // Replaced, but the backup still knows the old one.
+        copied(second.name)
+        store.save(listOf(clip(1)), Finish(music = Music(second.name, "Two")))
+        store.tidy(store.open().used)
+        assertTrue(first.exists() && second.exists())
+        store.tidy(store.open().used)
+        assertFalse(first.exists())
+        assertTrue(second.exists())
+        for (f in other) assertTrue("${f.name} isn't ours to remove", f.exists())
     }
 
     @Test fun theBackupIsTheListAsItWasAtTheStart() {
@@ -225,7 +290,7 @@ class HistoryTest {
     private fun reel(n: Int) = List(n) { Shot("$it", "p", "t", 0.0, 1.0, 9.0, 3) }
 
     @Test fun goesBackAndForth() {
-        val h = History()
+        val h = History<List<Shot>>()
         assertFalse(h.canUndo || h.canRedo)
         assertNull(h.undo(reel(0)))
         assertNull(h.redo(reel(0)))
@@ -250,7 +315,7 @@ class HistoryTest {
     }
 
     @Test fun remembersTheLatestHundred() {
-        val h = History(limit = 100)
+        val h = History<List<Shot>>(limit = 100)
         for (n in 0 until 130) h.changed(reel(n))
         var now = reel(130)
         var steps = 0

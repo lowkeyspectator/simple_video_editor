@@ -7,6 +7,7 @@ import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Looper
 import android.view.accessibility.AccessibilityManager
+import android.webkit.MimeTypeMap
 import androidx.annotation.StringRes
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -24,6 +25,8 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.PlaybackException
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -70,7 +73,8 @@ class Editor(
     private val settings: SharedPreferences = app.getSharedPreferences("settings", Context.MODE_PRIVATE),
 ) : AndroidViewModel(app) {
     private val store = Store(home)
-    private val history = History()
+    private data class Reel(val shots: List<Shot>, val finish: Finish)
+    private val history = History<Reel>()
     // Finishes writing even when the screen is closed right after a change.
     private val disk = CoroutineScope(SupervisorJob() + inOrder)
     val frames = Frames(app)
@@ -88,6 +92,12 @@ class Editor(
     var gone by mutableStateOf(emptySet<String>())
         private set
     var shots by mutableStateOf(emptyList<Shot>())
+        private set
+    /** Music under the clips and fades between them. */
+    var finish by mutableStateOf(Finish())
+        private set
+    /** Whether music is on its way into the app. */
+    var tuning by mutableStateOf(false)
         private set
     /** Where each clip's footage is. Clips whose footage is gone aren't in here. */
     var found by mutableStateOf<Map<String, Footage>?>(null)
@@ -148,7 +158,8 @@ class Editor(
     var order by mutableStateOf(Order.entries[settings.getInt("order", 0).coerceIn(0, 2)])
         private set
 
-    val total by derivedStateOf { shots.sumOf { it.duration } }
+    private val seams by derivedStateOf { Seams(finish.fade, shots.map { it.duration }) }
+    val total get() = seams.end
     val watching get() = (screen as? Screen.Watch)?.let { s -> videos.firstOrNull { it.uri == s.uri } }
     val editing get() = (screen as? Screen.Trim)?.let { s -> shots.firstOrNull { it.id == s.id } }
     /** How many clips came from each video. */
@@ -160,6 +171,7 @@ class Editor(
     val leaving get() = screen != Screen.Library && !choosing && trail.isEmpty()
     private var offset by mutableDoubleStateOf(0.0)     // source time minus the time in the open file
     private var untouched = false       // the selection is the one a short video opens with
+    private var goal = 0.0 to false     // where the reel will open, and whether it plays
     private val loading: Job
     private var bringing: Job? = null
     private var opening: Job? = null
@@ -186,10 +198,12 @@ class Editor(
             val (opened, list) = withContext(inOrder) { store.open() to store.videos() }
             for (s in opened.shots) s.copy?.let { made.getOrPut(s.id, ::ArrayList) += it }
             shots = opened.shots
+            finish = opened.finish
             videos = list
             opened.setAside?.let { trouble = text(R.string.list_unreadable, it) }
             ready = true
-            launch(Dispatchers.IO) { store.tidy(opened.used); letGo(list, opened.shots) }
+            // An export that outlived the last visit may still need what is no longer in the list.
+            if (Exports.stage != Exports.Stage.Running) launch(Dispatchers.IO) { store.tidy(opened.used); letGo(list, opened.shots) }
             find()
             if (place != null) runCatching { Json.decodeFromString<Screen>(place.getString("screen")!!) }.getOrNull()?.let {
                 if (it != Screen.Library) show(it, place.getDouble("at"), Span(place.getDouble("from"), place.getDouble("to")).takeIf { r -> r.start >= 0 })
@@ -302,18 +316,7 @@ class Editor(
         val side = File(store.brought, ".tmp-${file.name}")
         try {
             (app.contentResolver.openInputStream(uri) ?: throw Trouble(text(R.string.no_video))).use { from ->
-                side.outputStream().use { to ->
-                    val buffer = ByteArray(1 shl 20)
-                    var done = 0L
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val n = from.read(buffer)
-                        if (n < 0) break
-                        to.write(buffer, 0, n)
-                        done += n
-                        if (size > 0) progress(done.toFloat() / size)
-                    }
-                }
+                side.outputStream().use { pour(from, it) { done -> if (size > 0) progress(done.toFloat() / size) } }
             }
             side.renameTo(file)
             return file.toUri()
@@ -346,9 +349,9 @@ class Editor(
     fun watch(v: Video, at: Double = v.watched) = go(Screen.Watch(v.uri), at, play = !v.short)
     fun trim(id: String) { if (editing?.id != id) go(Screen.Trim(id)) }
     fun playReel(at: Double = 0.0) { if (shots.isNotEmpty()) go(Screen.Reel, at, play = true) }
-    fun playFrom(id: String) = playReel(shots.takeWhile { it.id != id }.sumOf { it.duration })
+    fun playFrom(id: String) = playReel(seams.starts.getOrElse(shots.indexOfFirst { it.id == id }) { 0.0 })
     /** From just before the last clip, to check how the newest one joins on. */
-    fun playEnding() { shots.lastOrNull()?.let { playReel(max(0.0, total - it.duration - 3)) } }
+    fun playEnding() = playReel(max(0.0, (seams.starts.lastOrNull() ?: 0.0) - 3))
 
     private fun go(to: Screen, at: Double? = null, play: Boolean = false) {
         val seen = trail.indexOfFirst { it.screen == to }
@@ -412,22 +415,30 @@ class Editor(
                 fit()
                 hear(place.uri, size ?: 0, f.duration)
             }
-            Screen.Reel -> opening = viewModelScope.launch {
-                val list = shots
-                val where = withContext(Dispatchers.IO) { locate(app, list, store.copies) }
-                val missing = list.filter { it.id !in where }
-                ensureActive()
-                if (missing.isNotEmpty() || list.isEmpty()) {
-                    if (missing.isNotEmpty()) problem(Missing(app, missing))
-                    return@launch back()
+            Screen.Reel -> {
+                goal = (at ?: 0.0) to play
+                opening = viewModelScope.launch {
+                    val list = shots
+                    val with = finish
+                    val where = withContext(Dispatchers.IO) { locate(app, list, store.copies) }
+                    val missing = list.filter { it.id !in where }
+                    ensureActive()
+                    if (missing.isNotEmpty() || list.isEmpty()) {
+                        if (missing.isNotEmpty()) problem(Missing(app, missing))
+                        return@launch back()
+                    }
+                    val song = try { with.music?.let { withContext(Dispatchers.IO) { Song.find(app, it, store.copies) } } } catch (e: Trouble) {
+                        ensureActive()
+                        trouble = e.message
+                        return@launch back()
+                    }
+                    val pieces = list.map { s -> where.getValue(s.id).let { Piece(it.uri, max(0.0, s.start - it.offset), s.end - it.offset, s.title) } }
+                    val seams = Seams(with.fade, list.zip(pieces) { s, p -> (p.end - p.start) / s.pace })
+                    val parts = list.mapIndexed { i, s ->
+                        Deck.Part(pieces[i], seams.starts[i], s.pace, s.loudness, (videos.firstOrNull { it.uri == s.path }?.fps ?: 30.0) * s.pace)
+                    }
+                    deck.open(parts, min(at ?: 0.0, max(0.0, seams.end - 0.1)), play, with.fade, song)
                 }
-                var start = 0.0
-                val parts = list.map { s ->
-                    val f = where.getValue(s.id)
-                    Deck.Part(Piece(f.uri, max(0.0, s.start - f.offset), s.end - f.offset, s.title), start, s.pace, s.loudness,
-                        (videos.firstOrNull { it.uri == s.path }?.fps ?: 30.0) * s.pace).also { start = it.end }
-                }
-                deck.open(parts, min(at ?: 0.0, max(0.0, start - 0.1)), play)
             }
         }
     }
@@ -649,30 +660,34 @@ class Editor(
 
     // Changing the reel
 
-    private fun change(new: List<Shot>) {
-        if (new == shots) return
-        history.changed(shots)
-        put(new)
+    private fun change(new: List<Shot>, with: Finish = finish) {
+        if (new == shots && with == finish) return
+        history.changed(Reel(shots, finish))
+        put(new, with)
     }
 
-    private fun put(new: List<Shot>) {
-        val at = if (screen == Screen.Reel) deck.time else 0.0
+    private fun put(new: List<Shot>, with: Finish) {
+        val (at, play) = if (screen != Screen.Reel) 0.0 to false else if (opening?.isActive == true) goal else deck.time to deck.playing
+        // Copies made since don't count: the clips are the same ones.
+        val same = new.map { it.copy(copy = null) } == shots.map { it.copy(copy = null) }
         shots = new
+        finish = with
         canUndo = history.canUndo
         canRedo = history.canRedo
-        disk.launch { try { store.save(new) } catch (_: Exception) { withContext(Dispatchers.Main) { trouble = text(R.string.list_unsaved) } } }
+        disk.launch { try { store.save(new, with) } catch (_: Exception) { withContext(Dispatchers.Main) { trouble = text(R.string.list_unsaved) } } }
         find()
-        if (screen == Screen.Reel) if (new.isEmpty()) back() else show(Screen.Reel, at)
+        // Music and fades can be changed while the reel plays: it carries on from the same place.
+        if (screen == Screen.Reel) if (new.isEmpty()) back() else show(Screen.Reel, at, play = play && same)
     }
 
-    fun undo() { history.undo(shots)?.let(::restore) }
-    fun redo() { history.redo(shots)?.let(::restore) }
+    fun undo() { history.undo(Reel(shots, finish))?.let(::restore) }
+    fun redo() { history.redo(Reel(shots, finish))?.let(::restore) }
 
-    private fun restore(list: List<Shot>) {
+    private fun restore(reel: Reel) {
         hush()
-        put(list.map { s ->
+        put(reel.shots.map { s ->
             if (s.copy?.covers(s) == true) s else s.copy(copy = made[s.id]?.lastOrNull { it.covers(s) } ?: s.copy)
-        })
+        }, reel.finish)
         if (screen !is Screen.Trim) return
         val s = editing ?: return back()
         if (deck.duration <= 0) return
@@ -731,6 +746,68 @@ class Editor(
         added = s.id
     }
 
+    // Music and fades
+
+    fun fade(fade: Fade) = change(shots, finish.copy(fade = fade))
+    fun musicLevel(level: Double) = change(shots, finish.copy(music = finish.music?.copy(volume = level.takeIf { it != 1.0 })))
+
+    fun removeMusic() {
+        change(shots, finish.copy(music = null))
+        say(text(R.string.music_removed), Action(R.string.undo) { undo() }, seconds = 4.0)
+    }
+
+    /** Copies music into the app, so the original can be moved or deleted. It takes the place of any there was. */
+    fun addMusic(uri: Uri) {
+        if (tuning) return
+        tuning = true
+        viewModelScope.launch {
+            try {
+                loading.join()
+                val new = withContext(Dispatchers.IO) { keepMusic(uri) }
+                // It starts at half volume, which leaves room for the sound of the clips.
+                change(shots, finish.copy(music = new.copy(volume = finish.music.let { if (it != null) it.volume else 0.5 })))
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                trouble = (e as? Trouble)?.message ?: text(R.string.music_unusable, withContext(Dispatchers.IO) { Media.name(app, uri) }.substringBeforeLast('.'))
+            } finally { tuning = false }
+        }
+    }
+
+    private suspend fun keepMusic(uri: Uri): Music {
+        val name = Media.name(app, uri)
+        val title = name.substringBeforeLast('.')
+        val kind = name.substringAfterLast('.', "").takeIf { it.matches(Regex("""\w{1,8}""")) }
+            ?: MimeTypeMap.getSingleton().getExtensionFromMimeType(app.contentResolver.getType(uri)) ?: "m4a"
+        store.copies.mkdirs()
+        if (store.copies.usableSpace < (Media.size(app, uri) ?: 0) + 200_000_000) throw Trouble(text(R.string.no_room))
+        val id = newId()
+        val side = File(store.copies, ".tmp-music-$id")
+        try {
+            app.contentResolver.openInputStream(uri)!!.use { from -> side.outputStream().use { pour(from, it) } }
+            val length = try { Tape(app, side.toUri()).use { it.length() } } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                throw Trouble(text(R.string.music_unusable, title), e)
+            }
+            if (length < 1) throw Trouble(text(R.string.music_short, title))
+            val file = File(store.copies, "music-$id.$kind")
+            if (!side.renameTo(file)) throw Trouble(text(R.string.no_save))
+            return Music(file.name, title)
+        } finally { side.delete() }
+    }
+
+    /** Copies everything, but stops at once when nobody waits for it any more. */
+    private suspend fun pour(from: InputStream, to: OutputStream, progress: (Long) -> Unit = {}) {
+        val buffer = ByteArray(1 shl 20)
+        var done = 0L
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val n = from.read(buffer)
+            if (n < 0) break
+            to.write(buffer, 0, n)
+            done += n
+            progress(done)
+        }
+    }
+
     // Keeping footage safe
 
     /** Looks up where the footage of every clip is, and starts copying what isn't safe yet. */
@@ -761,8 +838,8 @@ class Editor(
         val open = shots.indexOfFirst { it.id == editing?.id }
         if (shelf != videos) shelve(shelf)
         if (list == shots) return find()
-        if (step) history.changed(shots)
-        put(list)
+        if (step) history.changed(Reel(shots, finish))
+        put(list, finish)
         if (open >= 0 && editing == null) show(Screen.Trim(list[open].id))
     }
 
@@ -775,27 +852,32 @@ class Editor(
             loading.join()
             oneAtATime.withLock {
                 val s = shots.firstOrNull { it.id == id } ?: return@withLock
-                val copy = withContext(Dispatchers.IO) {
-                    (listOfNotNull(s.copy) + made[id].orEmpty()).lastOrNull { it.covers(s) && File(store.copies, it.file).isFile } ?: safeCopy(s)
+                val copy = try {
+                    withContext(Dispatchers.IO) {
+                        (listOfNotNull(s.copy) + made[id].orEmpty()).lastOrNull { it.covers(s) && File(store.copies, it.file).isFile } ?: safeCopy(s)
+                    }
+                } catch (_: Exception) {
+                    ensureActive()
+                    // The clip still works for as long as the original is there.
+                    hopeless += id
+                    say(text(R.string.not_safe, s.title), seconds = 6.0)
+                    null
                 } ?: return@withLock
                 val known = made.getOrPut(id, ::ArrayList)
                 if (copy !in known) known += copy
                 val list = shots.map { if (it.id == id) it.copy(copy = copy) else it }
                 if (list == shots) return@withLock
                 shots = list
-                disk.launch { runCatching { store.save(list) } }
+                val with = finish
+                disk.launch { runCatching { store.save(list, with) } }
                 found = found?.let { f -> f[id]?.let { f + (id to it.copy(safe = true)) } ?: f }
             }
         }
         copying[id] = job
-        job.invokeOnCompletion { e ->
+        job.invokeOnCompletion {
             if (copying[id] !== job) return@invokeOnCompletion
             copying.remove(id)
             securing -= id
-            if (e != null && e !is CancellationException) {
-                hopeless += id
-                say(text(R.string.not_safe, shots.firstOrNull { it.id == id }?.title ?: ""), seconds = 6.0)
-            }
         }
     }
 
@@ -834,8 +916,9 @@ class Editor(
         options = null
         if (Exports.stage != Exports.Stage.None) return
         val list = shots
+        val with = finish
         viewModelScope.launch {
-            try { options = Exporter(app, store.copies).options(list) }
+            try { options = Exporter(app, store.copies).options(list, with) }
             catch (e: CancellationException) { throw e }
             catch (e: Missing) { exporting = false; problem(e) }
             catch (e: Exception) { exporting = false; trouble = (e as? Trouble)?.message ?: text(R.string.export_failed) }
@@ -844,7 +927,7 @@ class Editor(
 
     fun export(choice: Choice) {
         if (screen != Screen.Library) deck.rest()       // the video chip has better things to do
-        Exports.start(app, store.copies, shots, choice)
+        Exports.start(app, store.copies, shots, choice, finish)
     }
 
     fun closeExport() {

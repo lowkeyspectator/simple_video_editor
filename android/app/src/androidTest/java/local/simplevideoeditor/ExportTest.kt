@@ -36,7 +36,7 @@ class ExportTest {
             val facts = Media.facts(Look.app, s.path.toUri())
             Render.Clip(Piece(s.path.toUri(), s.start, s.end, s.title), s.pace, s.loudness, Source(Look.app, s.path.toUri()).use { it.sound }, facts.fps) to facts
         }
-        val plan = Plan(clips.mapIndexed { i, (_, f) -> Cut(f, shots[i].duration, shots[i].pace) }, Render::canEncode)
+        val plan = Plan(clips.mapIndexed { i, (_, f) -> Cut(f, shots[i].duration, shots[i].pace) }, canEncode = Render::canEncode)
         val out = File.createTempFile("made", ".mp4", Look.app.cacheDir)
         Look.write(out) { Render.export(Look.app, clips.map { it.first }, plan.recipe(choice), it) {} }
         out.toUri()

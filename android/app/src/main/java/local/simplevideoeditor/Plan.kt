@@ -25,8 +25,10 @@ data class Recipe(val width: Int, val height: Int, val fps: Int, val crop: Boole
 data class Cut(val facts: Facts, val seconds: Double, val pace: Double = 1.0)
 
 /** Decides which exports make sense for the footage, and how good each has to be. */
-class Plan(private val cuts: List<Cut>, private val canEncode: (width: Int, height: Int, hevc: Boolean) -> Boolean = { _, _, _ -> true }) {
-    val seconds = cuts.sumOf { it.seconds }
+class Plan(private val cuts: List<Cut>, fade: Fade = Fade.NONE, private val canEncode: (width: Int, height: Int, hevc: Boolean) -> Boolean = { _, _, _ -> true }) {
+    val seams = Seams(fade, cuts.map { it.seconds })
+    /** How long the reel is. */
+    val seconds = seams.end
     val hdr = cuts.any { it.facts.hdr }
     /** The shorter side of the sharpest footage. */
     val lines = cuts.maxOf { min(it.facts.width, it.facts.height) }
@@ -35,7 +37,7 @@ class Plan(private val cuts: List<Cut>, private val canEncode: (width: Int, heig
     /** The shape most of the reel has. */
     val ratio: Double = run {
         val tall = cuts.filter { it.facts.tall }.sumOf { it.seconds }
-        val side = cuts.filter { it.facts.tall == tall > seconds / 2 }
+        val side = cuts.filter { it.facts.tall == tall > cuts.sumOf { c -> c.seconds } / 2 }
         side.groupBy { (it.facts.width.toDouble() / it.facts.height * 50).roundToInt() }
             .maxBy { (_, same) -> same.sumOf { it.seconds } }.value[0].facts.let { it.width.toDouble() / it.height }
     }
@@ -63,6 +65,9 @@ class Plan(private val cuts: List<Cut>, private val canEncode: (width: Int, heig
         if (!hevc) megabits *= 1.4
         return Recipe(w, h, fps, c.fill && c.shape != Shape.AUTO, hevc, (megabits * 1e6).roundToInt())
     }
+
+    /** Whether the phone can make such a picture both ways, so that [Choice.compatible] decides. */
+    fun both(c: Choice) = canvas(c.shape.ratio ?: ratio, c.lines).let { (w, h) -> canEncode(w, h, true) && canEncode(w, h, false) }
 
     fun bytes(r: Recipe) = (seconds * (r.bitrate + SOUND_BITRATE) / 8).toLong()
 

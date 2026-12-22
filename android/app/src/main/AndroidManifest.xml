@@ -24,6 +24,7 @@
         <!-- One window only, so two of them never write the same list. -->
         <activity
             android:name=".MainActivity"
+            android:label="@string/app_short"
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"

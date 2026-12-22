@@ -225,6 +225,85 @@ class EditorTest {
         assertEquals("the video opens there next time", 42.0, watched, 0.01)
     }
 
+    /** A sound file under the name someone gave it. */
+    private fun sound(name: String, seconds: Double) = Look.wav(name, 44_100, ShortArray((seconds * 44_100).toInt()) { (it % 100 * 200 - 10_000).toShort() }).toUri()
+
+    private suspend fun Editor.choose(music: Uri) {
+        addMusic(music)
+        until("the music is there, or refused") { !tuning }
+    }
+
+    @Test fun musicAndFades() {
+        fun copies() = File(home, "Shots").list().orEmpty().filter { "music" in it }.toSet()
+        var first = ""
+        var second = ""
+        run { e, _ ->
+            e.open("camera.mp4")
+            for ((from, to) in listOf(1.0 to 4.0, 7.0 to 10.0)) { e.select(from, to); e.addSelection() }
+            assertEquals(6.0, e.total, 1e-6)
+            e.fade(Fade.CROSS)
+            assertEquals("they overlap", 5.5, e.total, 1e-6)
+            e.fade(Fade.BLACK)
+            assertEquals(6.0, e.total, 1e-6)
+            e.undo()
+            assertEquals(Fade.CROSS, e.finish.fade)
+
+            e.choose(sound("Evening drive.wav", 3.0))
+            assertNull(e.trouble)
+            first = e.finish.music!!.file
+            assertEquals(Music(first, "Evening drive", 0.5), e.finish.music)
+            assertTrue(first, first.matches(Regex("music-[0-9A-F-]{36}\\.wav")) && File(home, "Shots/$first").length() == 44_100L * 6 + 44)
+            e.musicLevel(0.25)
+            e.choose(sound("Morning run.wav", 2.0))
+            second = e.finish.music!!.file
+            assertEquals("a new song is as loud as the one before", Music(second, "Morning run", 0.25), e.finish.music)
+            assertEquals("undo still needs the other", setOf(first, second), copies())
+            e.undo()
+            assertEquals(Music(first, "Evening drive", 0.25), e.finish.music)
+            e.redo()
+            e.musicLevel(1.0)
+            assertNull("as recorded isn't stored", e.finish.music!!.volume)
+            e.removeMusic()
+            assertNull(e.finish.music)
+            e.message!!.actions.single().run()
+            assertEquals("Morning run", e.finish.music!!.title)
+
+            // What can't be used changes nothing.
+            val before = e.finish
+            val notes = File(Look.app.cacheDir, "Shopping.mp3").apply { writeText("Milk, bread, and something nice. ".repeat(300)) }
+            for ((music, says) in listOf(sound("Doorbell.wav", 0.6) to R.string.music_short, notes.toUri() to R.string.music_unusable, Uri.parse("content://nowhere/song.mp3") to R.string.music_unusable)) {
+                e.choose(music)
+                assertEquals(Look.app.getString(says, music.lastPathSegment!!.substringBeforeLast('.')), e.trouble)
+                e.problem(null)
+                assertEquals(before, e.finish)
+            }
+            assertEquals("nothing is left of it", setOf(first, second), copies())
+
+            // It plays, and changes don't stop it.
+            e.playReel(1.0)
+            until("the reel plays") { e.deck.playing && e.deck.parts.size == 2 && e.deck.time > 1.2 }
+            assertEquals(5.5, e.deck.duration, 1e-6)
+            for (change in listOf({ e.fade(Fade.BLACK) }, { e.musicLevel(0.5) }, { e.removeMusic() }, { e.undo() })) {
+                val at = e.deck.time
+                change()
+                until("it goes on") { e.deck.playing && e.deck.time > at + 0.05 }
+                assertTrue("from the same place: $at, ${e.deck.time}", e.deck.time < at + 0.6)
+            }
+            e.home()
+            until("saved") { File(home, "highlights.json").readText().let { second in it && "\"black\"" in it } && e.securing.isEmpty() }
+        }
+        run { e, _ ->
+            assertEquals(Finish(Fade.BLACK, Music(second, "Morning run", 0.5)), e.finish)
+            until("the copy nothing needs is gone") { copies() == setOf(second) }
+            // Without its file, nothing goes on as if there were no music.
+            assertTrue(File(home, "Shots/$second").delete())
+            e.playReel()
+            until("it says so") { e.trouble != null }
+            assertEquals(Look.app.getString(R.string.music_missing, "Morning run"), e.trouble)
+            until("and goes back") { e.screen == Screen.Library }
+        }
+    }
+
     @Test fun loudMoments() = run { e, _ ->
         File(Look.app.cacheDir, "levels").deleteRecursively()
         e.open("cheers.mp4")
@@ -303,6 +382,27 @@ class EditorTest {
             until("says so") { e.trouble != null }
             assertEquals(Screen.Library, e.screen)
             assertEquals("the clip isn't thrown away", 1, e.shots.size)
+        }
+    }
+
+    @Test fun goesOnWithoutASafeCopy() {
+        // A file is where the folder for the copies should be, so none can be written. A full phone does the same.
+        home.mkdirs()
+        File(home, "Shots").writeText("")
+        run { e, _ ->
+            e.open("open.mp4")
+            e.select(6.0, 8.0)
+            e.addSelection()
+            val warning = Look.app.getString(R.string.not_safe, e.shots.single().title)
+            until("tells") { e.message?.text == warning && e.securing.isEmpty() }
+            e.playReel(0.5)
+            until("plays from the video itself") { e.deck.playing && e.deck.time > 0.8 }
+            assertNull(e.trouble)
+        }
+        // Nor does it keep the app from opening the next time.
+        run { e, _ ->
+            until("tells again") { e.message != null && e.securing.isEmpty() }
+            assertEquals(1, e.shots.size)
         }
     }
 
