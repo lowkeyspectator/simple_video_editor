@@ -22,7 +22,7 @@ HEVC videos, which many phones record, need Microsoft's [HEVC add-on](https://ap
 
 ## Where things are kept
 
-`Videos\simple_video_editor\` holds the highlights list (`highlights.json`), the list as it was when the app last opened (`highlights-backup.json`), and the copied footage (`Shots\`). The window's place and your choices are in `%LOCALAPPDATA%\simple_video_editor\settings.json`. If something unexpected happens, its details are added to `problems.txt` next to that.
+`Videos\simple_video_editor\` holds the highlights list (`highlights.json`), the list as it was when the app last opened (`highlights-backup.json`), and the copied footage (`Shots\`). The window's place and your choices are in `%LOCALAPPDATA%\simple_video_editor\settings.json`. If something unexpected happens, its details are added to `problems.txt` next to that. In the version from the Microsoft Store, both are in `%LOCALAPPDATA%\Packages\<package>\LocalCache\Local\simple_video_editor\`, and Windows deletes them with the app.
 
 ## Keys
 
