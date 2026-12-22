@@ -1,5 +1,5 @@
-# Installs the signed copy of the Store package, starts it the way the Start menu does, opens a video with it and removes
-# it again. Needs the folder with that copy and its certificate.
+# Installs the signed copy of the Store package, starts it the way the Start menu does, opens its licenses and a video,
+# and removes it again. Needs the folder with that copy and its certificate.
 param($From)
 $ErrorActionPreference = 'Stop'
 . $PSScriptRoot\desk.ps1
@@ -9,6 +9,17 @@ $failed = 0
 function Check($what, $so) { if ($so) { "ok      $what" } else { "FAILED  $what"; $script:failed++ } }
 function App { Get-Process simple_video_editor -ErrorAction Ignore | Where-Object MainWindowHandle -NE 0 }
 $began = Get-Date
+
+# Presses something in the app. Its menus are windows of their own, so all its windows are searched.
+function Press($name) {
+    $mine = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$app.Id)
+    $named = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, [string]$name)
+    $part = Wait-For {
+        $windows = [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $mine)
+        $windows | ForEach-Object { $_.FindAll('Descendants', $named) } | Where-Object { !$_.Current.IsOffscreen } | Select-Object -First 1
+    }
+    if ($part) { $part.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() } else { "        there is no `"$name`" to press" }
+}
 
 # Opens a file with one of the apps that Windows lists for it, as File Explorer does under "Open with".
 Add-Type -TypeDefinition @'
@@ -37,7 +48,8 @@ public static class Hand
 "`nInstalling"
 # The machine is told to trust the certificate the copy was signed with. What comes from the Store needs nothing like it.
 $trusted = Import-Certificate (Get-Item "$From\*.cer").FullName -CertStoreLocation Cert:\LocalMachine\TrustedPeople
-Add-AppxPackage (Get-Item "$From\*.msixbundle").FullName
+$copy = (Get-Item "$From\*.msixbundle").FullName
+Add-AppxPackage $copy
 $package = Get-AppxPackage | Where-Object Publisher -EQ $trusted.Subject
 Check "it is installed: $($package.PackageFullName)" $package
 '        after {0:0.0} s' -f ((Get-Date) - $began).TotalSeconds
@@ -54,75 +66,66 @@ Check "from its package: $($app.Path)" ($app.Path -like "$folder\*")
 Start-Sleep 10
 Check 'it stays open' ($app -and !$app.HasExited)
 [Desk]::Windows() | Where-Object Program -EQ simple_video_editor | ForEach-Object { "        $_" }
-
-function Notes($after) { $n = Get-ChildItem $own -Recurse -Filter problems.txt -ErrorAction Ignore; "        problems noted after ${after}: $(if ($n) { "$($n.Length) bytes" } else { 'none' })" }
-function Running { "        running: $((Get-Process simple_video_editor -ErrorAction Ignore | ForEach-Object { "$($_.Id) '$($_.MainWindowTitle)'" }) -join ', ')" }
-Notes 'the start'
-
-"`nStarting it again while it runs"
 Start-Process "shell:AppsFolder\$id"
 Start-Sleep 5
-Running
-"        in front: $([Desk]::Windows()[0])"
-Notes 'the second start'
+Check 'a second start leaves it at one copy' ("$((Get-Process simple_video_editor -ErrorAction Ignore).Id)" -eq $app.Id)
+
+"`nOpening its licenses, which are in its package, with another program"
+Press 'More options'
+Press 'Licenses'
+$reader = Wait-For { [Desk]::Windows() | Where-Object Title -Like 'Licenses*' | Select-Object -First 1 }
+Check "they are shown: $reader" $reader
+if ($reader) { Stop-Process -Name $reader.Program } else { [Desk]::Windows() | ForEach-Object { "        $_" } }
 
 "`nOpening a video with it"
 $offered = [Desk]::Offered('.mp4')
 $offered | ForEach-Object { "        $_" }
 Check '"Open with" offers it for videos' ($offered -match '^simple_video_editor ')
 $classes = 'HKCU:\Software\Classes'
-$kind = (Get-Item "$classes\.mp4\OpenWithProgids").Property | Where-Object { (Get-ItemProperty "$classes\$_\Application" -ErrorAction Ignore).AppUserModelID -eq $id }
-"        its name in the registry: $kind"
-if ($kind) { Get-ChildItem "$classes\$kind" -Recurse | ForEach-Object { $key = $_; "        $($key.Name)"; $key.Property | ForEach-Object { "            $_ = $($key.GetValue($_))" } } }
+$kinds = (Get-Item "$classes\.mp4\OpenWithProgids").Property
+$kind = $kinds | Where-Object { (Get-ItemProperty "$classes\$_\Application" -ErrorAction Ignore).AppUserModelID -eq $id }
 $sample = Get-Item 'windows\App\Tour\videos\Final*.mp4'
 $video = Join-Path ([Environment]::GetFolderPath('MyVideos')) $sample.Name
 Copy-Item -LiteralPath $sample.FullName $video
-try {
-    [Hand]::Over($video, $kind)
-    $shown = Wait-For { (App).MainWindowTitle -like 'Final*simple_video_editor' } 12
-    "NOTE    the open window shows that video: $([bool]$shown)"
-    Running
-    Notes 'a video while it runs'
-} catch { "NOTE    $_" }
-if ($app) { $null = $app.CloseMainWindow(); Check 'it closes' $app.WaitForExit(5000) }
-Running
-try {
-    [Hand]::Over($video, $kind)
-    Check 'closed, it opens and shows that video' (Wait-For { (App).MainWindowTitle -like 'Final*simple_video_editor' } 30)
-    Running
-    Get-CimInstance Win32_Process -Filter "Name = 'simple_video_editor.exe'" | ForEach-Object { "        started as: $($_.CommandLine)" }
-    Notes 'a video while it was closed'
-} catch { "NOTE    $_" }
-"        crashes: $(@(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1026; StartTime = $began } -ErrorAction Ignore | Where-Object Message -Match simple_video_editor).Count)"
-
-"`nFinding out"
-try {
-    $terms = "$folder\Licenses.txt"
-    (Get-Acl -LiteralPath $terms).Sddl
-    icacls $terms
-    $seen = "$env:TEMP\seen.txt"
-    foreach ($more in @(), @("/machine:$($env:PROCESSOR_ARCHITECTURE.ToLower())")) {
-        Remove-Item $seen -ErrorAction Ignore
-        "runas $more"
-        runas /trustlevel:0x20000 @more "cmd /c whoami /groups > `"$env:TEMP\who.txt`" & copy /y `"$terms`" `"$seen`" > `"$env:TEMP\said.txt`" 2>&1"
-        Start-Sleep 3
-        "copied: $((Get-Item $seen -ErrorAction Ignore).Length) of $((Get-Item -LiteralPath $terms).Length) bytes"
-        Get-Content "$env:TEMP\said.txt" -ErrorAction Ignore
-        Get-Content "$env:TEMP\who.txt" -ErrorAction Ignore | Where-Object { $_ -match 'Admin|Users|Mandatory' }
-        Remove-Item "$env:TEMP\said.txt", "$env:TEMP\who.txt" -ErrorAction Ignore
-    }
-} catch { "NOTE    $_" }
+[Hand]::Over($video, $kind)
+$shown = Wait-For { (App).MainWindowTitle -like 'Final*simple_video_editor' } 12
+# Only a note, until App.xaml.cs takes the files that Windows hands to a packaged app.
+"NOTE    while it runs, it changes to that video: $([bool]$shown)"
+Check 'it is still one copy' ("$((Get-Process simple_video_editor -ErrorAction Ignore).Id)" -eq $app.Id)
+$null = $app.CloseMainWindow()
+Check 'it closes' $app.WaitForExit(5000)
+[Hand]::Over($video, $kind)
+Check 'closed, it opens and shows that video' (Wait-For { (App).MainWindowTitle -like 'Final*simple_video_editor' } 30)
 
 "`nRemoving it"
-if ($last = App) { $null = $last.CloseMainWindow(); Check 'it closes' $last.WaitForExit(5000) }
-Get-ChildItem $own -Recurse -File -Force -ErrorAction Ignore | ForEach-Object { "        $($_.FullName) $($_.Length)" }
-Get-ChildItem "$env:LOCALAPPDATA\simple_video_editor" -Recurse -ErrorAction Ignore | ForEach-Object { "        NOT IN ITS OWN PLACE $($_.FullName)" }
-$notes = Get-ChildItem $own -Recurse -Filter problems.txt -ErrorAction Ignore
-Check 'it noted no problems' (!$notes)
-if ($notes) { $notes | Get-Content }
+if ($app = App) { $null = $app.CloseMainWindow(); Check 'it closes' $app.WaitForExit(5000) }
+Get-ChildItem $own -Recurse -File -Force -ErrorAction Ignore | ForEach-Object { "        $($_.FullName.Replace($own, '')) $($_.Length)" }
+$usual = "$env:LOCALAPPDATA\simple_video_editor"
+Check 'its settings are in its own folder' ((Test-Path "$own\LocalCache\Local\simple_video_editor\settings.json") -and !(Test-Path $usual))
+$notes = Get-ChildItem $own -Recurse -Filter problems.txt -ErrorAction Ignore | Get-Content
+$crashes = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1026; StartTime = $began } -ErrorAction Ignore |
+    Where-Object Message -Match simple_video_editor
+Check 'it had no problems' (!$notes -and !$crashes)
+$notes
 Remove-AppxPackage $package.PackageFullName
 Check 'it can be removed' (!(Get-AppxPackage | Where-Object Publisher -EQ $trusted.Subject))
-"        its own folder is gone: $(!(Test-Path $own))"
+Check 'its settings went with it' (!(Test-Path $own))
+
+# Microsoft advises this check before a package is sent to the Store. GitHub's Arm machines don't have it.
+$kit = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
+if (Test-Path $kit) {
+    "`nWindows App Certification Kit"
+    $said = "$env:TEMP\certification.xml"
+    & $kit reset | Out-Null
+    & $kit test -appxpackagepath $copy -reportoutputpath $said | Out-Null
+    $report = New-Object xml
+    $report.Load($said)
+    foreach ($test in $report.SelectNodes('//TEST')) {
+        $result = $test.SelectSingleNode('RESULT').InnerText.Trim()
+        if ($result -ne 'PASS') { "        $result$(if ($test.GetAttribute('OPTIONAL') -eq 'TRUE') { ', but optional' }): $($test.GetAttribute('NAME'))" }
+    }
+    Check 'it passes' ($report.DocumentElement.GetAttribute('OVERALL_RESULT') -eq 'PASS')
+}
 Remove-Item "Cert:\LocalMachine\TrustedPeople\$($trusted.Thumbprint)"
 if ($failed) {
     "`n$failed checks failed. What Windows has to say:"

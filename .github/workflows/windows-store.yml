@@ -56,24 +56,6 @@ jobs:
         shell: pwsh
         timeout-minutes: 6
         run: windows/Tests/Windows/store.ps1 windows/artifacts/store/test
-      - name: What Microsoft's certification kit says about it
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        timeout-minutes: 12
-        shell: pwsh
-        run: |
-          $kit = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
-          if (!(Test-Path $kit)) { 'This machine does not have it.'; Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10" | ForEach-Object Name; exit 0 }
-          Import-Certificate (Get-Item windows\artifacts\store\test\*.cer).FullName -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
-          & $kit reset | Out-Null
-          & $kit test -appxpackagepath (Get-Item windows\artifacts\store\test\*.msixbundle).FullName -reportoutputpath "$PWD\cert.xml" | Select-Object -Last 15
-          $report = New-Object xml
-          $report.Load("$PWD\cert.xml")
-          "Overall: $($report.DocumentElement.GetAttribute('OVERALL_RESULT'))"
-          foreach ($one in $report.SelectNodes('//TEST')) {
-              '{0,-10} {1}{2}' -f $one.SelectSingleNode('RESULT').InnerText.Trim(), $one.GetAttribute('NAME'), $(if ($one.GetAttribute('OPTIONAL') -eq 'TRUE') { ' (optional)' })
-              if ($one.SelectSingleNode('RESULT').InnerText.Trim() -ne 'PASS') { $one.SelectNodes('MESSAGES/MESSAGE') | Select-Object -First 12 | ForEach-Object { "             $($_.GetAttribute('TEXT'))" } }
-          }
       # Both machines make the same package, so one of them is enough.
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && matrix.os == 'windows-latest' }}
