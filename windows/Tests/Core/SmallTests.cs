@@ -1,4 +1,5 @@
 using System.Globalization;
+using SimpleVideoEditor.Mp4;
 
 namespace SimpleVideoEditor.Tests;
 
@@ -8,7 +9,7 @@ public class NameTests
     [InlineData(@"C:\a\Some match, part 2 [dQw4w9WgXcQ] 1080p60 [clip 39m37s-1h7m0s].mp4", "Some match, part 2", "dQw4w9WgXcQ", 2377.0, "39:37 – 1:07:00")]
     [InlineData("Holiday 2024.mov", "Holiday 2024", null, null, null)]
     [InlineData("AC⧸DC live 720p.webm", "AC/DC live", null, null, null)]
-    [InlineData("[dQw4w9WgXcQ].mp4", "", "dQw4w9WgXcQ", null, null)]
+    [InlineData("[dQw4w9WgXcQ].mp4", "[dQw4w9WgXcQ]", "dQw4w9WgXcQ", null, null)]
     public void ReadsNames(string path, string title, string? id, double? start, string? label)
     {
         // Folders are written differently elsewhere; the name is what counts.
@@ -43,6 +44,20 @@ public class NameTests
     {
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         Assert.Equal(["512 bytes", "1 KB", "1.5 MB", "23.4 MB", "2 GB"], new long[] { 512, 1024, 1_572_864, 24_536_678, 2L << 30 }.Select(FileSize.Text));
+    }
+
+    [Theory, InlineData("th-TH"), InlineData("ar-SA"), InlineData("fa-IR"), InlineData("tr-TR"), InlineData("de-DE")]
+    public void SuggestsTheSameNameInEveryCountry(string country)
+    {
+        // Some of them count other years.
+        var before = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = new(country);
+            Assert.Matches(@"^Highlights 20[2-9]\d-[01]\d-[0-3]\d\.mp4$", Editor.SuggestedName);
+            Assert.Equal("1:02:03.4", Clock.Text(3723.45, true));
+        }
+        finally { CultureInfo.CurrentCulture = before; }
     }
 }
 
@@ -113,6 +128,19 @@ public class FrameClockTests
         Assert.Null(clock.Key(5, 0.5));
         Assert.Equal(8, clock.Key(9.9, 3));
     }
+
+    [Fact]
+    public void SeesThroughDroppedPictures()
+    {
+        // As games are recorded: sixty a second with some left out, and every time rounded to a thousandth of a second.
+        var clock = new FrameClock([.. Enumerable.Range(0, 6000).Where(i => i % 19 != 3).Select(i => Math.Round(i / 60.0, 3))], 100);
+        Assert.InRange(clock.Rate, 56, 58);
+        Assert.Equal(60, clock.Usual);
+        Assert.Equal(30000 / 1001.0, new FrameClock([.. Enumerable.Range(0, 900).Where(i => i % 7 != 3).Select(i => i * 1001 / 30000.0)], 30).Usual);
+        // Neither of two rates is the usual one.
+        var both = new FrameClock([.. Enumerable.Range(0, 300).Select(i => i / 30.0), .. Enumerable.Range(0, 300).Select(i => 10 + i / 15.0)], 30);
+        Assert.Equal(both.Rate, both.Usual);
+    }
 }
 
 public class ReelTests
@@ -146,8 +174,59 @@ public class ReelTests
     {
         Assert.Equal((30000, 1001), Make((Video("ntsc", rate: 30000 / 1001.0), 0, 10, 1)).Timing(new() { Height = 1080 }));
         Assert.Equal((60, 1), Make((Video("fast", rate: 60), 0, 10, 1), (Video("slow", rate: 24), 0, 5, 1)).Timing(new() { Height = 1080 }));
-        Assert.Equal((60, 1), Make((Video("faster", rate: 120), 0, 10, 1)).Timing(new() { Height = 1080 }));
         Assert.Equal((25, 1), Make((Video("fast", rate: 60), 0, 10, 1)).Timing(new() { Height = 1080, Fps = 25 }));
+        // Half of 59.94 is not quite 30.
+        var ntsc = Make((Video("ntsc", rate: 60000 / 1001.0), 0, 10, 1));
+        Assert.Equal((30000, 1001), ntsc.Timing(new() { Height = 1080, Fps = 30 }));
+        Assert.Equal((25, 1), ntsc.Timing(new() { Height = 1080, Fps = 25 }));
+    }
+
+    [Theory]
+    [InlineData(120, 60, 1), InlineData(120000 / 1001.0, 60000, 1001), InlineData(240, 60, 1), InlineData(100, 50, 1), InlineData(144, 48, 1), InlineData(165, 55, 1), InlineData(75, 60, 1)]
+    public void LeavesOutPicturesOfFastFootageEvenly(double rate, int count, int seconds)
+    {
+        var reel = Make((Video("fast", rate: rate), 0, 10, 1));
+        Assert.Equal((count, seconds), reel.Timing(new() { Height = 1080 }));
+        // Sixty a second repeats nothing here.
+        Assert.DoesNotContain("Your footage is", new ExportChoice(reel, canBeSmaller: true) { Fps = 60 }.Note);
+    }
+
+    [Theory, InlineData("x264.mp4", null), InlineData("hevc.mp4", "HEVC"), InlineData("av1.mp4", "AV1")]
+    public void SaysWhenFewDevicesPlayTheOriginal(string name, string? kind)
+    {
+        var video = MediaInfo.From(Movie.Read(Samples.Get(name)))!;
+        var choice = new ExportChoice(Make((video, 1, 3, 1)), canBeSmaller: true);
+        Assert.True(choice.AllowsOriginal);
+        Assert.Equal(0, choice.Height);
+        Assert.Equal("Fastest. Copies your picture and sound as they are, and only makes a few pictures next to each cut again."
+            + (kind is null ? "" : $" It stays {kind} like your footage, which older devices and some apps can't play."), choice.Note);
+        choice.Height = 1080;
+        Assert.Equal("", choice.Note);
+        choice.Smaller = true;
+        Assert.Equal("Uses HEVC, which older devices and some apps can't play.", choice.Note);
+    }
+
+    [Fact]
+    public void TheKindThatFewestDevicesPlayDecides()
+    {
+        MediaInfo Real(string name) => MediaInfo.From(Movie.Read(Samples.Get(name)))!;
+        Assert.Equal("AV1", Make((Real("av1.mp4"), 0, 2, 1), (Real("hevc.mp4"), 0, 5, 1), (Real("x264.mp4"), 0, 5, 1)).Rare);
+        Assert.Equal("HEVC", Make((Real("x264.mp4"), 0, 5, 1), (Real("hdr.mp4"), 0, 1, 1)).Rare);
+    }
+
+    [Fact]
+    public void SaysWhichClipsWillBeSilent()
+    {
+        var mute = MediaInfo.From(Movie.Read(Samples.Get("surround.mp4")))! with { HasSound = false, Unheard = "Dolby Digital" };
+        var choice = new ExportChoice(Make((mute, 1, 3, 1)), canBeSmaller: false);
+        Assert.True(choice.AllowsOriginal);
+        Assert.DoesNotContain("sound,", choice.Note);       // it is copied as it is
+        choice.Height = 1080;
+        Assert.Equal($"“{mute.File}” will have no sound, because this PC can't play Dolby Digital. Original keeps it.", choice.Note);
+
+        choice = new(Make((mute, 1, 3, 1), (mute, 4, 5, 1), (Video("a"), 0, 5, 1), (mute, 7, 8, 1)), canBeSmaller: false);
+        Assert.False(choice.AllowsOriginal);
+        Assert.EndsWith("3 clips will have no sound, because this PC can't play Dolby Digital.", choice.Note);
     }
 
     [Fact]
@@ -257,10 +336,128 @@ public class StoreTests
         shot = shot with { Copy = copy };
         Assert.Equal(new(file, 0), store.Locate([shot]).Found[shot.Id]);
         Assert.Equal(new(safe, copy.Offset), store.Locate([shot with { SourceSize = 1 }]).Found[shot.Id]);
+    }
 
-        store.Tidy([shot]);
-        Assert.True(File.Exists(safe));
+    [Fact]
+    public void KeepsAllOfAVideoThatCannotBeCut()
+    {
+        using var bench = new Bench();
+        var file = Path.Combine(bench.Folder, "short.mp4");
+        Splicer.Join([new(Samples.Get("x264.mp4"), 0, 20)], file);
+        // Its index says twenty seconds, but the end is missing.
+        using (var stream = File.OpenWrite(file)) stream.SetLength(stream.Length * 7 / 10);
+        var copy = new Store(bench.Home).Protect(new() { Path = file, Title = "a", Start = 15, End = 17, SourceDuration = 20, SourceSize = new FileInfo(file).Length })!;
+        Assert.Equal((0.0, 20.0), (copy.Offset, copy.Duration));
+        Assert.Equal(File.ReadAllBytes(file), File.ReadAllBytes(Path.Combine(bench.Home, "Shots", copy.File)));
+    }
+
+    // A clip whose footage has been copied already.
+    private static (Shot Shot, string Copy) Kept(Bench bench, string title, string name)
+    {
+        var file = Path.Combine(Directory.CreateDirectory(Path.Combine(bench.Home, "Shots")).FullName, name);
+        File.WriteAllText(file, "footage");
+        return (new() { Path = $"/x/{title}.mp4", Title = title, Start = 1, End = 2, SourceDuration = 9, SourceSize = 1, Copy = new(name, 0, 9) }, file);
+    }
+
+    [Fact]
+    public void RemovesACopyOnceNoListNeedsItAnyMore()
+    {
+        using var bench = new Bench();
+        var (a, copyOfA) = Kept(bench, "a", "0123456789abcdef.mp4");
+        var (b, copyOfB) = Kept(bench, "b", $"{Guid.NewGuid():D}-100-900.mp4");
+        string unfinished = Kept(bench, "c", ".tmp-1.mp4").Copy, mine = Kept(bench, "d", "holiday.mp4").Copy;
+        new Store(bench.Home).Save([a, b]);
+
+        // The app is opened, and then the person leaves the list like this.
+        void Use(params Shot[] then) { var store = new Store(bench.Home); store.Tidy(store.Load().Shots); store.Save(then); }
+        Use(b);
+        Assert.False(File.Exists(unfinished));
+        Assert.True(File.Exists(copyOfA));
+        Use(b);
+        Assert.True(File.Exists(copyOfA));      // the list from the last time still has it
+        Use(b);
+        Assert.False(File.Exists(copyOfA));
+        Assert.True(File.Exists(copyOfB) && File.Exists(mine));
+    }
+
+    [Fact]
+    public void ADamagedListComesBackFromTheBackup()
+    {
+        using var bench = new Bench();
+        var (shot, copy) = Kept(bench, "a", "0123456789abcdef.mp4");
+        new Store(bench.Home).Save([shot]);
+        var store = new Store(bench.Home);
+        store.Tidy(store.Load().Shots);
+        // What a power cut can leave behind.
+        File.WriteAllBytes(bench.List, new byte[500]);
+
+        store = new Store(bench.Home);
+        var (shots, problem) = store.Load();
+        Assert.Equal(shot, Assert.Single(shots));
+        Assert.Contains("These are the clips you had when you opened the app the last time.", problem);
+        Assert.Single(Directory.GetFiles(bench.Home, "highlights-unreadable-*.json"));
         store.Tidy([]);
-        Assert.False(File.Exists(safe));
+        Assert.True(File.Exists(copy));
+        store.Save(shots);
+        Assert.Equal(shots, new Store(bench.Home).Load().Shots);
+    }
+
+    [Fact]
+    public void KeepsWhatADamagedListStillMentions()
+    {
+        using var bench = new Bench();
+        var (shot, copy) = Kept(bench, "a", "0123456789abcdef.mp4");
+        new Store(bench.Home).Save([shot]);
+        File.AppendAllText(bench.List, "}");
+        for (var i = 0; i < 4; i++) { var store = new Store(bench.Home); store.Tidy(store.Load().Shots); store.Save([]); }
+        Assert.True(File.Exists(copy));
+    }
+
+    [Fact]
+    public void AListThatCannotBeOpenedIsNeverReplaced()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var bench = new Bench();
+        var (shot, copy) = Kept(bench, "a", "0123456789abcdef.mp4");
+        new Store(bench.Home).Save([shot]);
+        var before = File.ReadAllText(bench.List);
+        File.SetUnixFileMode(bench.List, UnixFileMode.None);
+
+        var store = new Store(bench.Home);
+        var (shots, problem) = store.Load();
+        Assert.Empty(shots);
+        Assert.Contains("can't be opened right now", problem);
+        store.Tidy(shots);
+        Assert.True(File.Exists(copy));         // nobody can tell whether it is still needed
+        Assert.True(File.Exists(bench.List));
+        store.Save([shot with { Title = "b" }]);
+        Assert.Equal("b", Assert.Single(new Store(bench.Home).Load().Shots).Title);
+        var aside = Assert.Single(Directory.GetFiles(bench.Home, "highlights-unreadable-*.json"));
+        File.SetUnixFileMode(aside, UnixFileMode.UserRead);
+        Assert.Equal(before, File.ReadAllText(aside));
+    }
+
+    [Fact]
+    public void ForgivesWhatPeopleDoToTheList()
+    {
+        using var bench = new Bench();
+        Directory.CreateDirectory(bench.Home);
+        File.WriteAllText(bench.List, """
+            // Mine
+            { "shots": [
+              { "id": "6F9619FF-8B86-D011-B42D-00CF4FC964FF", "path": "/x/A b [dQw4w9WgXcQ].mp4", "title": null, "start": -3, "end": 4, "sourceDuration": 2,
+                "speed": 0, "volume": 7, "copy": { "file": "../../other.mp4", "offset": 0, "duration": 9 } },
+              { "id": "6F9619FF-8B86-D011-B42D-00CF4FC964FF", "path": "/x/b.mp4", "title": "B", "start": 1, "end": 2, "sourceDuration": 5, }, /* again */
+              null,
+              { "path": null, "start": 1, "end": 2 },
+              { "path": "/x/c.mp4", "title": "C", "start": 5, "end": 5 },
+            ] }
+            """, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        var (shots, problem) = new Store(bench.Home).Load();
+        Assert.Null(problem);
+        Assert.Equal(["A b 0 4 4", "B 1 2 5"], shots.Select(s => $"{s.Title} {s.Start} {s.End} {s.SourceDuration}"));
+        Assert.Equal((1.0, 1.0), (shots[0].Pace, shots[0].Loudness));
+        Assert.Null(shots[0].Copy);
+        Assert.NotEqual(shots[0].Id, shots[1].Id);
     }
 }

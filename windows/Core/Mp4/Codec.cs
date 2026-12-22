@@ -234,6 +234,7 @@ internal static class Picture
             if (RandomAccess.Read(file, head, at + p) < head.Length) yield break;
             long length = 0;
             for (var i = 0; i < prefix; i++) length = length << 8 | head[i];
+            if (length == 0) yield break;       // nothing but zeros, as in a download with a hole
             yield return ((int)p + prefix, head[prefix] << 8 | head[prefix + 1], hevc, layers);
             p += prefix + length;
         }

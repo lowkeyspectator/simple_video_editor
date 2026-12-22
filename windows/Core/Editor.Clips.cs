@@ -48,10 +48,13 @@ public sealed partial class Editor
     public void MarkEnd()
     {
         if (!CanMark) return;
-        var t = Now;
+        var t = NowOrEnd;
         Select(Selection is { } s && s.Start < t - 0.1 ? s.Start : t - Quick, t);
         KeepEdgesInView();
     }
+
+    /// <summary>Where to end a clip that should end here. On the last picture that is the end of the video, or the picture would be missing.</summary>
+    private double NowOrEnd => Now >= Last - 0.0005 ? Duration : Now;
 
     /// <summary>Not used while dragging, so zooming in on one edge stays possible.</summary>
     private void KeepEdgesInView()
@@ -63,16 +66,16 @@ public sealed partial class Editor
     public void Grab()
     {
         if (!CanGrab) return;
-        var end = Now;
+        var end = NowOrEnd;
         Add(Fit(end - Quick, end));
     }
 
-    /// <summary>Inside the video, and on whole frames.</summary>
+    /// <summary>Inside the video, and on whole frames. An edge that didn't move stays exactly where it was, even between two frames.</summary>
     private Selection Fit(double from, double to)
     {
-        double Frame(double t) => Open?.Frames.Snap(t) ?? t;
-        var start = Math.Min(Math.Max(0, Frame(from)), Math.Max(0, Duration - 0.1));
-        return new(start, Math.Max(start + 0.1, Math.Min(Frame(to), Duration)));
+        double Edge(double t, double? now) => now is { } same && Math.Abs(t - same) < 0.0005 ? same : Open?.Frames.Snap(t) ?? t;
+        var start = Math.Clamp(Edge(from, Selection?.Start), 0, Math.Max(0, Duration - 0.1));
+        return new(start, Math.Min(Math.Max(Edge(to, Selection?.End), start + 0.1), Duration));
     }
 
     /// <summary>While a handle is being dragged: shown at once, saved when it is let go.</summary>
@@ -99,7 +102,12 @@ public sealed partial class Editor
         var fresh = Selection is null;
         if (Editing is { } shot)
         {
-            var trimmed = shot with { Start = range.Start + offset, End = Math.Min(range.End + offset, shot.SourceDuration) };
+            // Only what moved is changed: the footage on screen can be a copy that ends a hair before the clip does.
+            var trimmed = shot with
+            {
+                Start = range.Start == Selection?.Start ? shot.Start : range.Start + offset,
+                End = range.End == Selection?.End ? shot.End : Math.Min(range.End + offset, shot.SourceDuration),
+            };
             if (trimmed != shot)
             {
                 Change([.. Shots.Select(s => s.Id == shot.Id ? trimmed : s)]);
@@ -116,6 +124,20 @@ public sealed partial class Editor
     public bool FindingMoments { get; private set => Set(ref field, value); }
     private readonly Dictionary<string, IReadOnlyList<double>> found = [];
     private CancellationTokenSource? moments;
+    // The one that was chosen last, and the range chosen for it.
+    private (string File, double Time, Selection Range)? moment;
+
+    /// <summary>
+    /// Where to look on from: the last moment itself for as long as the playhead is around it, so pressing again moves
+    /// on, also after its clip was trimmed or added. Otherwise the playhead.
+    /// </summary>
+    private double Here(string file)
+    {
+        if (moment is not { } last || last.File != file) return Now;
+        var (from, to) = last.Range;
+        if (Selection is { } s && s.Start <= last.Time && last.Time <= s.End) (from, to) = (Math.Min(from, s.Start), Math.Max(to, s.End));
+        return Now >= from - 1 && Now <= to + 1 ? last.Time : Now;
+    }
 
     /// <summary>Selects the next loud moment, or the one before, and plays it. The first time, it listens to the whole video.</summary>
     public async void Moment(int direction)
@@ -138,13 +160,13 @@ public sealed partial class Editor
             Moments = list;
         }
         if (list.Count == 0) { Say("No loud moments stand out in this video"); return; }
-        // Compared with the moment itself, not with the start of its clip, so pressing again moves on.
-        var here = Selection is { } s ? s.Start + Quick * 0.65 : Head.Time;
+        var here = Here(file);
         double? next = direction > 0 ? list.Where(m => m > here + 1).Select(m => (double?)m).FirstOrDefault() : list.Where(m => m < here - 1).Select(m => (double?)m).LastOrDefault();
-        if (next is not { } moment) { Say(direction > 0 ? "No more loud moments after this" : "No loud moments before this"); return; }
+        if (next is not { } time) { Say(direction > 0 ? "No more loud moments after this" : "No loud moments before this"); return; }
         // Most of the clip leads up to the noise: the cheer comes after the thing worth seeing.
         Selection = null;
-        Select(moment - Quick * 0.65, moment + Quick * 0.35);
+        Select(time - Quick * 0.65, time + Quick * 0.35);
+        moment = (file, time, Selection!.Value);
         PlaySelection();
     }
 
@@ -161,7 +183,8 @@ public sealed partial class Editor
         var shot = new Shot
         {
             Path = video.File, Title = new ClipName(video.File).Title,
-            Start = range.Start, End = range.End, SourceDuration = video.Duration, SourceSize = video.Bytes,
+            // Its size now, not when it was opened: a recording can still be growing.
+            Start = range.Start, End = range.End, SourceDuration = video.Duration, SourceSize = Store.Size(video.File) ?? video.Bytes,
         };
         Change([.. Shots, shot]);
         Protect(shot.Id);
@@ -262,8 +285,9 @@ public sealed partial class Editor
             var video = await media.OpenAsync(file);
             if (Math.Abs(video.Duration - lost.SourceDuration) > 0.5)
                 throw new EditorException($"That video is {Clock.Text(video.Duration)} long, but this clip came from one of {Clock.Text(lost.SourceDuration)}, so it can't be the same one.");
-            bool Same(Shot s) => s.Path == lost.Path && s.SourceSize == lost.SourceSize;
-            Change([.. Shots.Select(s => Same(s) ? s with { Path = file, SourceSize = video.Bytes, SourceDuration = video.Duration, End = Math.Min(s.End, video.Duration) } : s)]);
+            bool Same(Shot s) => string.Equals(s.Path, lost.Path, StringComparison.OrdinalIgnoreCase) && s.SourceSize == lost.SourceSize;
+            Shot Moved(Shot s, double end) => s with { Path = file, SourceSize = video.Bytes, SourceDuration = video.Duration, Start = Math.Min(s.Start, Math.Max(0, end - 0.1)), End = end };
+            Change([.. Shots.Select(s => Same(s) ? Moved(s, Math.Min(s.End, video.Duration)) : s)]);
             Say("Footage found", undoes: true);
         }
         catch (Exception e) { Fail(e); }
@@ -295,7 +319,8 @@ public sealed partial class Editor
         finally { preparing = false; }
     }
 
-    public static string SuggestedName => $"Highlights {DateTime.Now:yyyy-MM-dd}.mp4";
+    // The same for everyone: some countries' calendars count other years.
+    public static string SuggestedName => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"Highlights {DateTime.Now:yyyy-MM-dd}.mp4");
 
     public async Task ExportAsync(ExportChoice choice, string destination)
     {
@@ -316,7 +341,10 @@ public sealed partial class Editor
         catch (Exception e)
         {
             Export = null;
-            if (!cancel.IsCancellationRequested) Problem = new($"The export didn't finish. {e.Message}", (e as MissingCodecException)?.Store);
+            if (cancel.IsCancellationRequested) return;
+            // A drive with some of the footage may have gone meanwhile.
+            var gone = await Task.Run(() => reel.Pieces.Where(p => !File.Exists(p.Source.File)).Select(p => p.Shot.Title).ToList());
+            Problem = new($"The export didn't finish. {(gone.Count > 0 ? EditorException.Missing(gone).Message : Why(e))}", (e as MissingCodecException)?.Store);
         }
 
         static bool Same(string a, string b) => string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);

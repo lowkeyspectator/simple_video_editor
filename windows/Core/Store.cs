@@ -16,26 +16,34 @@ public sealed partial class Store(string home)
 
     // MARK: The list
 
-    /// <summary>The saved clips, and a message when the list was damaged and had to be set aside.</summary>
+    /// <summary>The saved clips, and a message when they couldn't be read.</summary>
     public (List<Shot> Shots, string? Problem) Load()
     {
         if (!File.Exists(List)) return ([], null);
-        try
+        byte[] data;
+        try { data = Patiently(() => Bytes(List)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            var project = Patiently(() => Read(List));
-            kept = project.Other;
-            // The list as it was when the app opened, in case something goes wrong later.
-            if (project.Shots.Count > 0) Patiently(() => { File.Copy(List, Backup, overwrite: true); return true; });
+            // Nothing is wrong with the list itself, so it stays in its place for the next time.
+            unread = true;
+            return ([], $"Your highlights list can't be opened right now. {e.Message} Close the app and try again. Clips you add before that go into a new list, and the old one is kept.");
+        }
+        if (Read(data) is { } project)
+        {
+            (opened, kept) = (data, project.Other);
             return (project.Shots, null);
         }
-        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
-        {
-            unread = true;
-            try { return ([], $"Your saved highlights list couldn't be read. It was kept as {SetAside()} and a new list was started."); }
-            catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return ([], $"Your saved highlights list couldn't be read. {e.Message}"); }
-        }
+        unread = true;
+        string? aside = null;
+        try { aside = SetAside(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        var where = aside is null ? "" : $" It was kept as {aside}.";
+        if (Read(Backup) is not { Shots.Count: > 0 } older) return ([], $"Your saved highlights list couldn't be read.{where} A new list was started.");
+        kept = older.Other;
+        return (older.Shots, $"Your highlights list was damaged.{where} These are the clips you had when you opened the app the last time.");
     }
 
+    // The list as it was read. Without one, nobody knows which copies are still needed.
+    private byte[]? opened;
     // Settings of the whole list that a newer version saved. Written back untouched.
     private Dictionary<string, JsonElement>? kept;
     // There is a list nobody has read. It must never be written over.
@@ -59,31 +67,66 @@ public sealed partial class Store(string home)
         }
     }
 
-    private static Project Read(string path)
+    /// <summary>Everything in a file, even while another program has it open.</summary>
+    private static byte[] Bytes(string path)
     {
-        var project = JsonSerializer.Deserialize(File.ReadAllBytes(path), Json.Saved.Project) ?? new();
-        // Anything that isn't a clip would only cause trouble later.
-        return project with { Shots = project.Shots.FindAll(s => s is not null && s.Path.Length > 0 && double.IsFinite(s.Start) && double.IsFinite(s.End) && s.End > s.Start) };
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1);
+        var data = new byte[file.Length];
+        file.ReadExactly(data);
+        return data;
     }
 
-    /// <summary>Written next to the old list and then swapped in, so a power cut can't leave half a list.</summary>
+    private static Project? Read(string path)
+    {
+        try { return File.Exists(path) ? Read(Bytes(path)) : null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    /// <summary>Null when it isn't a list. Whatever makes no sense in it, perhaps because it was changed by hand, is put right or left out.</summary>
+    private static Project? Read(byte[] data)
+    {
+        Project project;
+        // Some editors begin a file with three bytes that only say it is UTF-8.
+        try { project = JsonSerializer.Deserialize(data.AsSpan(data.AsSpan().StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]) ? 3 : 0), Json.Saved.Project) ?? new(); }
+        catch (Exception e) when (e is JsonException or NotSupportedException) { return null; }
+        var ids = new HashSet<Guid>();
+        return project with { Shots = [.. (project.Shots ?? []).Select(Mended).OfType<Shot>().Select(s => ids.Add(s.Id) ? s : s with { Id = Guid.NewGuid() })] };
+
+        static Shot? Mended(Shot? s)
+        {
+            if (s is null || string.IsNullOrEmpty(s.Path) || !double.IsFinite(s.Start) || !double.IsFinite(s.End) || s.End <= Math.Max(0, s.Start)) return null;
+            return s with
+            {
+                Title = string.IsNullOrWhiteSpace(s.Title) ? new ClipName(s.Path).Title : s.Title,
+                Start = Math.Max(0, s.Start),
+                SourceDuration = double.IsFinite(s.SourceDuration) ? Math.Max(s.SourceDuration, s.End) : s.End,
+                Copy = s.Copy is { File.Length: > 0 } c && c.File.AsSpan().IndexOfAny('/', '\\', ':') < 0 && double.IsFinite(c.Offset) && double.IsFinite(c.Duration) ? c : null,
+                Speed = s.Speed is { } speed && double.IsFinite(speed) && speed > 0 ? speed : null,
+                Volume = s.Volume is { } volume && double.IsFinite(volume) ? volume : null,
+            };
+        }
+    }
+
     public void Save(IReadOnlyList<Shot> shots)
     {
         Directory.CreateDirectory(Home);
-        var data = JsonSerializer.SerializeToUtf8Bytes(new Project { Shots = [.. shots], Other = kept }, Json.Saved.Project);
-        var fresh = List + ".new";
-        using (var file = new FileStream(fresh, FileMode.Create, FileAccess.Write, FileShare.None, 4096))
+        Write(List, JsonSerializer.SerializeToUtf8Bytes(new Project { Shots = [.. shots], Other = kept }, Json.Saved.Project), () => { if (unread && File.Exists(List)) SetAside(); });
+    }
+
+    /// <summary>Written next to the old file and then swapped in, so a power cut can't leave half a file.</summary>
+    /// <param name="ready">Called once the new file is complete, right before it takes the old one's place.</param>
+    internal static void Write(string path, byte[] data, Action? ready = null) => Patiently(() =>
+    {
+        var fresh = path + ".new";
+        using (var file = new FileStream(fresh, FileMode.Create, FileAccess.Write, FileShare.None, 1))
         {
             file.Write(data);
             file.Flush(flushToDisk: true);
         }
-        Patiently(() =>
-        {
-            if (unread && File.Exists(List)) SetAside();
-            File.Move(fresh, List, overwrite: true);
-            return true;
-        });
-    }
+        ready?.Invoke();
+        File.Move(fresh, path, overwrite: true);
+        return true;
+    });
 
     // MARK: Where the footage is
 
@@ -117,7 +160,7 @@ public sealed partial class Store(string home)
 
     /// <summary>
     /// Keeps the footage a clip needs: the clip and a few spare seconds, copied without loss. When that would be most
-    /// of the video anyway, or its file type can't be cut, the whole file. Null when the original has gone or changed.
+    /// of the video anyway, or it can't be cut, the whole file. Null when the original has gone or changed.
     /// </summary>
     public SafeCopy? Protect(Shot shot, IProgress<double>? progress = null, CancellationToken cancel = default)
     {
@@ -126,19 +169,24 @@ public sealed partial class Store(string home)
         Directory.CreateDirectory(Copies);
 
         double from = Math.Max(0, shot.Start - 5), to = Math.Min(shot.SourceDuration, shot.End + 5);
-        if (to - from < shot.SourceDuration * 0.9 && Movie.Knows(shot.Path) && Movie.TryRead(shot.Path) is { Video: { } video } movie
-            && Splicer.Obstacle(movie, movie, movie) is null)
-        {
-            // Starting at a picture that stands on its own, the copy needs nothing hidden in front of it.
-            from = Splicer.CleanStart(movie, from);
-            var part = $"{shot.Id:D}-{(long)(from * 100)}-{(long)(to * 100)}.mp4";
-            Make(part, (long)(size * Math.Min(1, (to - from) / Math.Max(1, video.Duration))), fresh => Splicer.Join([new(shot.Path, from, to)], fresh, progress, cancel));
-            return new(part, from, Movie.Read(Path.Combine(Copies, part)).Duration);
-        }
+        // A video that is damaged somewhere can't always be cut, but it can still be kept as it is.
+        if (to - from < shot.SourceDuration * 0.9 && Movie.Knows(shot.Path))
+            try { if (Cut() is { } part) return part; }
+            catch (Exception e) when (e is not (OperationCanceledException or IOException or UnauthorizedAccessException)) { }
 
         var whole = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{shot.Path}|{shot.SourceSize}")).AsSpan(0, 8)) + Path.GetExtension(shot.Path);
         Make(whole, size, fresh => CopyWhole(shot.Path, fresh, size, progress, cancel));
         return new(whole, 0, shot.SourceDuration);
+
+        SafeCopy? Cut()
+        {
+            if (Movie.TryRead(shot.Path) is not { Video: not null } movie || Splicer.Obstacle(movie, movie, movie) is not null) return null;
+            // Starting at a picture that stands on its own, the copy needs nothing hidden in front of it.
+            from = Splicer.CleanStart(movie, from);
+            var part = $"{shot.Id:D}-{(long)(from * 100)}-{(long)(to * 100)}.mp4";
+            Make(part, (long)(size * Math.Min(1, (to - from) / Math.Max(1, movie.Duration))), fresh => Splicer.Join([new(shot.Path, from, to)], fresh, progress, cancel, read: _ => movie));
+            return new(part, from, Movie.Read(Path.Combine(Copies, part)).Duration);
+        }
     }
 
     /// <summary>Written under another name first, so a copy is either complete or not there at all.</summary>
@@ -183,21 +231,33 @@ public sealed partial class Store(string home)
         try { File.Delete(path); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    [GeneratedRegex(@"^([0-9a-f]{16}\.\w+|[0-9A-Fa-f\-]{36}-\d+-\d+\.(mp4|mov)|\.tmp-.+)$")] private static partial Regex Ours();
+    private const string Name = @"[0-9a-f]{16}\.\w+|[0-9A-Fa-f\-]{36}-\d+-\d+\.(mp4|mov)";
+    [GeneratedRegex(@$"^({Name}|\.tmp-.+)$")] private static partial Regex Ours();
+    [GeneratedRegex(Name)] private static partial Regex Mentioned();
 
-    /// <summary>Removes copies that neither the list nor its backup uses any more. Never touches files it didn't make.</summary>
-    public void Tidy(IEnumerable<Shot> shots)
+    /// <summary>
+    /// Keeps the list as it was when the app opened, in case something goes wrong later, and removes copies that neither
+    /// it nor the one before it uses any more. Never touches files it didn't make, and does nothing if there was no list.
+    /// </summary>
+    public void Tidy(IReadOnlyCollection<Shot> shots)
     {
+        if (opened is null) return;
         try
         {
-            if (!Directory.Exists(Copies)) return;
             var used = shots.Select(s => s.Copy?.File).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (File.Exists(Backup)) used.UnionWith(Read(Backup).Shots.Select(s => s.Copy?.File).OfType<string>());
+            // An unreadable one means nobody can tell what is still needed, so everything stays.
+            var sure = !File.Exists(Backup) || Read(Backup) is { } before && Add(before.Shots.Select(s => s.Copy?.File).OfType<string>());
+            // Somebody may still want to rescue what is in a damaged list.
+            foreach (var old in Directory.EnumerateFiles(Home, "highlights-unreadable-*.json")) Add(Mentioned().Matches(File.ReadAllText(old)).Select(m => m.Value));
+            if (shots.Count > 0) Write(Backup, opened);
+            if (!sure || !Directory.Exists(Copies)) return;
             foreach (var file in Directory.EnumerateFiles(Copies))
                 if (Path.GetFileName(file) is var name && !used.Contains(name) && Ours().IsMatch(name)) Delete(file);
+
+            bool Add(IEnumerable<string> names) { used.UnionWith(names); return true; }
         }
-        // An unreadable backup means nobody can tell what is still needed, so everything stays.
-        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { }
+        // Another program has one of the files. There is always a next time.
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 }
 
@@ -227,7 +287,9 @@ public sealed class Settings
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-            File.WriteAllBytes(file, JsonSerializer.SerializeToUtf8Bytes(next, Json.Saved.Preferences));
+            // Not flushed, unlike the list: this happens while someone is working, and a disk can take its time.
+            File.WriteAllBytes(file + ".new", JsonSerializer.SerializeToUtf8Bytes(next, Json.Saved.Preferences));
+            File.Move(file + ".new", file, overwrite: true);
         }
         // Losing a preference isn't worth interrupting anyone for.
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }

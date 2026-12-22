@@ -48,6 +48,8 @@ internal sealed class FakeMedia : IMedia
     public (Reel Reel, ExportSettings Settings, string Destination)? Exported { get; private set; }
     public TaskCompletionSource? Hold { get; set; }
     public Exception? Trouble { get; set; }
+    /// <summary>While set, opening this file waits.</summary>
+    public (string File, TaskCompletionSource Until)? Slow { get; set; }
 
     /// <summary>A file that really exists, so that finding and copying it can be tested, filled with nothing useful.</summary>
     public string Make(string folder, string name, double duration = 60, double rate = 30, int width = 1920, int height = 1080, bool sound = true)
@@ -62,6 +64,7 @@ internal sealed class FakeMedia : IMedia
     public async Task<MediaInfo> OpenAsync(string file, CancellationToken cancel = default)
     {
         await Task.Yield();
+        if (Slow is { } slow && slow.File == file) await slow.Until.Task.WaitAsync(cancel);
         cancel.ThrowIfCancellationRequested();
         if (Files.TryGetValue(file, out var known)) return known;
         // A safe copy of one of them.
@@ -96,7 +99,14 @@ internal sealed class FakePlayer : IPlayer
     /// <summary>While set, jumping waits for it, like a slow disk would.</summary>
     public TaskCompletionSource? Hold { get; set; }
 
-    public Task OpenAsync(IReadOnlyList<Part> parts, double at, CancellationToken cancel) { (Parts, Time) = (parts, at); return Task.CompletedTask; }
+    /// <summary>What goes wrong with everything that is opened.</summary>
+    public Exception? Trouble { get; set; }
+
+    public Task OpenAsync(IReadOnlyList<Part> parts, double at, CancellationToken cancel)
+    {
+        (Parts, Time) = (parts, at);
+        return Trouble is { } trouble ? Task.FromException(trouble) : Task.CompletedTask;
+    }
     public void Close() { Parts = []; if (Playing) Pause(); }
     public void Play(double rate) { Rate = rate; if (Playing) return; Playing = true; Changed?.Invoke(); }
     public void Pause() { if (!Playing) return; Playing = false; Changed?.Invoke(); }
@@ -125,7 +135,7 @@ internal sealed class Bench : IDisposable
 
     public Settings Settings() => new(Path.Combine(Folder, "preferences.json"));
 
-    private Editor Make() => new(new Store(Home), Settings(), Media, Player = new());
+    private Editor Make() => new(new Store(Home), Settings(), Media, Player = new()) { RetryAfter = 20 };
 
     /// <summary>Closes the app and opens it again.</summary>
     public async Task<Editor> Restart()
@@ -140,6 +150,6 @@ internal sealed class Bench : IDisposable
     public void Dispose()
     {
         Editor.Dispose();
-        try { Directory.Delete(Folder, true); } catch (IOException) { }
+        try { Directory.Delete(Folder, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 }

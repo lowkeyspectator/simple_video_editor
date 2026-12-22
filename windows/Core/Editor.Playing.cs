@@ -35,9 +35,11 @@ public sealed partial class Editor
         if (Toast?.Added is not null) Toast = null;     // it points at the list on the screen being left
         if (Showing.Screen == Screen.Video && Duration > 0) before = (Showing.File!, Head.Time, Selection);
         player.Close();
+        stuck = false;
         stopAt = null;
         target = null;
         seeking = false;
+        drag = null;
         moments?.Cancel();
         FindingMoments = false;
         Ready = false;
@@ -61,17 +63,20 @@ public sealed partial class Editor
                     (Open, Duration) = (video, video.Duration);
                     Selection = returning ? before?.Selection : video.Duration <= 60 ? new(0, video.Duration) : null;
                     FitStrip();
+                    Explain(video, video.File);
                     await Begin([new(video.File, 0, video.Duration)], at ?? 0);
                     break;
                 case Screen.Clip:
-                    if (Find(what.Clip) is not { } shot) return;
+                    if (Find(what.Clip) is not { } shot) { Close(); return; }
                     var place = await Task.Run(() => store.Locate([shot]).Found.TryGetValue(shot.Id, out var footage) ? footage : throw EditorException.Missing([shot.Title]), cancel);
                     var source = await media.OpenAsync(place.File, cancel);
                     if (cancel.IsCancellationRequested) return;
+                    shot = Find(what.Clip) ?? shot;     // it may have been changed meanwhile
                     offset = place.Offset;
                     (Open, Duration) = (source, source.Duration);
                     Selection = new(Math.Max(0, shot.Start - offset), Math.Min(source.Duration, shot.End - offset));
                     FitStrip();
+                    Explain(source, shot.Path);
                     await Begin([new(source.File, 0, source.Duration, 1, shot.Loudness)], at ?? shot.Start - offset);
                     break;
                 case Screen.Reel:
@@ -88,7 +93,7 @@ public sealed partial class Editor
         catch (Exception e)
         {
             if (cancel.IsCancellationRequested) return;
-            if (what.Screen == Screen.Reel) Close();
+            if (what.Screen == Screen.Reel) Close(); else stuck = true;
             Fail(e);
         }
 
@@ -104,6 +109,16 @@ public sealed partial class Editor
             seeking = false;
             Chase();
         }
+    }
+
+    // Videos whose silence was explained already.
+    private readonly HashSet<string> explained = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Says once why a video that has sound plays without it.</summary>
+    /// <param name="original">The video itself, when a copy of it is open.</param>
+    private void Explain(MediaInfo video, string original)
+    {
+        if (video.Unheard is { } kind && explained.Add(original)) Say($"No sound: this PC can't play {kind}", 7);
     }
 
     /// <summary>Lays the clips end to end. Every file is looked at once, however many clips use it.</summary>
@@ -175,7 +190,8 @@ public sealed partial class Editor
         if (Head.Playing) Pause();
         else
         {
-            if (Head.Time >= Duration - 0.05) Seek(0);
+            // At the end, and on a last picture that is over in a moment, there is nothing left to play.
+            if (Head.Time >= Math.Min(Duration - 0.05, Math.Max(Last, Duration - 0.25) - 0.0005)) Seek(0);
             player.Play(Speed);
         }
     }
@@ -224,6 +240,8 @@ public sealed partial class Editor
 
     private double? target;
     private bool seeking;
+    /// <summary>When the last picture appears.</summary>
+    private double Last => Open?.Frames.Last ?? Math.Max(0, Duration - 1 / pictures);
 
     /// <summary>
     /// Exact to the frame. With slack, a nearby frame that appears at once will do. While dragging, only the latest
@@ -232,7 +250,7 @@ public sealed partial class Editor
     public void Seek(double time, double slack = 0)
     {
         if (Duration <= 0) return;
-        time = Math.Clamp(time, 0, Open?.Frames.Last ?? Math.Max(0, Duration - 1 / pictures));
+        time = Math.Clamp(time, 0, Last);
         Head.Time = time;
         target = slack > 0 && Open?.Frames.Key(time, slack) is { } key ? key : time;
         Chase();
