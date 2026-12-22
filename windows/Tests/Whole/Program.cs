@@ -97,7 +97,7 @@ Watched Look(Session app, double seconds, Action begin)
     {
         begin();
         var seen = Numbers.Watch(seconds);
-        if (again == 2 || Desktop.Front(0)) return seen;
+        if (again == 5 || Desktop.Front(0)) return seen;
         Console.WriteLine("        another window came up, so once more");
         Desktop.Uncover();
         Desktop.Activate(app.Window);
@@ -189,6 +189,7 @@ Part("watch", () =>
         }
         jumps.Sort();
         Check(wrong.Count == 0, $"{film.Name}: the right picture after all of {looks} moves{(wrong.Count == 0 ? "" : $", except {string.Join("; ", wrong)}")}");
+        wrong.Clear();
         if (jumps.Count > 0) Console.WriteLine($"        the picture follows a click on the line after {jumps[jumps.Count / 2]:0} ms, at most {jumps[^1]:0} ms");
 
         foreach (var speed in (int[])[1, 2])
