@@ -53,6 +53,7 @@ public sealed partial class App : Application
     {
         Reached("WinUI");
         Settings = new(Path.Combine(Local, "settings.json"));
+        Engine.Noticed += Note;
         Engine = new();
         Player = new(Engine);
         Editor = new(new Store(Home), Settings, Engine, Player);
