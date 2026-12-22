@@ -13,12 +13,13 @@ $began = Get-Date
 # Presses something in the app. Its menus are windows of their own, so all its windows are searched.
 function Press($name) {
     $mine = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$app.Id)
-    $named = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, [string]$name)
+    $button = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::IsInvokePatternAvailableProperty, $true)
     $part = Wait-For {
         $windows = [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $mine)
-        $windows | ForEach-Object { $_.FindAll('Descendants', $named) } | Where-Object { !$_.Current.IsOffscreen } | Select-Object -First 1
+        $all = $windows | ForEach-Object { $_.FindAll('Descendants', $button) }
+        $all | Where-Object { $_.Current.Name -like $name -and !$_.Current.IsOffscreen } | Select-Object -Last 1
     }
-    if ($part) { $part.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() } else { "        there is no `"$name`" to press" }
+    try { $part.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { "        can't press `"$name`": $_" }
 }
 
 # Opens a file with one of the apps that Windows lists for it, as File Explorer does under "Open with".
@@ -85,7 +86,8 @@ $classes = 'HKCU:\Software\Classes'
 $kinds = (Get-Item "$classes\.mp4\OpenWithProgids").Property
 $kind = $kinds | Where-Object { (Get-ItemProperty "$classes\$_\Application" -ErrorAction Ignore).AppUserModelID -eq $id }
 $sample = Get-Item 'windows\App\Tour\videos\Final*.mp4'
-$video = Join-Path ([Environment]::GetFolderPath('MyVideos')) $sample.Name
+$videos = [Environment]::GetFolderPath('MyVideos')
+$video = Join-Path $videos $sample.Name
 Copy-Item -LiteralPath $sample.FullName $video
 [Hand]::Over($video, $kind)
 $shown = Wait-For { (App).MainWindowTitle -like 'Final*simple_video_editor' } 12
@@ -97,11 +99,36 @@ Check 'it closes' $app.WaitForExit(5000)
 [Hand]::Over($video, $kind)
 Check 'closed, it opens and shows that video' (Wait-For { (App).MainWindowTitle -like 'Final*simple_video_editor' } 30)
 
-"`nRemoving it"
-if ($app = App) { $null = $app.CloseMainWindow(); Check 'it closes' $app.WaitForExit(5000) }
-Get-ChildItem $own -Recurse -File -Force -ErrorAction Ignore | ForEach-Object { "        $($_.FullName.Replace($own, '')) $($_.Length)" }
+"`nKeeping a clip of it and exporting that"
+$app = App
+Start-Sleep 3
+Press 'Add last*'
+$list = "$videos\simple_video_editor\highlights.json"
+Check 'its highlights are in Videos' (Wait-For { Test-Path $list })
+Press 'More options'
+Press 'Export highlights*'
+Press 'Export?'
+$window = Wait-For { [Desk]::Windows() | Where-Object { $_.Kind -eq '#32770' -and $_.Program -eq 'simple_video_editor' } | Select-Object -First 1 }
+Check "Windows asks where to save the video: $window" $window
+if ($window) { Invoke-Click $window 'Export' }
+$made = Wait-For { Get-Item "$videos\Highlights *.mp4" } 60
+Check "the video is there: $($made.Name), $($made.Length) bytes" $made
+Press 'Done'
 $usual = "$env:LOCALAPPDATA\simple_video_editor"
 Check 'its settings are in its own folder' ((Test-Path "$own\LocalCache\Local\simple_video_editor\settings.json") -and !(Test-Path $usual))
+Get-ChildItem $own -Recurse -File -Force -ErrorAction Ignore | ForEach-Object { "        $($_.FullName.Replace($own, '')) $($_.Length)" }
+
+"`nTogether with a copy from the zip"
+Expand-Archive (Get-Item "zips\simple_video_editor-*-windows-$($package.Architecture).zip").FullName "$env:TEMP\plain"
+Start-Process "$env:TEMP\plain\simple_video_editor\simple_video_editor.exe"
+Start-Sleep 8
+$both = Get-Process simple_video_editor -ErrorAction Ignore
+$both | ForEach-Object { "        $($_.Id) $($_.Path) `"$($_.MainWindowTitle)`"" }
+"NOTE    both are open at the same time: $(@($both).Count -eq 2)"
+$both | Where-Object Path -Like '*\plain\*' | Stop-Process
+
+"`nRemoving it"
+if ($app = App) { $null = $app.CloseMainWindow(); Check 'it closes' $app.WaitForExit(5000) }
 $notes = Get-ChildItem $own -Recurse -Filter problems.txt -ErrorAction Ignore | Get-Content
 $crashes = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1026; StartTime = $began } -ErrorAction Ignore |
     Where-Object Message -Match simple_video_editor
@@ -109,7 +136,7 @@ Check 'it had no problems' (!$notes -and !$crashes)
 $notes
 Remove-AppxPackage $package.PackageFullName
 Check 'it can be removed' (!(Get-AppxPackage | Where-Object Publisher -EQ $trusted.Subject))
-Check 'its settings went with it' (!(Test-Path $own))
+Check 'its settings went with it, and the highlights stayed' (!(Test-Path $own) -and (Test-Path $list))
 
 # Microsoft advises this check before a package is sent to the Store. GitHub's Arm machines don't have it.
 $kit = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
