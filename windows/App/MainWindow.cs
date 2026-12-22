@@ -28,17 +28,17 @@ public sealed partial class MainWindow : Window
         else View.Solid();
 
         Place();
-        View.LayoutUpdated += (_, _) => KeepButtonsClickable();
+        View.LayoutUpdated += KeepButtonsClickable;
         View.ActualThemeChanged += (_, _) => ColourButtons();
         AppWindow.Changed += (_, e) => Moved(e);
         AppWindow.Closing += async (_, e) =>
         {
             Remember();
-            if (!App.Editor.Unfinished && !App.Editor.Exporting) return;
+            if (!App.Editor.Unfinished && !App.Editor.Exporting) { Leave(); return; }
             e.Cancel = true;
             if (asking) return;
             asking = true;
-            if (await View.MayCloseAsync()) Close();
+            if (await View.MayCloseAsync()) { Leave(); Close(); }
             asking = false;
         };
         Closed += (_, _) =>
@@ -50,6 +50,9 @@ public sealed partial class MainWindow : Window
     }
 
     private bool asking;
+
+    /// <summary>The layout still changes while the window closes, but its title bar is gone by then.</summary>
+    private void Leave() => View.LayoutUpdated -= KeepButtonsClickable;
 
     // MARK: Where it is
 
@@ -109,7 +112,7 @@ public sealed partial class MainWindow : Window
     private RectInt32[] holes = [];
 
     /// <summary>The top of the window drags it around, except where our own buttons are.</summary>
-    private void KeepButtonsClickable()
+    private void KeepButtonsClickable(object? sender, object e)
     {
         var k = View.XamlRoot?.RasterizationScale ?? 1;
         var next = View.InTitleBar.Where(b => b.ActualWidth > 0 && b.IsLoaded && Shown(b)).Select(b =>

@@ -73,7 +73,41 @@ internal static unsafe partial class Desktop
     [DllImport("user32")] private static extern uint SendInput(uint count, Input* inputs, int size);
     [DllImport("user32")] private static extern uint MapVirtualKeyW(uint code, uint kind);
 
-    private static void Send(params Input[] inputs) { fixed (Input* p = inputs) SendInput((uint)inputs.Length, p, sizeof(Input)); }
+    /// <summary>The program that is being tested. Nothing is pressed while another one is in front.</summary>
+    public static uint Owner;
+
+    private static void Send(params Input[] inputs)
+    {
+        if (!Front(3)) throw new($"Another window is in front, so nothing was pressed: {Describe(GetForegroundWindow())}");
+        fixed (Input* p = inputs) SendInput((uint)inputs.Length, p, sizeof(Input));
+    }
+
+    /// <summary>Whether a window of the tested program is in front, waiting a moment if not.</summary>
+    public static bool Front(double seconds)
+    {
+        for (var clock = System.Diagnostics.Stopwatch.StartNew(); ; Thread.Sleep(50))
+        {
+            GetWindowThreadProcessId(GetForegroundWindow(), out var id);
+            if (id == Owner) return true;
+            if (clock.Elapsed.TotalSeconds > seconds) return false;
+        }
+    }
+
+    public static string Describe(nint window)
+    {
+        if (window == 0) return "none";
+        var text = stackalloc char[256];
+        GetClassNameW(window, text, 256);
+        var kind = new string(text);
+        GetWindowTextW(window, text, 256);
+        GetWindowThreadProcessId(window, out var id);
+        return $"“{new string(text)}” ({kind}) of {System.Diagnostics.Process.GetProcessById((int)id).ProcessName}, {Bounds(window)}";
+    }
+
+    [DllImport("user32")] private static extern nint GetForegroundWindow();
+    [DllImport("user32")] private static extern uint GetWindowThreadProcessId(nint window, out uint process);
+    [DllImport("user32", CharSet = CharSet.Unicode)] private static extern int GetClassNameW(nint window, char* name, int size);
+    [DllImport("user32", CharSet = CharSet.Unicode)] private static extern int GetWindowTextW(nint window, char* text, int size);
 
     private static Input At(double x, double y, uint flags, int data = 0) =>
         new() { X = (int)Math.Round(x * 65535 / (Whole.Width - 1)), Y = (int)Math.Round(y * 65535 / (Whole.Height - 1)), Flags = flags | 0x8000 | 0x1, Data = data };

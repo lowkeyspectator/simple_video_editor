@@ -33,7 +33,9 @@ internal sealed class Session : IDisposable
         }
         Started = clock.Elapsed.TotalSeconds;
         if (Window == 0) throw new($"The app didn't open a window{(process.HasExited ? $", it ended with {process.ExitCode:X}" : "")}.");
+        Desktop.Owner = (uint)process.Id;
         Desktop.SetForegroundWindow(Window);
+        Check(Desktop.Front(5), "the app's window comes to the front");
     }
 
     // MARK: Finding things
