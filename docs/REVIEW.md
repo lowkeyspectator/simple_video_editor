@@ -37,10 +37,10 @@ An "Original" export can show the wrong picture on Windows when a clip starts be
 
 ## Known issue: "Original" exports of mixed footage on Android
 
-An "Original" export that joins clips from different cameras or encoders may show no picture in Android players that use the system's own MP4 reader.
+An "Original" export that joins clips from different cameras or encoders can show some of its clips as black or broken on Android.
 
-- **Cause:** that reader skips a video track whose sample description box (`stsd`) has more than one entry. This comes from reading Android's source code; it has not been seen on a device.
-- **Seen here:** joining H.264 clips from two differently set-up encoders gave two entries. Clips from one encoder gave one, and so did an H.264 1080p export of the mixed clips.
+- **Cause:** such a file has more than one entry in its video sample description box (`stsd`), one for each kind of footage. Media3, Google's player library, keeps only the last entry and uses it for the whole track.
+- **Seen:** two H.264 clips from differently set-up encoders were joined and played on an Android 17 emulator with software decoders. In both Android's MediaPlayer and Media3, the first clip was black with a few broken blocks and the second was right. Clips from one encoder, and an H.264 1080p export of the mixed clips, played correctly. Real devices and older Android versions have not been tried.
 - **Until it is fixed:** choose a re-encoded quality when the clips come from different cameras.
 - **Next:** the new joiner should keep a single entry.
 
