@@ -10,6 +10,8 @@
     <AssemblyName>tour</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <!-- A cloud of our own, for videos that aren't on the disk yet. -->
+    <Compile Include="../../Tests/Media/CloudFolder.cs;../../Tests/Media/Check.cs" LinkBase="Cloud" />
     <Using Include="System.IO" />
     <Using Include="System.Windows.Automation" />
     <Using Remove="System.Windows.Forms" />

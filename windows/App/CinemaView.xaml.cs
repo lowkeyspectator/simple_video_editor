@@ -71,6 +71,8 @@ public sealed partial class CinemaView : UserControl
             case nameof(Editor.Showing): chrome.Reveal(); Describe(); Arrived(); break;
             case nameof(Editor.Selection) or nameof(Editor.PlayingShot) or nameof(Editor.Shots) or nameof(Editor.CanUndo) or nameof(Editor.Duration): Describe(); break;
             case nameof(Editor.Ready): Arrived(); break;
+            // The download has a display of its own.
+            case nameof(Editor.Fetching) when editor.Fetching is null || Waiting.IsActive: Arrived(); break;
         }
     }
 
@@ -88,7 +90,7 @@ public sealed partial class CinemaView : UserControl
         {
             // Most videos open in no time. Only a slow one gets a sign that it is coming.
             await Task.Delay(500);
-            Look.Spin(Waiting, !editor.Ready && Active && editor.Problem is null);
+            Look.Spin(Waiting, !editor.Ready && Active && editor.Problem is null && editor.Fetching is null);
             AutomationProperties.SetName(Waiting, editor.Showing.Screen == Screen.Reel ? "Preparing highlights" : "Opening video");
         }
         Update();

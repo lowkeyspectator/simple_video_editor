@@ -84,17 +84,17 @@ public sealed partial class MainView
 
     public async Task PickFolderAsync()
     {
-        var picker = new FolderPicker(window.AppWindow.Id) { CommitButtonText = "Use folder", SuggestedStartLocation = PickerLocationId.VideosLibrary, SettingsIdentifier = "folder" };
+        var picker = new FolderPicker(window.AppWindow.Id) { Title = "Choose the folder with your videos", CommitButtonText = "Use folder", SuggestedStartLocation = PickerLocationId.VideosLibrary, SettingsIdentifier = "folder" };
         if (await picker.PickSingleFolderAsync() is not { } folder) return;
         editor.Folder = folder.Path;
         editor.GoHome();
     }
 
-    private FileOpenPicker VideoPicker(string button, string purpose)
+    private FileOpenPicker VideoPicker(string title, string button, string purpose)
     {
         var picker = new FileOpenPicker(window.AppWindow.Id)
         {
-            CommitButtonText = button, SuggestedStartFolder = editor.Folder, SuggestedStartLocation = PickerLocationId.VideosLibrary,
+            Title = title, CommitButtonText = button, SuggestedStartFolder = editor.Folder, SuggestedStartLocation = PickerLocationId.VideosLibrary,
             ViewMode = PickerViewMode.Thumbnail, SettingsIdentifier = purpose,
         };
         picker.FileTypeChoices.Add("Videos", [.. Editor.Kinds]);
@@ -103,20 +103,23 @@ public sealed partial class MainView
 
     public async Task PickVideosAsync()
     {
-        var files = await VideoPicker("Add", "add").PickMultipleFilesAsync();
+        var files = await VideoPicker("Add videos to your highlights", "Add", "add").PickMultipleFilesAsync();
         if (files.Count > 0) await editor.AddWholeAsync(files.Select(f => f.Path));
     }
 
     /// <summary>The video of a clip was moved or renamed.</summary>
     public async Task FindVideoAsync(Guid clip)
     {
-        if (await VideoPicker("Use this video", "find").PickSingleFileAsync() is { } file)
+        if (editor.Shots.FirstOrDefault(s => s.Id == clip) is not { } lost) return;
+        var clips = editor.Shots.Count(s => s.Path == lost.Path && s.SourceSize == lost.SourceSize && !editor.Located.ContainsKey(s.Id));
+        var title = $"Find “{Path.GetFileName(lost.Path)}”{(clips > 1 ? $", used by {clips} missing clips" : "")}";
+        if (await VideoPicker(title, "Use this video", "find").PickSingleFileAsync() is { } file)
             await editor.RelinkAsync(clip, file.Path, async doubt => await AskAsync("Is this the right video?", doubt, "Use this video", "Cancel") == ContentDialogResult.Primary);
     }
 
     public async Task PickMusicAsync()
     {
-        var picker = new FileOpenPicker(window.AppWindow.Id) { CommitButtonText = "Use music", SuggestedStartLocation = PickerLocationId.MusicLibrary, SettingsIdentifier = "music" };
+        var picker = new FileOpenPicker(window.AppWindow.Id) { Title = "Choose music for your highlights", CommitButtonText = "Use music", SuggestedStartLocation = PickerLocationId.MusicLibrary, SettingsIdentifier = "music" };
         picker.FileTypeChoices.Add("Music", [.. Editor.MusicKinds]);
         if (await picker.PickSingleFileAsync() is { } file) await editor.AddMusicAsync(file.Path);
     }

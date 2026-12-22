@@ -18,6 +18,7 @@
             <!-- Dark enough for white text over snow or a bright sky. Not acrylic: its blur would have to be worked out
                  again for every picture of the video behind it. -->
             <SolidColorBrush x:Key="FloatingBrush" Color="#E61A1A1D" />
+            <SolidColorBrush x:Key="FloatingSolidBrush" Color="#1A1A1D" />
             <SolidColorBrush x:Key="FloatingEdgeBrush" Color="#24FFFFFF" />
             <StaticResource x:Key="FlatHoverBrush" ResourceKey="SubtleFillColorSecondaryBrush" />
             <StaticResource x:Key="FlatPressedBrush" ResourceKey="SubtleFillColorTertiaryBrush" />
@@ -50,6 +51,7 @@
             <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#1F000000" />
             <!-- Only ever used in parts that are always dark. -->
             <SolidColorBrush x:Key="FloatingBrush" Color="#E61A1A1D" />
+            <SolidColorBrush x:Key="FloatingSolidBrush" Color="#1A1A1D" />
             <SolidColorBrush x:Key="FloatingEdgeBrush" Color="#24FFFFFF" />
             <StaticResource x:Key="FlatHoverBrush" ResourceKey="SubtleFillColorSecondaryBrush" />
             <StaticResource x:Key="FlatPressedBrush" ResourceKey="SubtleFillColorTertiaryBrush" />
@@ -83,6 +85,7 @@
             <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="FloatingBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="FloatingSolidBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="FloatingEdgeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
             <SolidColorBrush x:Key="FlatHoverBrush" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="FlatPressedBrush" Color="{ThemeResource SystemColorHighlightColor}" />
@@ -140,6 +143,11 @@
 
     <Style x:Key="PanelOverVideoStyle" TargetType="Grid" BasedOn="{StaticResource PanelStyle}">
         <Setter Property="Background" Value="{ThemeResource FloatingBrush}" />
+    </Style>
+
+    <!-- In a narrow window it lies on the player's buttons as well, and their words would shine through. -->
+    <Style x:Key="PanelOverButtonsStyle" TargetType="Grid" BasedOn="{StaticResource PanelStyle}">
+        <Setter Property="Background" Value="{ThemeResource FloatingSolidBrush}" />
     </Style>
 
     <Style x:Key="ActionButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">

@@ -39,7 +39,14 @@
         </Grid>
         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
             <TextBlock x:Name="Heading" MaxLines="1" />
-            <TextBlock x:Name="Details" MaxLines="2" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular" />
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition />
+                </Grid.ColumnDefinitions>
+                <FontIcon x:Name="Cloud" Margin="0,0,6,0" FontSize="{StaticResource IconSmall}" Glyph="&#xE753;" Visibility="Collapsed" />
+                <TextBlock x:Name="Details" Grid.Column="1" MaxLines="2" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular" />
+            </Grid>
         </StackPanel>
         <FontIcon x:Name="Mark" Grid.Column="2" Margin="0,0,6,0" FontSize="{StaticResource IconNormal}" />
         <Button x:Name="Search" Grid.Column="2" VerticalAlignment="Center" Click="Finds" Content="Find…" ToolTipService.ToolTip="Show where this video is now" Visibility="Collapsed" />

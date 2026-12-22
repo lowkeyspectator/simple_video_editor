@@ -6,6 +6,7 @@
 using System.Diagnostics;
 using SimpleVideoEditor.Tour;
 using static SimpleVideoEditor.Tour.Session;
+using CloudFolder = SimpleVideoEditor.Media.Tests.CloudFolder;
 
 if (args[0] == "offer") { Desktop.Offer(args[1], args[2] == "names", args[3..]); return 0; }        // see Desktop.DropFiles
 
@@ -580,6 +581,10 @@ Part("editing", () =>
     app.Click("Clip speed");
     app.Click("0.5×");
     Check(app.Has("Clip 1 of 2, City at night, 14.0 s, 0.5×"), "a clip can play in slow motion");
+    app.Click("Clip 1 of 2*");
+    Check(app.Has("Preview, 14.0 s"), "and while it is trimmed, it says how long it takes to watch");
+    app.Keys(Alt, Left);
+    if (!app.Has("Clip 2 of 2*", 3)) app.Click("Show all 2 clips");
     app.RightClick("Clip 2 of 2*");
     app.Click("Clip volume");
     app.Shot("volume-menu");
@@ -885,6 +890,7 @@ Part("trouble", () =>
     Rest(0.8);
     app.Shot("missing");
     app.Click("Find…");
+    Check(app.Has("Find “Summer party.mp4”", 15), "Windows' own window says which video to look for");
     Name(app, beach, "missing-find");
     Rest(1.5);
     app.Shot("missing-found");
@@ -910,6 +916,85 @@ Part("mistakes", () =>
         }
         finally { Environment.SetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_STUMBLE", null); }
     }
+});
+
+// Our own cloud notices when the app downloads something that nobody asked for.
+Part("cloud", () =>
+{
+    Desktop.Dark(false);
+    using var cloud = new CloudFolder { Piece = 1 << 14 };
+    foreach (var file in Directory.GetFiles(videos, "*.mp4"))
+        if (Path.GetFileName(file).StartsWith("Sunset")) File.Copy(file, Path.Combine(cloud.Folder, Path.GetFileName(file))); else cloud.Add(Path.GetFileName(file), file);
+    string There(string start) => Directory.GetFiles(cloud.Folder, $"{start}*")[0];
+    var home = Home("cloud", cloud.Folder);
+    File.WriteAllText(Path.Combine(home, "highlights.json"), System.Text.Json.JsonSerializer.Serialize(new { shots = new[] { Saved(There("Cooking"), 1, 5, 6) } }));
+    using var app = new Session(exe, home);
+    IEnumerable<string> Said() => app.Names().Select(n => n[(n.IndexOf('“') + 1)..^1]);
+    // Whether a video says how long it is depends on what Windows knows about it.
+    string Card(string title) => Said().FirstOrDefault(n => n.Contains($" video, {title}")) ?? $"… video, {title}";
+    bool Away(string name) => name.EndsWith("only in the cloud");
+    bool Touched() => cloud.Take().Where(r => r.Who.Contains("simple_video_editor")).Select(r => $"\n            {r}").ToList() is { Count: > 0 } list && Print(list);
+    static bool Print(List<string> list) { Console.WriteLine($"        {string.Concat(list)}"); return true; }
+
+    app.Size(1280, 860);
+    app.Get("Watch video, Sunset on the lake*");
+    app.Settle();
+    app.Shot("cloud-library");
+    Check(Away(Card("City at night")) && !Away(Card("Sunset on the lake")), $"a video that is only in the cloud says so ({Card("City at night")})");
+    app.Click("Show your clip");
+    app.Settle();
+    app.Shot("cloud-clip");
+    Check(Said().Any(n => n.StartsWith("Clip 1 of 1") && Away(n)), "and so does a clip of one");
+    app.Keys(Esc);
+    app.Hover(Card("Riding over the pass"));
+    Rest(1);
+    app.Shot("cloud-hover");
+    Check(!Touched(), "looking around downloads nothing");
+
+    cloud.Wait = 90;
+    app.Click(Card("City at night"));
+    Check(app.Has("Downloading “City at night”"), "a video is downloaded once somebody opens it");
+    Rest(1);
+    app.Shot("cloud-opening");
+    app.CheckNames("a download");
+    Check(app.Has("Start of the clip", 30), "and opens when it is here");
+    app.Settle();
+    app.Shot("cloud-opened");
+    app.Keys(Alt, Left);
+    app.Keys(Alt, Left);
+    Check(app.Has("Trim video, City at night, 8 July 2026,  0:16"), $"then it is a video like any other ({Card("City at night")})");
+    Check(Focused.Contains("City at night"), $"and has the keyboard ({Focused})");
+    app.Click(Card("Beach day"));
+    app.Get("Downloading “Beach day”");
+    app.Click("Cancel the download");
+    Check(app.Has("Sort videos", 3) && Away(Card("Beach day")), "a download can be stopped, which leads back to the library");
+    app.RightClick(Card("Beach day"));
+    app.Click("Add whole video to highlights");
+    app.Get("Downloading “Beach day”");
+    Rest(0.6);
+    app.Shot("cloud-adding");
+    Check(app.Has("Show all 2 clips", 30), "a whole video can be added from the cloud");
+    app.Click("Show all 2 clips");
+    app.Click("Play all");
+    app.Get("Downloading “Cooking*");
+    Rest(0.6);
+    app.Shot("cloud-highlights");
+    app.Keys(Esc);
+    Check(app.Has("Sort videos", 3), "Esc leaves highlights that have to be downloaded first");
+    app.Keys(Ctrl, 'O');
+    Name(app, "\"Riding over the pass.mp4\" \"First snow.mp4\"");
+    Check(app.Has("1 of 2*", 20) && app.Has("2 of 2*", 30), "of several videos, one after the other is downloaded");
+    Check(app.Has("Show all 4 clips", 60), "and all of them are added");
+    cloud.Offline = true;
+    app.Click(Card("Dancing in the hall"));
+    Check(app.Has("Something went wrong", 20), "without a connection, the app says what may help");
+    app.Shot("cloud-offline");
+    app.Click("OK");
+    app.Has("Sort videos", 3);
+    Desktop.Dark(true);
+    app.Settle();
+    app.Shot("cloud-dark");
+    app.Close();
 });
 
 Part("music", () =>
@@ -1016,13 +1101,33 @@ Part("music", () =>
         Check(app.Has("Go back, Highlights  ·  3 of 5"), "a clip in the middle can be played from, though the crossfades before it move it");
         app.Get("Pause");
         app.Keys(Space);
+        // The third clip lasts from 14 to 22, and the fourth begins half a second before its end.
+        void To(double second)
+        {
+            ((RangeValuePattern)app.Get("Position in video").GetCurrentPattern(RangeValuePattern.Pattern)).SetValue(second);
+            Rest(0.6);
+        }
+        To(21.75);
+        app.Shot("music-crossfade");
+        To(20.6);
+        app.Keys(Space);
+        Rest(2.6);
+        app.Keys(Space);
+        var after = app.Value(app.Get("Position in video"));
+        Check(app.Has("Go back, Highlights  ·  4 of 5", 1) && after is > 22 and < 26, $"the highlights play on through a crossfade, with music (they are at {after:0.0})");
+        To(17);
         app.Click("Show all 5 clips");
         app.Settle();
         app.Shot("music-dark");
         app.Click("Fades between clips, Crossfade");
         app.Shot("music-fades-dark");
         app.FilmClick("music-change", "Fade through black", 1.5);
+        var moved = app.Value(app.Get("Position in video"));
+        Check(app.Has("Go back, Highlights  ·  3 of 5", 2) && Math.Abs(moved - 18) < 0.2, $"another fade leaves the same moment of the same clip on screen (it is at {moved:0.0} now)");
         Check(app.Has("Fades between clips, Fade through black") && app.Has("5 clips  ·  0:37", 2) && app.Has("Play all", 0), "through black nothing gets shorter, and the list stays open while the highlights open again");
+        To(22.9);
+        app.Shot("music-black");
+        To(17);
         app.Get("Music, Walking*").SetFocus();
         app.Keys(Tab);
         app.Keys(Shift, Tab);
@@ -1183,10 +1288,14 @@ void Album(string name, bool dark, System.Drawing.Rectangle place)
     app.Click("Original*");
     Desktop.Point(2, 2);
     Take("5-export");
+    var size = System.Text.RegularExpressions.Regex.Match(string.Join('\n', app.Names()), @"About ([\d.]+) MB");
     app.Press("Export…");
-    Name(app, Path.Combine(root, $"Summer highlights {name}", "Summer highlights.mp4"));
+    var film = Path.Combine(root, $"Summer highlights {name}", "Summer highlights.mp4");
+    Name(app, film);
     app.Get("Your highlights are ready", null, 120);
     Take("6-finished");
+    double real = new FileInfo(film).Length / 1048576.0, told = size.Success ? double.Parse(size.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : 0;
+    Check(told > real * 0.7 && told < real * 1.5, $"the size it says for an untouched copy is about right ({told:0.00} MB, and it is {real:0.00})");
     app.Press("Done");
     app.Close();
 }

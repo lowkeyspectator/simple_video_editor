@@ -77,6 +77,8 @@ public sealed partial class MainView
             case VirtualKey.F11 when !again: window.ToggleFull(); return true;
             case VirtualKey.F5 when !OnMedia(editor.Showing): editor.Refresh(); return true;
             case VirtualKey.Escape when Browsing: Browsing = false; return true;
+            // Without a video on screen that could be left, the download is for something else.
+            case VirtualKey.Escape when editor.Fetching is not null && (editor.Duration > 0 || !OnMedia(editor.Showing)): editor.StopFetching(); return true;
         }
         if (!OnMedia(editor.Showing)) return false;     // the arrows move between the videos there
         switch (key)

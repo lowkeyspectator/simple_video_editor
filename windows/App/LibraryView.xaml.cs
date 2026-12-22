@@ -60,7 +60,8 @@ public sealed partial class LibraryView : UserControl
         if (!none && !editor.Scanning)
         {
             // Keeps the big picture while new files arrive, unless its video has gone.
-            if (featured is null || !editor.Videos.Contains(featured))
+            featured = editor.Videos.FirstOrDefault(v => v.File == featured?.File);
+            if (featured is null)
             {
                 try { featured = await Catalogue.FeaturedAsync(editor.Videos, cancel); }
                 catch (OperationCanceledException) { return; }
@@ -88,6 +89,17 @@ public sealed partial class LibraryView : UserControl
         Cards.ItemsSource = list;
         Nothing.Visibility = Look.When(searching && list.Count == 0);
         NothingWords.Text = $"No video has “{search.Trim()}” in its name";
+    }
+
+    /// <summary>Gives the keyboard to a video. False when it isn't there any more.</summary>
+    public bool GoTo(string file)
+    {
+        if (featured?.File == file && HeroPlace.Visibility == Visibility.Visible) return hero.Focus(FocusState.Programmatic);
+        var i = list.FindIndex(v => v.File == file);
+        if (i < 0) return false;
+        var card = (VideoCard)Cards.GetOrCreateElement(i);
+        UpdateLayout();     // the card may be new
+        return card.Focus(FocusState.Programmatic);
     }
 
     private void Greet()

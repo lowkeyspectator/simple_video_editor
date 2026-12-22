@@ -10,6 +10,7 @@ public sealed partial class ClipsPanel : UserControl
     private readonly Editor editor = App.Editor;
     private readonly ObservableCollection<object> items = [];
     private readonly Shadow shadow;
+    private bool overVideo, overButtons;
     private bool lifted;
 
     public ClipsPanel()
@@ -29,6 +30,7 @@ public sealed partial class ClipsPanel : UserControl
         {
             case nameof(Editor.Shots) or nameof(Editor.Located) or nameof(Editor.Looking) or nameof(Editor.Showing): Update(); break;
             case nameof(Editor.Total): Count(); break;
+            case nameof(Editor.Videos): Refresh(); break;       // one of them may have come from the cloud
             case nameof(Editor.PlayingShot): Follow(); break;
             case nameof(Editor.Securing): Look.Spin(Copying, editor.Securing); break;
         }
@@ -74,14 +76,16 @@ public sealed partial class ClipsPanel : UserControl
     }
 
     /// <summary>Over a video it is a plain surface. Blur and shadow would have to be made again with every picture.</summary>
-    public bool OverVideo
+    public bool OverVideo { set { if (overVideo != value) { overVideo = value; Dress(); } } }
+
+    /// <summary>In a narrow window the list also lies on the player's buttons.</summary>
+    public bool OverButtons { set { if (overButtons != value) { overButtons = value; Dress(); } } }
+
+    private void Dress()
     {
-        set
-        {
-            Panel.Style = (Style)Application.Current.Resources[value ? "PanelOverVideoStyle" : "PanelStyle"];
-            Panel.Shadow = value ? null : shadow;
-            RequestedTheme = value ? ElementTheme.Dark : ElementTheme.Default;
-        }
+        Panel.Style = (Style)Application.Current.Resources[!overVideo ? "PanelStyle" : overButtons ? "PanelOverButtonsStyle" : "PanelOverVideoStyle"];
+        Panel.Shadow = overVideo ? null : shadow;
+        RequestedTheme = overVideo ? ElementTheme.Dark : ElementTheme.Default;
     }
 
     /// <summary>The panel was opened: shows the clip that is playing, or the newest one.</summary>

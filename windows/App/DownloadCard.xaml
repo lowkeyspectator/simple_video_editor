@@ -1,0 +1,24 @@
+<UserControl
+    x:Class="SimpleVideoEditor.Views.DownloadCard"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    RequestedTheme="Dark">
+    <Grid Padding="18,12,8,16" ColumnSpacing="14" RowSpacing="10" Style="{StaticResource FloatingStyle}">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <FontIcon VerticalAlignment="Center" FontSize="{StaticResource IconLarge}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" Glyph="&#xEBD3;" />
+        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+            <TextBlock x:Name="Heading" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="Details" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular" />
+        </StackPanel>
+        <Button Grid.Column="2" VerticalAlignment="Center" AutomationProperties.Name="Cancel the download" Click="Stops" Content="Cancel" Style="{StaticResource FlatButtonStyle}" />
+        <ProgressBar x:Name="Bar" Grid.Row="1" Grid.ColumnSpan="3" Margin="0,0,10,0" AutomationProperties.Name="Downloaded" Maximum="1" />
+    </Grid>
+</UserControl>

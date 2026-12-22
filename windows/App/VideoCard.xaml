@@ -14,7 +14,14 @@
         <Rectangle Fill="{ThemeResource CaptionShadeBrush}" />
         <StackPanel Padding="{x:Bind Inset}" VerticalAlignment="Bottom" Background="{ThemeResource CaptionPlateBrush}" Spacing="{x:Bind Gap}">
             <TextBlock x:Name="Heading" MaxWidth="760" HorizontalAlignment="Left" Foreground="{ThemeResource CaptionBrush}" MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" />
-            <TextBlock x:Name="Details" Foreground="{ThemeResource CaptionBrush}" TextTrimming="CharacterEllipsis" />
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition />
+                </Grid.ColumnDefinitions>
+                <FontIcon x:Name="Away" Margin="0,0,6,0" FontSize="{StaticResource IconSmall}" Foreground="{ThemeResource CaptionBrush}" Glyph="&#xE753;" Visibility="Collapsed" />
+                <TextBlock x:Name="Details" Grid.Column="1" Foreground="{ThemeResource CaptionBrush}" TextTrimming="CharacterEllipsis" />
+            </Grid>
             <Border
                 x:Name="Pill" Margin="0,12,0,0" Padding="20,10" HorizontalAlignment="Left"
                 Background="{ThemeResource ActionBrush}" CornerRadius="6" Visibility="{x:Bind views:Look.When(Hero)}">

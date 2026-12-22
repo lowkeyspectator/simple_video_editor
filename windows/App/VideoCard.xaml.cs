@@ -40,15 +40,22 @@ public sealed partial class VideoCard : Button
         video = next;
         Describe();
         var cancel = (loading = new()).Token;
+        // Windows has just one picture of a video in the cloud, so it doesn't matter how long that is.
+        if (next.Away) Draw();
         try
         {
             length = await Catalogue.LengthAsync(next, cancel);
             if (cancel.IsCancellationRequested) return;
             Describe();
-            var scale = XamlRoot?.RasterizationScale ?? 1;
-            Art.Show(Look.Cover(next, length ?? 0, Hero ? (int)Math.Min(2560, 1600 * scale) : (int)(480 * scale)));
+            if (!next.Away) Draw();
         }
         catch (OperationCanceledException) { }
+
+        void Draw()
+        {
+            var scale = XamlRoot?.RasterizationScale ?? 1;
+            Art.Show(Look.Cover(next, next.Away ? 0 : length ?? 0, Hero ? (int)Math.Min(2560, 1600 * scale) : (int)(480 * scale)), away: next.Away);
+        }
     }
 
     /// <summary>Also called when clips were added, because it shows how many come from this video.</summary>
@@ -59,12 +66,17 @@ public sealed partial class VideoCard : Button
         Details.Text = Look.About(video, length, editor.Used(video.File));
         PillIcon.Glyph = Short ? "\uE8C6" : Look.PlayGlyph;
         PillWords.Text = Action;
-        AutomationProperties.SetName(this, $"{Action}, {Heading.Text}, {Details.Text.Replace("  ·", ",")}");
+        Away.Visibility = Look.When(video.Away);
+        AutomationProperties.SetName(this, $"{Action}, {Heading.Text}, {Details.Text.Replace("  ·", ",")}{(video.Away ? ", only in the cloud" : "")}");
         Explain();
     }
 
     /// <summary>A name that is there in full needs no second one floating over it.</summary>
-    private void Explain() => ToolTipService.SetToolTip(this, Heading.IsTextTrimmed ? Heading.Text : null);
+    private void Explain()
+    {
+        var words = new[] { Heading.IsTextTrimmed ? Heading.Text : null, video?.Away == true ? "Only in the cloud. It is downloaded once you open it." : null }.OfType<string>();
+        ToolTipService.SetToolTip(this, words.Any() ? string.Join('\n', words) : null);
+    }
 
     private void Open(object sender, RoutedEventArgs e) => Open();
 
