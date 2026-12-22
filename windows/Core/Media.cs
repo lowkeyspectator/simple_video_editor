@@ -13,6 +13,18 @@ public sealed record MediaInfo
     public int Height { get; init; }
     public bool HasSound { get; init; }
     public long Bytes { get; init; }
+    /// <summary>
+    /// The file to hand to Windows. The same as File, except for videos whose timeline Windows can't follow: those get
+    /// a private copy with the same pictures at the same times.
+    /// </summary>
+    public string Playable { get => field ?? File; init; }
+    /// <summary>
+    /// Added to a time in the video, these give Windows' own time for its picture and its sound. Some versions of
+    /// Windows ignore the timeline stored in the file and count from the first picture in it.
+    /// </summary>
+    public double Lead { get; init; }
+    public double SoundLead { get; init; }
+
     /// <summary>The file's index, for MP4 and MOV. Other kinds can be played and converted, but not copied piece by piece.</summary>
     public Movie? Movie { get; init; }
 

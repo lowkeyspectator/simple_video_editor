@@ -1,0 +1,43 @@
+#!/bin/bash
+# Makes the test videos: make.sh <folder>. Every frame carries its own number as 16 black or white cells across the
+# top quarter, and there is a beep at every whole second, so a test can tell exactly what it is seeing and hearing.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+mkdir -p "$1"; cd "$1"
+cp "$here"/*.mp4 .
+from() { ffmpeg -v error -nostdin -y "$@"; }
+h264="-c:v libx264 -preset veryfast -crf 26 -g 60 -bf 3"
+aac="-c:a aac -b:a 96k"
+(
+  from -i count30.mp4 $h264 $aac x264.mp4
+  from -i x264.mp4 -c copy -movflags frag_keyframe+empty_moov+default_base_moof fragmented.mp4 &
+  from -i x264.mp4 -c copy x264.mkv &
+  from -i x264.mp4 -c copy x264.mov &
+  # Cut without re-encoding, as phones do: the file still holds the pictures before the cut.
+  from -ss 3.5 -i x264.mp4 -c copy trimmed.mp4 &
+  # The sound begins half a second late.
+  from -i x264.mp4 -itsoffset 0.5 -i x264.mp4 -map 0:v -map 1:a -c copy late.mp4 &
+  from -i x264.mp4 -c copy -an silent.mp4 &
+  wait
+) &
+from -i count30.mp4 -c:v libx264 -preset veryfast -crf 26 -g 300 -keyint_min 300 -sc_threshold 0 -bf 3 $aac long.mp4 &
+from -i count30.mp4 -c:v libx264 -preset veryfast -crf 26 -x264-params keyint=60:min-keyint=60:open-gop=1:bframes=3 $aac opengop.mp4 &
+from -i count30.mp4 -c:v libx265 -preset superfast -x265-params log-level=error:keyint=60:min-keyint=60 -crf 28 -tag:v hvc1 $aac hevc.mp4 &
+from -i count30.mp4 -vf scale=out_color_matrix=bt2020:out_range=tv,format=yuv420p10le -c:v libx265 -preset superfast -crf 28 -tag:v hvc1 \
+  -x265-params log-level=error:keyint=60:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc \
+  -color_primaries bt2020 -color_trc arib-std-b67 -colorspace bt2020nc $aac hdr.mp4 &
+# Stored on its side with a note to turn it, like a phone held upright.
+( from -i count30.mp4 -vf scale=360:640,setsar=1,transpose=2 $h264 $aac side.mp4; from -display_rotation -90 -i side.mp4 -c copy rotated.mp4; rm side.mp4 ) &
+from -i count30.mp4 -vf scale=360:640,setsar=1 $h264 $aac tall.mp4 &
+from -i count30.mp4 -vf "select='mod(n,7)-3',setpts=PTS" -fps_mode vfr $h264 $aac uneven.mp4 &
+from -i count30.mp4 -vf setpts=PTS/2 -r 60 -af atempo=2 $h264 $aac fast60.mp4 &
+from -i count30.mp4 -vf "setpts=PTS*1.001" -r 30000/1001 -an $h264 ntsc.mp4 &
+from -i count30.mp4 $h264 -c:a aac -b:a 64k -ar 44100 -ac 1 mono44.mp4 &
+from -i count30.mp4 $h264 -c:a ac3 -ac 6 -b:a 256k surround.mp4 &
+from -i count30.mp4 -t 6 -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -g 60 -c:a libopus -b:a 64k vp9.webm &
+from -i count30.mp4 -t 6 -c:v libsvtav1 -preset 12 -g 60 $aac av1.mp4 &
+# Two minutes of quiet noise that gets loud at 0:30 and 1:20.
+from -f lavfi -i "testsrc2=size=320x180:rate=10:duration=120" -f lavfi -i "aevalsrc='(0.01+0.5*between(t,30,32)+0.5*between(t,80,82))*(random(0)*2-1)':s=48000:d=120" \
+  -c:v libx264 -preset veryfast -g 50 $aac cheers.mp4 &
+fail=0; for job in $(jobs -p); do wait "$job" || fail=1; done
+ls -l; exit $fail

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <AssemblyName>SimpleVideoEditor.Media</AssemblyName>
+    <RootNamespace>SimpleVideoEditor.Media</RootNamespace>
+    <!-- Media Foundation and Direct3D are called directly, without copies or wrappers. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Core/Core.csproj" />
+    <InternalsVisibleTo Include="SimpleVideoEditor.Media.Tests" />
+  </ItemGroup>
+</Project>
