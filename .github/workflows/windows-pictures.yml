@@ -34,8 +34,9 @@ jobs:
         shell: pwsh
         run: |
           $check = (Resolve-Path check.exe).Path
-          $failed = Get-ChildItem windows\Pictures\films\*.mp4 | ForEach-Object -Parallel { & $using:check $_.FullName | Out-Host; if ($LASTEXITCODE) { $_.Name } } -ThrottleLimit 4
-          if ($failed) { throw "Not fine: $failed" }
+          $films = Get-ChildItem windows\Pictures\films\*.mp4 | ForEach-Object -Parallel { @{ Says = & $using:check $_.FullName; Code = $LASTEXITCODE } } -ThrottleLimit 4
+          $films.Says
+          if ($films.Code -ne 0) { exit 1 }
       - name: Take the pictures
         shell: pwsh
         run: |

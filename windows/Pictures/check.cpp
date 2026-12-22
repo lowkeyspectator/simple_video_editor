@@ -34,6 +34,9 @@ static std::atomic<unsigned> alive;
 
 static void stop(const char* why, HRESULT h = S_OK) { printf("%ls: %s while %s (0x%08lx)\n", name, why, doing, (unsigned long)h); fflush(stdout); TerminateProcess(GetCurrentProcess(), 2); }
 static void need(HRESULT h) { alive++; if (FAILED(h)) stop("FAILED", h); }
+/// Something isn't as it should be. The first few are described.
+static int wrong = 0;
+template <class... T> static void odd(const char* what, T... values) { if (++wrong > 6) return; printf("%ls: ", name); printf(what, values...); printf("\n"); }
 
 static ComPtr<IMFSourceReader> open(const wchar_t* path, DWORD stream) {
     ComPtr<IMFSourceReader> r;
@@ -43,7 +46,7 @@ static ComPtr<IMFSourceReader> open(const wchar_t* path, DWORD stream) {
     return r;
 }
 
-/// Everything that is stored, from beginning to end and still packed. Returns how many there are, or stops at the first that isn't as it should be.
+/// Everything that is stored, from beginning to end and still packed. Returns how many there are.
 static size_t whole(const wchar_t* path, DWORD stream, double length) {
     auto r = open(path, stream);
     std::vector<unsigned long long> first;
@@ -54,18 +57,19 @@ static size_t whole(const wchar_t* path, DWORD stream, double length) {
         need(r->ReadSample(stream, 0, &index, &flags, &time, &sample));
         if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
         if (!sample) continue;
-        if (std::abs(time / 1e7 - expected) > 0.001) { printf("%ls: number %zu comes at %.4f s, not at %.4f s\n", name, count, time / 1e7, expected); stop("WRONG TIME"); }
+        if (std::abs(time / 1e7 - expected) > 0.001) odd("number %zu comes at %.4f s, not at %.4f s", count, time / 1e7, expected);
         need(sample->GetSampleDuration(&lasts));
         if (stream == Video) {
             ComPtr<IMFMediaBuffer> buffer; BYTE* p; DWORD size; unsigned long long sum = 14695981039346656037ull;
             need(sample->ConvertToContiguousBuffer(&buffer)); need(buffer->Lock(&p, nullptr, &size));
-            for (DWORD i = 0; i < size; i++) sum = (sum ^ p[i]) * 1099511628211ull;
+            // Only the end of each. Windows can put something for the decoder in front of the first one.
+            for (DWORD i = size > 400 ? size - 400 : 0; i < size; i++) sum = (sum ^ p[i]) * 1099511628211ull;
             buffer->Unlock();
-            if (first.size() < Round) first.push_back(sum); else if (first[count % Round] != sum) { printf("%ls: picture %zu isn't the one of the first round\n", name, count); stop("WRONG PICTURE"); }
+            if (first.size() < Round) first.push_back(sum); else if (first[count % Round] != sum) odd("picture %zu isn't the one of the first round", count);
             expected = (double)++count / Fps;
         } else { count++; expected = (time + lasts) / 1e7; }
     }
-    if (std::abs(expected - length) > 0.05) { printf("%ls: ends at %.3f s, not at %.3f s\n", name, expected, length); stop("TOO SHORT"); }
+    if (std::abs(expected - length) > 0.05) odd("%s ends at %.3f s, not at %.3f s", stream == Video ? "the picture" : "the sound", expected, length);
     return count;
 }
 
@@ -115,7 +119,7 @@ static double jump(const wchar_t* path, double length, int times) {
         while (next(r.Get(), look) && look.time < (double)n / Fps - 0.001) {}
         slowest = max(slowest, (double)(GetTickCount64() - began));
         int apart = 0; for (size_t k = 0; k < look.spots.size(); k++) apart = max(apart, std::abs(look.spots[k] - first[n % Round].spots[k]));
-        if (std::abs(look.time - (double)n / Fps) > 0.001 || look.spots.empty() || apart > 64) { printf("%ls: a jump to %.3f s shows the picture of %.3f s, up to %d away from the first round's\n", name, (double)n / Fps, look.time, apart / 64); stop("WRONG PICTURE"); }
+        if (std::abs(look.time - (double)n / Fps) > 0.001 || look.spots.empty() || apart > 64) odd("a jump to %.3f s shows the picture of %.3f s, up to %d away from the first round's", (double)n / Fps, look.time, apart / 64);
     }
     return slowest;
 }
@@ -158,14 +162,15 @@ int wmain(int count, wchar_t** files) {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     need(MFStartup(MF_VERSION));
     std::thread([] { unsigned last = 0; for (int quiet = 0; quiet < 60; Sleep(500)) { unsigned now = alive; quiet = now == last ? quiet + 1 : 0; last = now; } stop("HANGS"); }).detach();
-    for (int i = 1; i < count; i++) {
+    int all = 0;
+    for (int i = 1; i < count; i++, all += wrong, wrong = 0) {
         wchar_t path[MAX_PATH]; GetFullPathNameW(files[i], MAX_PATH, path, nullptr); name = wcsrchr(path, L'\\') + 1;
         doing = "opening it"; auto r = open(path, Video); PROPVARIANT d; PropVariantInit(&d); need(r->GetPresentationAttribute((DWORD)MF_SOURCE_READER_MEDIASOURCE, MF_PD_DURATION, &d)); double length = d.uhVal.QuadPart / 1e7;
         doing = "reading all its pictures"; size_t pictures = whole(path, Video, length);
         doing = "reading all its sound"; size_t packets = whole(path, Audio, length);
         doing = "jumping"; double slowest = jump(path, length, 48);
         doing = "playing"; double half = std::floor(length / 48) * 24; auto seen = play(path, { 24, half });
-        printf("%ls: fine. %d:%02d, %zu pictures and %zu packets of sound, 48 jumps of at most %.0f ms, played %d and %d of 60 pictures around %.0f s and %.0f s\n", name, (int)length / 60, (int)length % 60, pictures, packets, slowest, seen[0], seen[1], 24.0, half);
+        printf("%ls: %s. %d:%02d, %zu pictures and %zu packets of sound, 48 jumps of at most %.0f ms, played %d and %d of 60 pictures around %.0f s and %.0f s\n", name, wrong ? "NOT FINE" : "fine", (int)length / 60, (int)length % 60, pictures, packets, slowest, seen[0], seen[1], 24.0, half);
     }
-    return 0;
+    return all ? 1 : 0;
 }
