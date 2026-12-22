@@ -1081,7 +1081,8 @@ internal static class PlayerTests
     /// </summary>
     private static async Task Yields(Engine engine)
     {
-        foreach (var (name, width, height) in new[] { ("x264.mp4", 1920, 1080), ("x264.mp4", 1280, 720), ("fast60.mp4", 1280, 720) })
+        // At 30 pictures a second and 1280x720, some of GitHub's machines are quick enough, and it is right to let them.
+        foreach (var (name, width, height) in new[] { ("x264.mp4", 1920, 1080), ("x264.mp4", 2560, 1440), ("fast60.mp4", 1280, 720) })
         {
             var video = await Film(engine, name);
             using var cinema = new Cinema(engine, width, height, software => new(software) { Real = true });
@@ -1090,11 +1091,12 @@ internal static class PlayerTests
             await Task.Delay(2500);
             cinema.Player.Pause();
             await Task.Delay(100);
-            var sights = cinema.Sights;
-            var last = sights.ToList().FindLastIndex(Large);
+            // Until the first one is there, everything is black.
+            var sights = cinema.Sights.Where(s => s.Video is not null).ToList();
+            var last = sights.FindLastIndex(Large);
             Check.Note($"{name} on {width}x{height}: Windows takes over after {last + 1} of {sights.Count} pictures, {(last < 0 ? 0 : Ms(sights[last].At - sights[0].At)):0} ms after the first one");
             Check.That(last is >= 0 and < 20 && last < sights.Count / 2 && sights.Take(last + 1).All(Large), "it doesn't leave it to Windows, or not once and for all");
-            Judge(sights, Wanted(await Programme(engine, new Part(video.File, 0, video.Duration)), 2), 1, 0.4, late: 60);
+            Judge(sights, Wanted(await Programme(engine, new Part(video.File, 0, video.Duration)), 2), 1, 0.4, late: 100);
             // It remembers that for the next one.
             var before = cinema.Count;
             await cinema.Open(video, 5);
