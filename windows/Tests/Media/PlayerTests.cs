@@ -261,6 +261,10 @@ internal static class PlayerTests
     private static async Task Costs(Engine engine)
     {
         using var gpu = new Gpu();
+        var about = gpu.About();
+        Check.Note($"{gpu.Name} (maker {about.VendorId:x}, kind {about.DeviceId:x}) counts as {(gpu.Real ? "a" : "no")} graphics chip");
+        // Its name is the same in every language. In the app, this decides who enlarges the pictures.
+        Check.That(gpu.Real != (gpu.Name == "Microsoft Basic Render Driver"), "Windows' stand-in isn't recognised");
         foreach (var name in new[] { "x264.mp4", "big.mp4" })
         {
             var video = await Film(engine, name);
@@ -298,7 +302,7 @@ internal static class PlayerTests
     private static void Load(Engine engine, MediaInfo video, bool real)
     {
         const int width = 1920, height = 1080;
-        using var cinema = new Cinema(engine, width, height, software => new(software) { Real = real });
+        using var cinema = new Cinema(engine, width, height, software => real ? new Gpu(software) { Real = true } : new Gpu(software));
         cinema.Open(video, 2).GetAwaiter().GetResult();
         using var window = new Display(cinema.Player.SwapChain, width, height);
         window.Rest(500);

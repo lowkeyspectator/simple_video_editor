@@ -26,8 +26,9 @@ internal sealed unsafe class Gpu : IDisposable
         Mf.Start();
         const D3D11_CREATE_DEVICE_FLAG colours = D3D11_CREATE_DEVICE_FLAG.D3D11_CREATE_DEVICE_BGRA_SUPPORT, video = D3D11_CREATE_DEVICE_FLAG.D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
         var made = software ? null : Create(D3D_DRIVER_TYPE.D3D_DRIVER_TYPE_HARDWARE, colours | video) ?? Create(D3D_DRIVER_TYPE.D3D_DRIVER_TYPE_HARDWARE, colours);
-        Real = made is not null;
         (Device, Context) = made ?? Create(D3D_DRIVER_TYPE.D3D_DRIVER_TYPE_WARP, colours) ?? throw new EditorException("Windows can't draw pictures on this PC. Installing its updates may help.");
+        // Without a working driver, Windows passes its stand-in off as the graphics chip.
+        Real = made is not null && About() is not { VendorId: 0x1414, DeviceId: 0x8C };
         // Windows' decoders use the same device from their own threads.
         gate = Context.As<ID3D11Multithread>()!;
         gate.Ptr->SetMultithreadProtected(true);
@@ -65,17 +66,16 @@ internal sealed unsafe class Gpu : IDisposable
     /// <summary>Starts everything that was asked for. Some encoders take a picture as it is now, finished or not.</summary>
     public void Flush() => Context.Ptr->Flush();
 
-    public string Name
+    public string Name => About().Description.ToString();
+
+    /// <summary>What it says about itself.</summary>
+    internal DXGI_ADAPTER_DESC About()
     {
-        get
-        {
-            using var device = Device.As<IDXGIDevice>();
-            if (device is null) return "";
-            IDXGIAdapter* found;
-            device.Ptr->GetAdapter(&found);
-            using var adapter = new Com<IDXGIAdapter>(found);
-            return found->GetDesc().Description.ToString();
-        }
+        using var device = Device.As<IDXGIDevice>()!;
+        IDXGIAdapter* found;
+        device.Ptr->GetAdapter(&found);
+        using var adapter = new Com<IDXGIAdapter>(found);
+        return found->GetDesc();
     }
 
     // MARK: Making things
