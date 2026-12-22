@@ -146,6 +146,8 @@ internal sealed unsafe class PictureReader : IDisposable
     // MARK: For playing, where nothing may keep the picture that is due waiting
 
     public Decoded? Now => now;
+    /// <summary>The one after it, if it was decoded already.</summary>
+    public Decoded? Next => next;
 
     /// <summary>Moves on to the picture that was decoded ahead, if its time has come. Otherwise the current one stays.</summary>
     public Decoded? Follow(double time)
