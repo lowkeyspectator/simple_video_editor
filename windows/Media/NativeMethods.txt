@@ -104,3 +104,5 @@ AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY
 CoCreateInstance
 AvSetMmThreadCharacteristics
 AvRevertMmThreadCharacteristics
+CoInitializeEx
+CoUninitialize

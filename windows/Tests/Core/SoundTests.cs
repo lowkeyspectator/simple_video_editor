@@ -46,6 +46,48 @@ public class SoundTests
     }
 
     [Theory]
+    [InlineData(48000, 2, 4, true)]
+    [InlineData(44100, 2, 4, true)]
+    [InlineData(96000, 6, 4, true)]
+    [InlineData(192000, 8, 4, true)]
+    [InlineData(44100, 1, 2, false)]
+    [InlineData(48000, 2, 3, false)]
+    [InlineData(88200, 4, 4, false)]
+    public void FitsSoundToADevice(int rate, int channels, int bytes, bool real)
+    {
+        var sound = Tone(1000, 48000, 2, 2);
+        for (var i = 1; i < sound.Length; i += 2) sound[i] = 0.25f * (float)Math.Sin(2 * Math.PI * 300 * (i / 2) / 48000);
+        var fitting = new Fitting(rate, channels, bytes, real);
+        // It may have played something else before.
+        fitting.Take(Tone(5000, 48000, 0.1, 2));
+        fitting.Restart();
+        var result = new List<byte>();
+        for (int at = 0, n = 0, i = 0; at < sound.Length; at += n, i++)
+        {
+            n = Math.Min(sound.Length - at, (240 + i * 377 % 1700) * 2);
+            var block = new byte[fitting.Take(sound.AsSpan(at, n)) * channels * bytes];
+            block.AsSpan().Fill(0x55);
+            fitting.Write(block);
+            result.AddRange(block);
+        }
+        var data = result.ToArray();
+        var frames = data.Length / channels / bytes;
+        Assert.InRange(frames, 2 * rate - rate / 1000, 2 * rate);
+        for (var i = rate / 100; i < frames - rate / 100; i++)
+        {
+            double left = 0.5 * Math.Sin(2 * Math.PI * 1000 * i / rate), right = 0.25 * Math.Sin(2 * Math.PI * 300 * i / rate);
+            for (var c = 0; c < channels; c++)
+            {
+                var sample = data.AsSpan((i * channels + c) * bytes, bytes);
+                var whole = 0;
+                for (var b = 0; b < bytes; b++) whole |= sample[b] << 8 * (4 - bytes + b);
+                var value = real ? BitConverter.ToSingle(sample) : whole / 2147483648.0;
+                Assert.InRange(value - (channels == 1 ? (left + right) / 2 : c switch { 0 => left, 1 => right, _ => 0 }), -0.004, 0.004);
+            }
+        }
+    }
+
+    [Theory]
     [InlineData(44100, 1)]
     [InlineData(44100, 2)]
     [InlineData(32000, 2)]
