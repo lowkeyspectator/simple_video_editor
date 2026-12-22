@@ -4,7 +4,6 @@ param($From, [ValidateSet('install', 'open', 'update', 'remove')] $Part)
 $ErrorActionPreference = 'Stop'
 . $PSScriptRoot\desk.ps1
 [Desk]::Limit(150)
-[Desk]::Guard('simple_video_editor')
 $failed = 0
 function Check($what, $so) { if ($so) { "ok      $what" } else { "FAILED  $what"; $script:failed++ } }
 
@@ -18,6 +17,7 @@ $listed = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{C16E2285-1
 $own = "$env:LOCALAPPDATA\simple_video_editor"
 $highlights = "$([Environment]::GetFolderPath('MyVideos'))\simple_video_editor"
 function App { Get-Process simple_video_editor -ErrorAction Ignore | Where-Object MainWindowHandle -NE 0 }
+
 function Open-Setup {
     Start-Process $setup.FullName
     $window = Wait-For { [Desk]::Windows() | Where-Object Kind -EQ TWizardForm } 40
@@ -74,6 +74,10 @@ if ($Part -eq 'open') {
 }
 
 if ($Part -eq 'update') {
+    # In the middle of playing. An earlier version of the app took GitHub's whole Arm machine down here.
+    Start-Process $exe "`"$((Get-Item 'windows\App\Tour\videos\Sunset*.mp4').FullName)`""
+    Check 'it plays a longer video' (Wait-For { (App).MainWindowTitle -like 'Sunset*' } 15)
+    Start-Sleep 2
     $running = App
     $again = Start-Process $setup.FullName '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=again.log' -Wait -PassThru
     Check "installing again works (code $($again.ExitCode))" ($again.ExitCode -eq 0 -and (Test-Path $exe))

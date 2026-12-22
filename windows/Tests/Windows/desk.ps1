@@ -169,38 +169,6 @@ public static class Desk
         After(seconds + 10, () => { });
     }
 
-    [StructLayout(LayoutKind.Sequential)] struct Memory { public uint Size, Load; public ulong Total, Free, Pages, FreePages, Virtual, FreeVirtual, Extra; }
-    [DllImport("kernel32")] static extern bool GlobalMemoryStatusEx(ref Memory memory);
-
-    /// <summary>Says what a program takes, and stops it before it brings the whole machine down.</summary>
-    public static void Guard(string name)
-    {
-        System.Diagnostics.Process.GetCurrentProcess().PriorityClass = System.Diagnostics.ProcessPriorityClass.High;
-        new System.Threading.Thread(() =>
-        {
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            double before = 0;
-            for (var busy = 0; ;)
-            {
-                System.Threading.Thread.Sleep(2000);
-                double time = 0, own = 0;
-                var all = System.Diagnostics.Process.GetProcessesByName(name);
-                foreach (var one in all) try { time += one.TotalProcessorTime.TotalSeconds; own += one.PrivateMemorySize64 / 1048576.0; } catch (Exception) { }
-                var share = 100 * Math.Max(0, time - before) / clock.Elapsed.TotalSeconds;
-                before = time;
-                clock.Restart();
-                if (all.Length == 0) continue;
-                var memory = new Memory { Size = 64 };
-                GlobalMemoryStatusEx(ref memory);
-                busy = share > 250 ? busy + 1 : 0;
-                Console.WriteLine($"        [{all.Length} x {name}: {own:0} MB, {share:0} % of a core. Free: {memory.Free >> 20} MB, {memory.FreePages >> 20} MB with the paging file]");
-                if (busy < 15 && memory.Free >> 20 > 1500 && memory.FreePages >> 20 > 1500) continue;
-                Console.WriteLine("        [That is too much, so it is stopped.]");
-                foreach (var one in all) try { one.Kill(); } catch (Exception) { }
-            }
-        }) { IsBackground = true, Priority = System.Threading.ThreadPriority.Highest }.Start();
-    }
-
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr w, string l, uint flags, uint time, out IntPtr result);
 
     public static void Dark(bool on)
