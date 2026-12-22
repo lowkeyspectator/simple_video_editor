@@ -1,0 +1,282 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- One warm action colour on every system: the yellow of the part of the film that is kept. In light mode, small
+         controls with white marks need a darker shade of it. -->
+    <Color x:Key="SystemAccentColor">#FFD130</Color>
+    <Color x:Key="SystemAccentColorLight1">#FFD64A</Color>
+    <Color x:Key="SystemAccentColorLight2">#FFDB63</Color>
+    <Color x:Key="SystemAccentColorLight3">#FFE58F</Color>
+    <Color x:Key="SystemAccentColorDark1">#8A6800</Color>
+    <Color x:Key="SystemAccentColorDark2">#705400</Color>
+    <Color x:Key="SystemAccentColorDark3">#574100</Color>
+
+    <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Default">
+            <SolidColorBrush x:Key="ActionBrush" Color="#FFD130" />
+            <SolidColorBrush x:Key="ActionTextBrush" Color="#000000" />
+            <SolidColorBrush x:Key="AccentButtonBackground" Color="#FFD130" />
+            <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#FFDB5C" />
+            <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#E3B823" />
+            <SolidColorBrush x:Key="AccentButtonForeground" Color="#000000" />
+            <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#000000" />
+            <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#B3000000" />
+            <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="#00FFFFFF" />
+            <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="#00FFFFFF" />
+            <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#00FFFFFF" />
+            <!-- Tinted dark, so white text stays readable over snow or a bright sky. -->
+            <AcrylicBrush x:Key="FloatingBrush" TintColor="#17171A" TintOpacity="0.5" TintLuminosityOpacity="0.78" FallbackColor="#F01C1C1F" />
+            <SolidColorBrush x:Key="FloatingEdgeBrush" Color="#24FFFFFF" />
+            <StaticResource x:Key="FlatHoverBrush" ResourceKey="SubtleFillColorSecondaryBrush" />
+            <StaticResource x:Key="FlatPressedBrush" ResourceKey="SubtleFillColorTertiaryBrush" />
+            <StaticResource x:Key="FlatHoverTextBrush" ResourceKey="TextFillColorPrimaryBrush" />
+            <SolidColorBrush x:Key="RailTrackBrush" Color="#4DFFFFFF" />
+            <SolidColorBrush x:Key="RailFillBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="RailUsedBrush" Color="#4CD07D" />
+            <SolidColorBrush x:Key="RailShadeBrush" Color="#A6000000" />
+            <SolidColorBrush x:Key="CaptionBrush" Color="#FFFFFF" />
+            <LinearGradientBrush x:Key="CaptionShadeBrush" StartPoint="0,0" EndPoint="0,1">
+                <GradientStop Offset="0.25" Color="#00000000" />
+                <GradientStop Offset="0.62" Color="#4D000000" />
+                <GradientStop Offset="1" Color="#D9000000" />
+            </LinearGradientBrush>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+            <SolidColorBrush x:Key="ActionBrush" Color="#FFD130" />
+            <SolidColorBrush x:Key="ActionTextBrush" Color="#000000" />
+            <SolidColorBrush x:Key="AccentButtonBackground" Color="#FFD130" />
+            <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#FFDB5C" />
+            <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#E3B823" />
+            <SolidColorBrush x:Key="AccentButtonForeground" Color="#000000" />
+            <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#000000" />
+            <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#B3000000" />
+            <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="#1F000000" />
+            <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="#1F000000" />
+            <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#1F000000" />
+            <!-- Only ever used in parts that are always dark. -->
+            <AcrylicBrush x:Key="FloatingBrush" TintColor="#17171A" TintOpacity="0.5" TintLuminosityOpacity="0.78" FallbackColor="#F01C1C1F" />
+            <SolidColorBrush x:Key="FloatingEdgeBrush" Color="#24FFFFFF" />
+            <StaticResource x:Key="FlatHoverBrush" ResourceKey="SubtleFillColorSecondaryBrush" />
+            <StaticResource x:Key="FlatPressedBrush" ResourceKey="SubtleFillColorTertiaryBrush" />
+            <StaticResource x:Key="FlatHoverTextBrush" ResourceKey="TextFillColorPrimaryBrush" />
+            <SolidColorBrush x:Key="RailTrackBrush" Color="#4DFFFFFF" />
+            <SolidColorBrush x:Key="RailFillBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="RailUsedBrush" Color="#4CD07D" />
+            <SolidColorBrush x:Key="RailShadeBrush" Color="#A6000000" />
+            <SolidColorBrush x:Key="CaptionBrush" Color="#FFFFFF" />
+            <LinearGradientBrush x:Key="CaptionShadeBrush" StartPoint="0,0" EndPoint="0,1">
+                <GradientStop Offset="0.25" Color="#00000000" />
+                <GradientStop Offset="0.62" Color="#4D000000" />
+                <GradientStop Offset="1" Color="#D9000000" />
+            </LinearGradientBrush>
+        </ResourceDictionary>
+        <!-- The person's own few colours, without see-through surfaces or pictures behind text. -->
+        <ResourceDictionary x:Key="HighContrast">
+            <SolidColorBrush x:Key="ActionBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="ActionTextBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="FloatingBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="FloatingEdgeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="FlatHoverBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="FlatPressedBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="FlatHoverTextBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="RailTrackBrush" Color="{ThemeResource SystemColorGrayTextColor}" />
+            <SolidColorBrush x:Key="RailFillBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="RailUsedBrush" Color="{ThemeResource SystemColorHotlightColor}" />
+            <SolidColorBrush x:Key="RailShadeBrush" Color="#CC000000" />
+            <SolidColorBrush x:Key="CaptionBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="CaptionShadeBrush" Color="{ThemeResource SystemColorWindowColor}" Opacity="0.85" />
+        </ResourceDictionary>
+    </ResourceDictionary.ThemeDictionaries>
+
+    <!-- A dark surface that floats over the picture. -->
+    <Style x:Key="FloatingStyle" TargetType="Grid">
+        <Setter Property="Background" Value="{ThemeResource FloatingBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource FloatingEdgeBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="12" />
+        <Setter Property="Translation" Value="0,0,32" />
+    </Style>
+
+    <!-- A panel over the library or the picture, in the colours of what is below it. -->
+    <Style x:Key="PanelStyle" TargetType="Grid">
+        <Setter Property="Background" Value="{ThemeResource AcrylicInAppFillColorDefaultBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource SurfaceStrokeColorFlyoutBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="12" />
+        <Setter Property="Translation" Value="0,0,32" />
+    </Style>
+
+    <Style x:Key="ActionButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
+        <Setter Property="MinHeight" Value="40" />
+        <Setter Property="Padding" Value="16,4" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+
+    <!-- A button without a frame until the pointer is on it. -->
+    <ControlTemplate x:Key="FlatTemplate" TargetType="ButtonBase">
+        <Grid x:Name="Face" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}">
+            <Grid.BackgroundTransition>
+                <BrushTransition Duration="0:0:0.083" />
+            </Grid.BackgroundTransition>
+            <VisualStateManager.VisualStateGroups>
+                <VisualStateGroup x:Name="CommonStates">
+                    <VisualState x:Name="Normal" />
+                    <VisualState x:Name="PointerOver">
+                        <VisualState.Setters>
+                            <Setter Target="Face.Background" Value="{ThemeResource FlatHoverBrush}" />
+                            <Setter Target="Words.Foreground" Value="{ThemeResource FlatHoverTextBrush}" />
+                        </VisualState.Setters>
+                    </VisualState>
+                    <VisualState x:Name="Pressed">
+                        <VisualState.Setters>
+                            <Setter Target="Face.Background" Value="{ThemeResource FlatPressedBrush}" />
+                            <Setter Target="Words.Foreground" Value="{ThemeResource FlatHoverTextBrush}" />
+                            <Setter Target="Words.Opacity" Value="0.8" />
+                        </VisualState.Setters>
+                    </VisualState>
+                    <VisualState x:Name="Disabled">
+                        <VisualState.Setters>
+                            <Setter Target="Words.Foreground" Value="{ThemeResource TextFillColorDisabledBrush}" />
+                        </VisualState.Setters>
+                    </VisualState>
+                </VisualStateGroup>
+            </VisualStateManager.VisualStateGroups>
+            <ContentPresenter
+                x:Name="Words"
+                Padding="{TemplateBinding Padding}"
+                HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                Content="{TemplateBinding Content}"
+                ContentTransitions="{TemplateBinding ContentTransitions}"
+                Foreground="{TemplateBinding Foreground}" />
+        </Grid>
+    </ControlTemplate>
+    <Style x:Key="FlatBaseStyle" TargetType="ButtonBase">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+        <Setter Property="MinHeight" Value="36" />
+        <Setter Property="MinWidth" Value="36" />
+        <Setter Property="Padding" Value="10,0" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="UseSystemFocusVisuals" Value="{StaticResource UseSystemFocusVisuals}" />
+        <Setter Property="AllowFocusOnInteraction" Value="False" />
+        <Setter Property="Template" Value="{StaticResource FlatTemplate}" />
+    </Style>
+    <Style x:Key="FlatButtonStyle" TargetType="Button" BasedOn="{StaticResource FlatBaseStyle}" />
+    <Style x:Key="FlatRepeatButtonStyle" TargetType="RepeatButton" BasedOn="{StaticResource FlatBaseStyle}">
+        <Setter Property="CornerRadius" Value="24" />
+        <Setter Property="Padding" Value="0" />
+    </Style>
+
+    <!-- A picture that can be clicked: it fills the whole button. -->
+    <Style x:Key="PictureButtonStyle" TargetType="Button">
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="VerticalAlignment" Value="Stretch" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="FocusVisualMargin" Value="-3" />
+        <Setter Property="UseSystemFocusVisuals" Value="{StaticResource UseSystemFocusVisuals}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <ContentPresenter
+                        HorizontalContentAlignment="Stretch"
+                        VerticalContentAlignment="Stretch"
+                        Content="{TemplateBinding Content}"
+                        CornerRadius="{TemplateBinding CornerRadius}" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- One of a few choices that are all in view. The chosen one is yellow. -->
+    <Style x:Key="TileStyle" TargetType="RadioButton">
+        <Setter Property="Background" Value="{ThemeResource ControlFillColorDefaultBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource ControlStrokeColorDefaultBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Padding" Value="12,10" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="VerticalAlignment" Value="Stretch" />
+        <Setter Property="UseSystemFocusVisuals" Value="{StaticResource UseSystemFocusVisuals}" />
+        <Setter Property="FocusVisualMargin" Value="-3" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Grid x:Name="Face" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
+                        <Grid.BackgroundTransition>
+                            <BrushTransition Duration="0:0:0.12" />
+                        </Grid.BackgroundTransition>
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="Over.Opacity" Value="1" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="Words.Opacity" Value="0.8" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled" />
+                            </VisualStateGroup>
+                            <VisualStateGroup x:Name="CheckStates">
+                                <VisualState x:Name="Checked">
+                                    <VisualState.Setters>
+                                        <Setter Target="Face.Background" Value="{ThemeResource ActionBrush}" />
+                                        <Setter Target="Face.BorderBrush" Value="{ThemeResource ActionBrush}" />
+                                        <Setter Target="Words.Foreground" Value="{ThemeResource ActionTextBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Unchecked" />
+                                <VisualState x:Name="Indeterminate" />
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Border x:Name="Over" Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="7" Opacity="0" />
+                        <ContentPresenter
+                            x:Name="Words"
+                            Padding="{TemplateBinding Padding}"
+                            HorizontalContentAlignment="Stretch"
+                            VerticalContentAlignment="Center"
+                            Content="{TemplateBinding Content}"
+                            Foreground="{TemplateBinding Foreground}" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- For shapes made in code: a style follows the theme, a brush that was looked up once doesn't. -->
+    <Style x:Key="RailTrackStyle" TargetType="Shape"><Setter Property="Fill" Value="{ThemeResource RailTrackBrush}" /></Style>
+    <Style x:Key="RailFillStyle" TargetType="Shape"><Setter Property="Fill" Value="{ThemeResource RailFillBrush}" /></Style>
+    <Style x:Key="RailUsedStyle" TargetType="Shape"><Setter Property="Fill" Value="{ThemeResource RailUsedBrush}" /></Style>
+    <Style x:Key="RailShadeStyle" TargetType="Shape"><Setter Property="Fill" Value="{ThemeResource RailShadeBrush}" /></Style>
+    <Style x:Key="OutlineStyle" TargetType="Shape"><Setter Property="Stroke" Value="{ThemeResource TextFillColorPrimaryBrush}" /></Style>
+    <Style x:Key="OutlineChosenStyle" TargetType="Shape"><Setter Property="Stroke" Value="{ThemeResource ActionTextBrush}" /></Style>
+    <Style x:Key="ActionStyle" TargetType="Shape"><Setter Property="Fill" Value="{ThemeResource ActionBrush}" /></Style>
+    <Style x:Key="TrimMarkStyle" TargetType="Shape"><Setter Property="Fill" Value="{ThemeResource ActionTextBrush}" /></Style>
+    <Style x:Key="TrimHandleStyle" TargetType="Grid"><Setter Property="Background" Value="{ThemeResource ActionBrush}" /></Style>
+
+    <Style x:Key="KeyCapStyle" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource ControlFillColorDefaultBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource ControlStrokeColorDefaultBrush}" />
+        <Setter Property="BorderThickness" Value="1,1,1,2" />
+        <Setter Property="CornerRadius" Value="4" />
+        <Setter Property="Padding" Value="7,2,7,3" />
+        <Setter Property="MinWidth" Value="26" />
+    </Style>
+
+    <!-- An icon in front of words, as wide as it needs to be. -->
+    <Style x:Key="IconWordsStyle" TargetType="StackPanel">
+        <Setter Property="Orientation" Value="Horizontal" />
+        <Setter Property="Spacing" Value="8" />
+    </Style>
+</ResourceDictionary>

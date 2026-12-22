@@ -1,0 +1,156 @@
+using Microsoft.UI.Composition.SystemBackdrops;
+using Microsoft.UI.Input;
+using Microsoft.UI.Windowing;
+using Windows.Graphics;
+
+namespace SimpleVideoEditor.Views;
+
+/// <summary>The window itself: its place on the screen, its title bar, full screen, and closing.</summary>
+public sealed partial class MainWindow : Window
+{
+    public MainView View { get; }
+    public nint Handle { get; }
+    private readonly InputNonClientPointerSource edge;
+    private double Scale => Native.GetDpiForWindow(Handle) / 96.0;
+
+    public MainWindow()
+    {
+        Handle = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        edge = InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
+        Title = "simple_video_editor";
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "icon.ico"));
+        ExtendsContentIntoTitleBar = true;
+        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+        View = new(this);
+        Content = View;
+        SetTitleBar(View.DragArea);
+        if (MicaController.IsSupported()) SystemBackdrop = new MicaBackdrop();
+        else View.Solid();
+
+        Place();
+        View.LayoutUpdated += (_, _) => KeepButtonsClickable();
+        View.ActualThemeChanged += (_, _) => ColourButtons();
+        AppWindow.Changed += (_, e) => Moved(e);
+        AppWindow.Closing += async (_, e) =>
+        {
+            Remember();
+            if (!App.Editor.Unfinished && !App.Editor.Exporting) return;
+            e.Cancel = true;
+            if (asking) return;
+            asking = true;
+            if (await View.MayCloseAsync()) Close();
+            asking = false;
+        };
+        Closed += (_, _) =>
+        {
+            App.Editor.Dispose();
+            App.Player.Dispose();
+            App.Engine.Dispose();
+        };
+    }
+
+    private bool asking;
+
+    // MARK: Where it is
+
+    private RectInt32 normal;       // where it was before it filled the screen
+
+    private void Place()
+    {
+        var saved = App.Settings.Current.Window;
+        if (saved is [var x, var y, var w, var h, ..] && w > 200 && h > 200
+            && DisplayArea.GetFromRect(new(x, y, w, h), DisplayAreaFallback.None) is not null) AppWindow.MoveAndResize(new(x, y, w, h));
+        else
+        {
+            var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+            var k = Scale;
+            int width = (int)Math.Min(1280 * k, area.Width * 0.94), height = (int)Math.Min(860 * k, area.Height * 0.94);
+            AppWindow.MoveAndResize(new(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height));
+        }
+        normal = new(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);
+        LimitSize();
+        if (saved is [_, _, _, _, 1] && AppWindow.Presenter is OverlappedPresenter p) p.Maximize();
+    }
+
+    /// <summary>Small enough for a third of the screen, but no button is ever cut off.</summary>
+    private void LimitSize()
+    {
+        if (AppWindow.Presenter is not OverlappedPresenter p) return;
+        p.PreferredMinimumWidth = (int)(560 * Scale);
+        p.PreferredMinimumHeight = (int)(440 * Scale);
+    }
+
+    private void Moved(AppWindowChangedEventArgs e)
+    {
+        if (e.DidPresenterChange)
+        {
+            SetTitleBar(Full ? null : View.DragArea);
+            View.FullChanged(Full);
+        }
+        if ((e.DidSizeChange || e.DidPositionChange) && AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Restored })
+            normal = new(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);
+        if (e.DidSizeChange) LimitSize();       // also when it moved to a screen with another scale
+    }
+
+    private void Remember()
+    {
+        var wide = AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized };
+        App.Settings.Change(p => p with { Window = [normal.X, normal.Y, normal.Width, normal.Height, wide ? 1 : 0] });
+    }
+
+    public bool Full => AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
+    public void ToggleFull() => AppWindow.SetPresenter(Full ? AppWindowPresenterKind.Overlapped : AppWindowPresenterKind.FullScreen);
+
+    // MARK: The title bar
+
+    /// <summary>Room for the minimise, maximise and close buttons.</summary>
+    public double ButtonsWidth => Full ? 0 : AppWindow.TitleBar.RightInset / Scale;
+
+    private RectInt32[] holes = [];
+
+    /// <summary>The top of the window drags it around, except where our own buttons are.</summary>
+    private void KeepButtonsClickable()
+    {
+        var k = View.XamlRoot?.RasterizationScale ?? 1;
+        var next = View.InTitleBar.Where(b => b.ActualWidth > 0 && b.IsLoaded && Shown(b)).Select(b =>
+        {
+            var r = b.TransformToVisual(null).TransformBounds(new(0, 0, b.ActualWidth, b.ActualHeight));
+            return new RectInt32((int)(r.X * k), (int)(r.Y * k), (int)Math.Ceiling(r.Width * k), (int)Math.Ceiling(r.Height * k));
+        }).ToArray();
+        if (next.SequenceEqual(holes)) return;
+        holes = next;
+        edge.SetRegionRects(NonClientRegionKind.Passthrough, next);
+    }
+
+    private static bool Shown(DependencyObject e)
+    {
+        for (; e is not null; e = VisualTreeHelper.GetParent(e)) if (e is UIElement { Visibility: Visibility.Collapsed }) return false;
+        return true;
+    }
+
+    private bool overVideo, faded;
+
+    /// <summary>White buttons on a video, and none while it plays undisturbed.</summary>
+    public void DressButtons(bool overVideo, bool faded)
+    {
+        if ((overVideo, faded) == (this.overVideo, this.faded)) return;
+        (this.overVideo, this.faded) = (overVideo, faded);
+        ColourButtons();
+    }
+
+    private void ColourButtons()
+    {
+        var bar = AppWindow.TitleBar;
+        bar.PreferredTheme = overVideo ? TitleBarTheme.Dark : TitleBarTheme.UseDefaultAppMode;
+        if (Look.HighContrast && !faded) { bar.ButtonForegroundColor = bar.ButtonInactiveForegroundColor = null; return; }
+        var dark = overVideo || View.ActualTheme == ElementTheme.Dark;
+        byte tone = dark ? (byte)255 : (byte)0;
+        bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Windows.UI.Color.FromArgb(0, 0, 0, 0);
+        bar.ButtonForegroundColor = Windows.UI.Color.FromArgb(faded ? (byte)0 : (byte)255, tone, tone, tone);
+        bar.ButtonInactiveForegroundColor = Windows.UI.Color.FromArgb(faded ? (byte)0 : (byte)140, tone, tone, tone);
+        bar.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(24, tone, tone, tone);
+        bar.ButtonHoverForegroundColor = Windows.UI.Color.FromArgb(255, tone, tone, tone);
+        bar.ButtonPressedBackgroundColor = Windows.UI.Color.FromArgb(16, tone, tone, tone);
+        bar.ButtonPressedForegroundColor = Windows.UI.Color.FromArgb(200, tone, tone, tone);
+    }
+}

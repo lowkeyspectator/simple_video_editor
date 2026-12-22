@@ -1,0 +1,76 @@
+<ContentDialog
+    x:Class="SimpleVideoEditor.Views.ExportDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    CloseButtonClick="Stops" PreviewKeyDown="KeyPressed" PrimaryButtonClick="Goes"
+    Style="{ThemeResource DefaultContentDialogStyle}">
+    <ContentDialog.Resources>
+        <x:Double x:Key="ContentDialogMaxWidth">620</x:Double>
+    </ContentDialog.Resources>
+    <Grid x:Name="Body" Width="524">
+        <StackPanel x:Name="Options" Spacing="16">
+            <TextBlock x:Name="Summary" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Typography.NumeralAlignment="Tabular" />
+            <Grid x:Name="Sizes" AutomationProperties.Name="Quality" ColumnSpacing="8" RowSpacing="8" />
+            <StackPanel x:Name="Converting" Spacing="16">
+                <Grid x:Name="Shapes" AutomationProperties.Name="Shape" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition />
+                        <ColumnDefinition />
+                        <ColumnDefinition />
+                        <ColumnDefinition />
+                        <ColumnDefinition />
+                    </Grid.ColumnDefinitions>
+                </Grid>
+                <Grid x:Name="Crop">
+                    <TextBlock Text="Crop to fill the picture" VerticalAlignment="Center" />
+                    <ToggleSwitch x:Name="Fill" MinWidth="0" HorizontalAlignment="Right" AutomationProperties.Name="Crop to fill the picture" OffContent="" OnContent="" Toggled="Chosen" />
+                </Grid>
+                <Grid>
+                    <TextBlock Text="Frame rate" VerticalAlignment="Center" />
+                    <ComboBox x:Name="Rate" MinWidth="190" HorizontalAlignment="Right" AutomationProperties.Name="Frame rate" SelectionChanged="Chosen" />
+                </Grid>
+                <Grid x:Name="Small">
+                    <TextBlock Text="Smaller file" VerticalAlignment="Center" />
+                    <ToggleSwitch x:Name="Smaller" MinWidth="0" HorizontalAlignment="Right" AutomationProperties.Name="Smaller file" OffContent="" OnContent="" Toggled="Chosen" />
+                </Grid>
+            </StackPanel>
+            <TextBlock x:Name="Note" MinHeight="40" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{ThemeResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
+        </StackPanel>
+
+        <StackPanel x:Name="Running" Padding="0,16,0,8" HorizontalAlignment="Center" Spacing="16" Visibility="Collapsed">
+            <Grid>
+                <ProgressRing x:Name="Ring" Width="136" Height="136" AutomationProperties.Name="Export progress" IsIndeterminate="False" Maximum="1" />
+                <TextBlock x:Name="Percent" HorizontalAlignment="Center" AutomationProperties.AccessibilityView="Raw" Style="{ThemeResource TitleTextBlockStyle}" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" />
+            </Grid>
+            <TextBlock x:Name="Into" MaxWidth="440" HorizontalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextAlignment="Center" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+
+        <StackPanel x:Name="Done" Padding="0,8,0,8" HorizontalAlignment="Center" Spacing="16" Visibility="Collapsed">
+            <Grid x:Name="Check" Width="72" Height="72" AutomationProperties.AccessibilityView="Raw">
+                <Ellipse Fill="{ThemeResource ActionBrush}" />
+                <FontIcon FontSize="34" Foreground="{ThemeResource ActionTextBrush}" Glyph="&#xE73E;" />
+            </Grid>
+            <TextBlock x:Name="Result" MaxWidth="460" HorizontalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextAlignment="Center" TextWrapping="Wrap" />
+            <StackPanel HorizontalAlignment="Center" Orientation="Horizontal" Spacing="8">
+                <Button Click="Plays">
+                    <StackPanel Style="{StaticResource IconWordsStyle}">
+                        <FontIcon FontSize="14" Glyph="&#xE768;" />
+                        <TextBlock Text="Play" />
+                    </StackPanel>
+                </Button>
+                <Button Click="Shares">
+                    <StackPanel Style="{StaticResource IconWordsStyle}">
+                        <FontIcon FontSize="14" Glyph="&#xE72D;" />
+                        <TextBlock Text="Share…" />
+                    </StackPanel>
+                </Button>
+                <Button Click="Finds">
+                    <StackPanel Style="{StaticResource IconWordsStyle}">
+                        <FontIcon FontSize="14" Glyph="&#xE838;" />
+                        <TextBlock Text="Show in File Explorer" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+        </StackPanel>
+    </Grid>
+</ContentDialog>

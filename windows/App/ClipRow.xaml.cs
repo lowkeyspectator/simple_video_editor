@@ -1,0 +1,83 @@
+namespace SimpleVideoEditor.Views;
+
+/// <summary>One clip in the list. A click opens it for trimming, dragging moves it.</summary>
+public sealed partial class ClipRow : UserControl
+{
+    private readonly Editor editor = App.Editor;
+    private Guid id;
+    private bool near;
+
+    public ClipRow() => InitializeComponent();
+
+    private Shot? Shot => editor.Shots.FirstOrDefault(s => s.Id == id);
+    private int Index => editor.Shots.TakeWhile(s => s.Id != id).Count();
+
+    public void Show(Guid clip)
+    {
+        id = clip;
+        Update();
+    }
+
+    /// <summary>What Narrator says for the whole row.</summary>
+    public string Description { get; private set; } = "";
+
+    public void Update()
+    {
+        if (Shot is not { } shot) return;
+        var active = editor.Showing.Screen == Screen.Reel && editor.PlayingShot == Index;
+        var found = editor.Located.TryGetValue(id, out var footage);
+        var missing = !found && !editor.Looking;
+
+        Heading.Text = $"Clip {Index + 1}";
+        var parts = new List<string> { missing ? "Missing" : $"{shot.Duration:0.0} s" };
+        if (shot.Pace != 1) parts.Add(Look.Rate(shot.Pace));
+        if (shot.Loudness == 0) parts.Add("Muted"); else if (shot.Loudness < 1) parts.Add(Look.Percent(shot.Loudness));
+        Details.Text = string.Join("  ·  ", parts);
+
+        Art.Visibility = Look.Unless(missing);
+        Lost.Visibility = Search.Visibility = Look.When(missing);
+        if (found) Art.Show(new(footage.File, Math.Max(0, shot.Start - footage.Offset + Math.Min(4, shot.Length / 2)), 240, Math.Min(1, shot.Length / 3)));
+
+        Mark.Glyph = active ? "\uE767" : "\uE76F";
+        Mark.Visibility = Look.When(!missing && (active || near));
+        Mark.Opacity = active ? 1 : 0.6;
+        Face.Style = (Style)Resources[active ? "Playing" : "Resting"];
+        foreach (var words in (TextBlock[])[Heading, Details]) words.Style = (Style)Resources[(words == Heading ? "Heading" : "Details") + (active ? "Playing" : "Resting")];
+        Mark.Style = (Style)Resources[active ? "MarkPlaying" : "MarkResting"];
+
+        Description = $"Clip {Index + 1} of {editor.Shots.Count}, {shot.Title}, {string.Join(", ", parts)}{(active ? ", playing now" : "")}";
+        ToolTipService.SetToolTip(Face, $"{shot.Title}\nClick to trim. Drag to reorder.");
+    }
+
+    private void Entered(object sender, PointerRoutedEventArgs e) { near = true; Update(); }
+    private void Exited(object sender, PointerRoutedEventArgs e) { near = false; Update(); }
+    private void Finds(object sender, RoutedEventArgs e) => _ = App.Window.View.FindVideoAsync(id);
+
+    private void Menu(object sender, object e)
+    {
+        var items = ((MenuFlyout)sender).Items;
+        items.Clear();
+        if (Shot is not { } shot) return;
+        int i = Index, last = editor.Shots.Count - 1;
+        if (Lost.Visibility == Visibility.Visible)
+        {
+            items.Add(Menus.Item("Find the video…", "\uE721", () => _ = App.Window.View.FindVideoAsync(id)));
+            items.Add(new MenuFlyoutSeparator());
+        }
+        else
+        {
+            items.Add(Menus.Item("Trim clip", "\uE8C6", () => editor.Show(Showing.Trim(id)), "Enter"));
+            items.Add(Menus.Item("Play all from here", "\uE768", () => editor.Show(Showing.Reel, editor.Shots.Take(i).Sum(s => s.Duration), play: true)));
+            items.Add(Menus.Item("Duplicate", "\uE8C8", () => editor.Duplicate(id)));
+            items.Add(new MenuFlyoutSeparator());
+            Menus.AddClipChoices(items, shot);
+            items.Add(new MenuFlyoutSeparator());
+        }
+        items.Add(Menus.Item("Move to start", null, () => editor.Move(id, 0), enabled: i > 0));
+        items.Add(Menus.Item("Move earlier", null, () => editor.Move(id, i - 1), "Alt+Up", i > 0));
+        items.Add(Menus.Item("Move later", null, () => editor.Move(id, i + 1), "Alt+Down", i < last));
+        items.Add(Menus.Item("Move to end", null, () => editor.Move(id, last), enabled: i < last));
+        items.Add(new MenuFlyoutSeparator());
+        items.Add(Menus.Item("Remove", "\uE74D", () => editor.Remove(id), "Delete"));
+    }
+}

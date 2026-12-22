@@ -1,0 +1,77 @@
+<UserControl
+    x:Class="SimpleVideoEditor.Views.MainView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:views="using:SimpleVideoEditor.Views"
+    IsTabStop="True" UseSystemFocusVisuals="False">
+    <Grid
+        x:Name="Root" AllowDrop="True" Background="Transparent"
+        DragEnter="FilesOver" DragOver="FilesOver" DragLeave="FilesGone" Drop="FilesDropped"
+        PreviewKeyDown="KeyPressed" CharacterReceived="LetterTyped">
+
+        <Border x:Name="Drag" Height="48" VerticalAlignment="Top" Background="Transparent" />
+
+        <views:LibraryView x:Name="Library" />
+
+        <!-- The library's part of the title bar. A video brings its own. -->
+        <Grid x:Name="Bar" Height="48" Padding="16,0,0,0" VerticalAlignment="Top" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Grid Width="18" Height="18" AutomationProperties.AccessibilityView="Raw">
+                    <Rectangle RadiusX="4" RadiusY="4">
+                        <Rectangle.Fill>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                <GradientStop Color="#3D3D45" />
+                                <GradientStop Offset="1" Color="#17171C" />
+                            </LinearGradientBrush>
+                        </Rectangle.Fill>
+                    </Rectangle>
+                    <Ellipse Width="12" Height="12" Fill="#FFD130" />
+                    <Polygon Fill="Black" Points="7.2,6 7.2,12 12.4,9" />
+                </Grid>
+                <TextBlock x:Name="AppName" Style="{ThemeResource CaptionTextBlockStyle}" Text="simple_video_editor" VerticalAlignment="Center" />
+            </StackPanel>
+            <AutoSuggestBox
+                x:Name="SearchBox" Grid.Column="1" Width="320" VerticalAlignment="Center" AutomationProperties.Name="Search videos"
+                PlaceholderText="Search videos" QueryIcon="Find" TextChanged="Searched" Visibility="Collapsed" />
+            <views:Commands x:Name="LibraryCommands" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" />
+        </Grid>
+
+        <!-- The player is only made when the first video opens, which lets the window appear sooner. -->
+        <Grid x:Name="Stage" />
+
+        <!-- A click next to the clips puts them away. -->
+        <Border x:Name="Beside" Background="Transparent" Tapped="PutAway" Visibility="Collapsed" />
+        <views:ClipsPanel x:Name="Clips" Width="340" Margin="0,56,12,12" HorizontalAlignment="Right" Visibility="Collapsed" />
+
+        <Grid x:Name="Message" MinHeight="44" MaxWidth="520" Margin="16,64,16,0" Padding="18,0,8,0" HorizontalAlignment="Center" VerticalAlignment="Top" ColumnSpacing="10" RequestedTheme="Dark" Style="{StaticResource FloatingStyle}" Visibility="Collapsed">
+            <Grid.Shadow>
+                <ThemeShadow />
+            </Grid.Shadow>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="MessageWords" Margin="0,8,8,8" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" />
+            <Button x:Name="MessageTrim" Grid.Column="1" Click="TrimAdded" Content="Trim" Style="{StaticResource FlatButtonStyle}" />
+            <Button x:Name="MessageUndo" Grid.Column="2" Click="UndoIt" Content="Undo" Style="{StaticResource FlatButtonStyle}" />
+        </Grid>
+
+        <Grid x:Name="DropHint" Margin="8" BorderBrush="{ThemeResource ActionBrush}" BorderThickness="3" CornerRadius="12" IsHitTestVisible="False" RequestedTheme="Dark" Visibility="Collapsed">
+            <Grid Padding="24,16" HorizontalAlignment="Center" VerticalAlignment="Center" Style="{StaticResource FloatingStyle}">
+                <Grid.Shadow>
+                    <ThemeShadow />
+                </Grid.Shadow>
+                <StackPanel Style="{StaticResource IconWordsStyle}">
+                    <FontIcon FontSize="20" Foreground="{ThemeResource ActionBrush}" Glyph="&#xE710;" />
+                    <TextBlock Foreground="{ThemeResource TextFillColorPrimaryBrush}" Style="{ThemeResource SubtitleTextBlockStyle}" Text="Add videos to highlights" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+    </Grid>
+</UserControl>

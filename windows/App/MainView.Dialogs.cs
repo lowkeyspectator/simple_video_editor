@@ -1,0 +1,130 @@
+using Microsoft.Windows.Storage.Pickers;
+using Windows.System;
+
+namespace SimpleVideoEditor.Views;
+
+// Questions, choices and messages in windows of their own.
+public sealed partial class MainView
+{
+    private ElementTheme Tone => editor.Showing.Screen == Screen.Library ? ElementTheme.Default : ElementTheme.Dark;
+
+    private Task<ContentDialogResult> AskAsync(string title, object content, string? yes = null, string no = "OK", ContentDialogButton usual = ContentDialogButton.Close) =>
+        dialogs.ShowAsync(new ContentDialog
+        {
+            Title = title, Content = content is string text ? new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap } : content,
+            PrimaryButtonText = yes ?? "", CloseButtonText = no, DefaultButton = usual,
+        }, Tone);
+
+    private bool explaining;
+
+    private async Task ExplainAsync()
+    {
+        if (explaining) return;
+        explaining = true;
+        while (editor.Problem is { } problem)
+        {
+            var answer = problem.Store is null ? await AskAsync("Something went wrong", problem.Text)
+                : await AskAsync("Something is missing", problem.Text, "Open Microsoft Store", "Not now", ContentDialogButton.Primary);
+            if (answer == ContentDialogResult.Primary) _ = Launcher.LaunchUriAsync(new(problem.Store!));
+            if (editor.Problem == problem) editor.Dismiss();
+        }
+        explaining = false;
+    }
+
+    /// <summary>Asks before losing an export, or the only good copy of someone's footage.</summary>
+    public async Task<bool> MayCloseAsync()
+    {
+        while (true)
+        {
+            if (editor.Exporting)
+            {
+                if (await AskAsync("An export is still running", "If you close the app now, the video won't be saved.", "Close anyway", "Keep exporting") != ContentDialogResult.Primary) return false;
+                editor.CancelExport();
+            }
+            if (await editor.FinishAsync(TimeSpan.FromSeconds(editor.Securing ? 1 : 5))) return true;
+            using var done = new CancellationTokenSource();
+            var question = new ContentDialog
+            {
+                Title = "Still copying the footage for your clips",
+                Content = new StackPanel
+                {
+                    Spacing = 16,
+                    Children =
+                    {
+                        new TextBlock { Text = "The app closes by itself when this is done. If you close it now, keep the original videos until you have opened it again.", TextWrapping = TextWrapping.Wrap },
+                        new ProgressBar { IsIndeterminate = true },
+                    },
+                },
+                PrimaryButtonText = "Close anyway", CloseButtonText = "Stay",
+            };
+            _ = Watch();
+            var answer = await dialogs.ShowAsync(question, Tone);
+            done.Cancel();
+            if (!editor.Unfinished || answer == ContentDialogResult.Primary) return true;
+            return false;
+
+            async Task Watch()
+            {
+                while (!done.IsCancellationRequested && !await editor.FinishAsync(TimeSpan.FromSeconds(1))) { }
+                if (!done.IsCancellationRequested) dialogs.Close(question);
+            }
+        }
+    }
+
+    // MARK: Choosing files
+
+    public async Task PickFolderAsync()
+    {
+        var picker = new FolderPicker(window.AppWindow.Id) { CommitButtonText = "Use folder", SuggestedStartLocation = PickerLocationId.VideosLibrary, SettingsIdentifier = "folder" };
+        if (await picker.PickSingleFolderAsync() is not { } folder) return;
+        editor.Folder = folder.Path;
+        editor.GoHome();
+    }
+
+    private FileOpenPicker VideoPicker(string button, string purpose)
+    {
+        var picker = new FileOpenPicker(window.AppWindow.Id)
+        {
+            CommitButtonText = button, SuggestedStartLocation = PickerLocationId.VideosLibrary, ViewMode = PickerViewMode.Thumbnail, SettingsIdentifier = purpose,
+        };
+        foreach (var kind in Editor.Kinds) picker.FileTypeFilter.Add(kind);
+        return picker;
+    }
+
+    public async Task PickVideosAsync()
+    {
+        var files = await VideoPicker("Add", "add").PickMultipleFilesAsync();
+        if (files.Count > 0) await editor.AddWholeAsync(files.Select(f => f.Path));
+    }
+
+    /// <summary>The video of a clip was moved or renamed.</summary>
+    public async Task FindVideoAsync(Guid clip)
+    {
+        if (await VideoPicker("Use this video", "find").PickSingleFileAsync() is { } file) await editor.RelinkAsync(clip, file.Path);
+    }
+
+    // MARK: Export
+
+    private ExportDialog? export;
+
+    private async Task ShowExportAsync()
+    {
+        Native.Progress(window.Handle, editor.Exporting ? 0 : null);
+        if (editor.Export is not { } stage)
+        {
+            if (export is not null) dialogs.Close(export);
+            return;
+        }
+        if (export is not null) { export.Show(stage); return; }
+        export = new(window);
+        export.Show(stage);
+        await dialogs.ShowAsync(export, Tone);
+        export = null;
+        editor.CloseExport();
+    }
+
+    public async Task ShowShortcutsAsync()
+    {
+        if (!dialogs.Any) await AskAsync("Keyboard shortcuts", new Shortcuts(), no: "Close");
+    }
+}

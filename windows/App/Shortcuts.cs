@@ -1,0 +1,63 @@
+namespace SimpleVideoEditor.Views;
+
+/// <summary>The list of keyboard shortcuts, with each key drawn as a key.</summary>
+public sealed partial class Shortcuts : UserControl
+{
+    private static readonly (string Title, (string Keys, string What)[] Lines)[] groups =
+    [
+        ("Choosing a clip",
+        [
+            ("G", "Add the last few seconds"), ("I", "Start here"), ("O", "End here"), ("P", "Preview the clip"), ("Enter", "Add the clip to your highlights"),
+            ("N", "Next loud moment"), ("B", "Previous loud moment"), ("S", "Split the open clip here"), ("Delete", "Remove the open clip"),
+            ("+ −", "Zoom the trim strip"), ("Esc", "Cancel or go back"),
+        ]),
+        ("Playing",
+        [
+            ("Space", "Play or pause"), ("← →", "Back or forward one jump"), (", .", "Back or forward one frame"), ("J L", "Back or forward 5 seconds"),
+            ("Home End", "To the beginning or the end"), ("[ ]", "Slower or faster"), ("E", "Play the end of your highlights"), ("F11", "Full screen"),
+        ]),
+        ("Everywhere",
+        [
+            ("Ctrl Z", "Undo"), ("Ctrl Y", "Redo"), ("Ctrl E", "Export your highlights"), ("Ctrl O", "Add whole videos"), ("Ctrl F", "Search your videos"),
+            ("Alt ↑ ↓", "Move the chosen clip in the list"), ("F1", "Show this list"),
+        ]),
+        ("Mouse and touch",
+        [
+            ("Wheel", "Frame by frame, with Shift ten at a time"), ("Ctrl Wheel", "Zoom the trim strip"), ("Side buttons", "Back or forward one jump"),
+            ("Double-click", "Full screen"),
+        ]),
+    ];
+
+    public Shortcuts()
+    {
+        var list = new StackPanel { Spacing = 20, Padding = new(0, 0, 16, 0) };
+        foreach (var (title, lines) in groups)
+        {
+            var group = new StackPanel { Spacing = 6 };
+            var heading = new TextBlock { Text = title, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], Margin = new(0, 0, 0, 2) };
+            AutomationProperties.SetHeadingLevel(heading, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level2);
+            group.Children.Add(heading);
+            foreach (var (keys, what) in lines) group.Children.Add(Line(keys, what));
+            list.Children.Add(group);
+        }
+        Content = new ScrollViewer { Content = list, MaxHeight = 460, IsTabStop = true };
+    }
+
+    private static Grid Line(string keys, string what)
+    {
+        var line = new Grid { ColumnSpacing = 16, ColumnDefinitions = { new() { Width = new(136) }, new() } };
+        var caps = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        // Names of two words are one key.
+        foreach (var key in keys is "Side buttons" ? [keys] : keys.Split(' '))
+            caps.Children.Add(new Border
+            {
+                Style = (Style)Application.Current.Resources["KeyCapStyle"],
+                Child = new TextBlock { Text = key, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center },
+            });
+        var words = new TextBlock { Text = what, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(words, 1);
+        line.Children.Add(caps);
+        line.Children.Add(words);
+        return line;
+    }
+}

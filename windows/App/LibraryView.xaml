@@ -1,0 +1,65 @@
+<UserControl
+    x:Class="SimpleVideoEditor.Views.LibraryView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:views="using:SimpleVideoEditor.Views">
+    <Grid>
+        <ScrollViewer x:Name="Scroller" Margin="0,48,0,0" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto" SizeChanged="Resized" Visibility="Collapsed">
+            <StackPanel x:Name="Body" Padding="24,4,24,32" AutomationProperties.LandmarkType="Main">
+                <Border x:Name="HeroPlace" Margin="0,0,0,24" />
+                <Grid x:Name="Header" Margin="0,0,0,12" ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="ListTitle" AutomationProperties.HeadingLevel="Level1" Style="{ThemeResource SubtitleTextBlockStyle}" Text="More videos" VerticalAlignment="Center" />
+                    <DropDownButton x:Name="Sort" Grid.Column="1" AutomationProperties.Name="Sort videos">
+                        <StackPanel Style="{StaticResource IconWordsStyle}">
+                            <FontIcon FontSize="14" Glyph="&#xE8CB;" />
+                            <TextBlock x:Name="SortWords" Text="Newest" />
+                        </StackPanel>
+                        <DropDownButton.Flyout>
+                            <MenuFlyout Opening="SortMenu" Placement="BottomEdgeAlignedRight" />
+                        </DropDownButton.Flyout>
+                    </DropDownButton>
+                </Grid>
+                <ItemsRepeater x:Name="Cards" ElementClearing="Cleared" ElementPrepared="Prepared" TabFocusNavigation="Once" XYFocusKeyboardNavigation="Enabled">
+                    <ItemsRepeater.Layout>
+                        <UniformGridLayout x:Name="Tiles" ItemsStretch="Uniform" MinColumnSpacing="16" MinItemHeight="144" MinItemWidth="256" MinRowSpacing="16" />
+                    </ItemsRepeater.Layout>
+                    <ItemsRepeater.ItemTemplate>
+                        <DataTemplate>
+                            <views:VideoCard />
+                        </DataTemplate>
+                    </ItemsRepeater.ItemTemplate>
+                </ItemsRepeater>
+                <StackPanel x:Name="Nothing" Margin="0,64" HorizontalAlignment="Center" Spacing="8" Visibility="Collapsed">
+                    <FontIcon FontSize="32" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Glyph="&#xE721;" />
+                    <TextBlock x:Name="NothingWords" HorizontalAlignment="Center" Style="{ThemeResource BodyStrongTextBlockStyle}" TextAlignment="Center" TextWrapping="Wrap" />
+                    <TextBlock HorizontalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Check the spelling or try another word." />
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+
+        <ProgressRing x:Name="Waiting" Width="40" Height="40" AutomationProperties.Name="Looking for videos" />
+
+        <ScrollViewer x:Name="Welcome" Margin="0,48,0,0" Visibility="Collapsed">
+            <StackPanel Margin="24" MaxWidth="480" HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.LandmarkType="Main" Spacing="12">
+                <Grid Width="168" Height="132" Margin="0,0,0,12" AutomationProperties.AccessibilityView="Raw">
+                    <Ellipse Fill="{ThemeResource ActionBrush}" Opacity="0.16" />
+                    <Ellipse Margin="13" Opacity="0.6" Stroke="{ThemeResource ActionBrush}" StrokeThickness="2" />
+                    <FontIcon FontSize="56" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE8B2;" />
+                </Grid>
+                <TextBlock HorizontalAlignment="Center" AutomationProperties.HeadingLevel="Level1" Style="{ThemeResource TitleTextBlockStyle}" Text="Choose your videos" TextAlignment="Center" />
+                <TextBlock x:Name="WelcomeWords" HorizontalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextAlignment="Center" TextWrapping="Wrap" />
+                <Button Margin="0,12,0,0" HorizontalAlignment="Center" Click="PickFolder" Style="{StaticResource ActionButtonStyle}">
+                    <StackPanel Style="{StaticResource IconWordsStyle}">
+                        <FontIcon FontSize="16" Glyph="&#xE838;" />
+                        <TextBlock Text="Choose folder…" />
+                    </StackPanel>
+                </Button>
+                <HyperlinkButton x:Name="Existing" HorizontalAlignment="Center" Click="PickExisting" Content="Use existing highlights…" />
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

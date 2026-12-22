@@ -1,0 +1,95 @@
+<UserControl
+    x:Class="SimpleVideoEditor.Views.CinemaView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:views="using:SimpleVideoEditor.Views"
+    IsTabStop="True" RequestedTheme="Dark" UseSystemFocusVisuals="False">
+    <Grid x:Name="Root" Background="Black" PointerMoved="PointerMoves" PointerWheelChanged="Turned">
+        <MediaPlayerElement x:Name="Film" AreTransportControlsEnabled="False" AutomationProperties.AccessibilityView="Raw" IsTabStop="False" Stretch="Uniform" />
+
+        <!-- The picture from the library, until the video itself is there. -->
+        <Image x:Name="Still" AutomationProperties.AccessibilityView="Raw" Stretch="Uniform" Visibility="Collapsed" />
+
+        <Grid
+            x:Name="Area" AutomationProperties.AccessibilityView="Raw" Background="Transparent"
+            Tapped="Clicked" DoubleTapped="ClickedTwice"
+            ManipulationDelta="Swiped" ManipulationMode="TranslateX,Scale" ManipulationStarted="SwipeBegins">
+            <Grid.ContextFlyout>
+                <MenuFlyout Opening="AreaMenu" />
+            </Grid.ContextFlyout>
+        </Grid>
+
+        <ProgressRing x:Name="Waiting" Width="48" Height="48" IsActive="False" />
+
+        <Grid x:Name="Controls">
+            <Rectangle x:Name="TopShade" Height="104" VerticalAlignment="Top" IsHitTestVisible="False">
+                <Rectangle.Fill>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#8C000000" />
+                        <GradientStop Offset="1" Color="#00000000" />
+                    </LinearGradientBrush>
+                </Rectangle.Fill>
+            </Rectangle>
+
+            <Grid x:Name="Top" Height="56" Padding="12,8,12,0" VerticalAlignment="Top" ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid x:Name="Leave" HorizontalAlignment="Left" VerticalAlignment="Center" Style="{StaticResource FloatingStyle}" PointerEntered="Holds" PointerExited="LetsGo">
+                    <Grid.Shadow>
+                        <ThemeShadow />
+                    </Grid.Shadow>
+                    <Button x:Name="Back" Click="Leaving" Style="{StaticResource FlatButtonStyle}">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon x:Name="BackIcon" FontSize="14" Glyph="&#xE72B;" />
+                            <TextBlock x:Name="BackWords" Grid.Column="1" TextTrimming="CharacterEllipsis" />
+                        </Grid>
+                    </Button>
+                </Grid>
+                <Grid x:Name="Tools" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FloatingStyle}" PointerEntered="Holds" PointerExited="LetsGo">
+                    <Grid.Shadow>
+                        <ThemeShadow />
+                    </Grid.Shadow>
+                    <StackPanel Orientation="Horizontal" Spacing="2">
+                        <StackPanel x:Name="TrimTools" Orientation="Horizontal" Spacing="2" Visibility="Collapsed">
+                            <Button x:Name="MarkStart" AutomationProperties.Name="Start here" Click="Starts" Style="{StaticResource FlatButtonStyle}" ToolTipService.ToolTip="Move the start here (I)">
+                                <TextBlock x:Name="StartWords" Text="Start here" />
+                            </Button>
+                            <Button x:Name="MarkEnd" AutomationProperties.Name="End here" Click="Ends" Style="{StaticResource FlatButtonStyle}" ToolTipService.ToolTip="Move the end here (O)">
+                                <TextBlock x:Name="EndWords" Text="End here" />
+                            </Button>
+                            <Button x:Name="UndoTrim" AutomationProperties.Name="Undo" Click="Undoes" Style="{StaticResource FlatButtonStyle}" ToolTipService.ToolTip="Undo (Ctrl+Z)">
+                                <FontIcon FontSize="16" Glyph="&#xE7A7;" />
+                            </Button>
+                        </StackPanel>
+                        <views:Commands x:Name="Collection" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
+
+            <Grid x:Name="Backwards" Margin="16,0" HorizontalAlignment="Left" VerticalAlignment="Center" CornerRadius="24" Style="{StaticResource FloatingStyle}" PointerEntered="Holds" PointerExited="LetsGo">
+                <Grid.Shadow>
+                    <ThemeShadow />
+                </Grid.Shadow>
+                <RepeatButton x:Name="StepBack" Width="48" Height="48" Click="Earlier" Delay="400" Interval="90" Style="{StaticResource FlatRepeatButtonStyle}">
+                    <FontIcon FontSize="18" Glyph="&#xE76B;" />
+                </RepeatButton>
+            </Grid>
+            <Grid x:Name="Forwards" Margin="16,0" HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="24" Style="{StaticResource FloatingStyle}" PointerEntered="Holds" PointerExited="LetsGo">
+                <Grid.Shadow>
+                    <ThemeShadow />
+                </Grid.Shadow>
+                <RepeatButton x:Name="StepForward" Width="48" Height="48" Click="Later" Delay="400" Interval="90" Style="{StaticResource FlatRepeatButtonStyle}">
+                    <FontIcon FontSize="18" Glyph="&#xE76C;" />
+                </RepeatButton>
+            </Grid>
+
+            <views:Dock x:Name="Dock" MaxWidth="1040" Margin="24,0,24,24" VerticalAlignment="Bottom" PointerEntered="Holds" PointerExited="LetsGo" />
+        </Grid>
+    </Grid>
+</UserControl>

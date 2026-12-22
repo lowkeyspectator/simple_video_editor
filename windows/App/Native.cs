@@ -1,0 +1,103 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
+using Microsoft.UI.Input;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
+using Windows.System;
+using Windows.UI.Core;
+
+namespace SimpleVideoEditor.Views;
+
+/// <summary>The few things only Windows itself can do.</summary>
+internal static partial class Native
+{
+    public static bool Down(VirtualKey key) => InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
+
+    [LibraryImport("user32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool SetForegroundWindow(nint window);
+    [LibraryImport("user32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool ShowWindow(nint window, int how);
+    [LibraryImport("user32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool IsIconic(nint window);
+    [LibraryImport("user32")] private static partial int ShowCursor([MarshalAs(UnmanagedType.Bool)] bool show);
+    [LibraryImport("user32")] public static partial uint GetDpiForWindow(nint window);
+
+    public static void BringToFront(nint window)
+    {
+        if (window == 0) return;
+        if (IsIconic(window)) ShowWindow(window, 9);
+        SetForegroundWindow(window);
+    }
+
+    private static bool hidden;
+    /// <summary>Hides the pointer over our own window while a video plays undisturbed.</summary>
+    public static void HidePointer(bool hide)
+    {
+        if (hidden == hide) return;
+        hidden = hide;
+        ShowCursor(!hide);
+    }
+
+    public static void ShowInExplorer(string file) => Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{file}\"") { UseShellExecute = false })?.Dispose();
+
+    public static void OpenFile(string file) => Process.Start(new ProcessStartInfo(file) { UseShellExecute = true })?.Dispose();
+
+    // MARK: Sharing
+
+    private static string? shared;
+    private static DataTransferManager? sharing;
+
+    /// <summary>Windows' own share window, for sending the finished video to an app or a nearby device.</summary>
+    public static void Share(nint window, string file)
+    {
+        shared = file;
+        if (sharing is null)
+        {
+            sharing = DataTransferManagerInterop.GetForWindow(window);
+            sharing.DataRequested += async (_, e) =>
+            {
+                var wait = e.Request.GetDeferral();
+                try
+                {
+                    e.Request.Data.Properties.Title = Path.GetFileName(shared);
+                    e.Request.Data.SetStorageItems([await StorageFile.GetFileFromPathAsync(shared)]);
+                }
+                catch (Exception x) { e.Request.FailWithDisplayText(x.Message); }
+                finally { wait.Complete(); }
+            };
+        }
+        DataTransferManagerInterop.ShowShareUIForWindow(window);
+    }
+
+    // MARK: Progress on the taskbar button
+
+    [GeneratedComInterface, Guid("ea1afb91-9e28-4b86-90e9-9e9f8a5eefaf")]
+    internal partial interface ITaskbar
+    {
+        void HrInit();
+        void AddTab(nint window);
+        void DeleteTab(nint window);
+        void ActivateTab(nint window);
+        void SetActiveAlt(nint window);
+        void MarkFullscreenWindow(nint window, [MarshalAs(UnmanagedType.Bool)] bool full);
+        void SetProgressValue(nint window, ulong done, ulong total);
+        void SetProgressState(nint window, int state);
+    }
+
+    [LibraryImport("ole32")]
+    private static partial int CoCreateInstance(in Guid type, nint outer, uint context, in Guid part, out ITaskbar made);
+
+    private static ITaskbar? taskbar;
+
+    /// <summary>Null takes the progress away again.</summary>
+    public static void Progress(nint window, double? done)
+    {
+        if (taskbar is null)
+        {
+            if (done is null) return;
+            if (CoCreateInstance(new("56fdf344-fd6d-11d0-958a-006097c9a090"), 0, 1, new("ea1afb91-9e28-4b86-90e9-9e9f8a5eefaf"), out var made) < 0) return;
+            made.HrInit();
+            taskbar = made;
+        }
+        taskbar.SetProgressState(window, done is null ? 0 : 2);
+        if (done is { } d) taskbar.SetProgressValue(window, (ulong)(Math.Clamp(d, 0, 1) * 1000), 1000);
+    }
+}

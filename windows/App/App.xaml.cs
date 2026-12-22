@@ -1,0 +1,70 @@
+using System.Text.RegularExpressions;
+using Microsoft.Windows.AppLifecycle;
+using Windows.ApplicationModel.Activation;
+
+namespace SimpleVideoEditor.Views;
+
+/// <summary>Puts the parts together: the editor, the engine that reads and writes video, and the window.</summary>
+public sealed partial class App : Application
+{
+    public static Editor Editor { get; private set; } = null!;
+    public static Engine Engine { get; private set; } = null!;
+    public static Player Player { get; private set; } = null!;
+    public static Settings Settings { get; private set; } = null!;
+    public static MainWindow Window { get; private set; } = null!;
+
+    // Tests use a folder of their own, so they never touch anyone's highlights.
+    private static readonly string? trial = Environment.GetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_HOME");
+
+    /// <summary>Holds the highlights list and the copies of its footage.</summary>
+    public static string Home { get; } = trial ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "simple_video_editor");
+    private static string Local { get; } = trial ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "simple_video_editor");
+
+    public App()
+    {
+        InitializeComponent();
+        UnhandledException += (_, e) =>
+        {
+            Note(e.Exception);
+            // Everything is saved as it happens, so carrying on is better than losing a running export.
+            e.Handled = Window is not null;
+        };
+    }
+
+    protected override void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
+    {
+        Settings = new(Path.Combine(Local, "settings.json"));
+        Engine = new();
+        Player = new(Engine);
+        Editor = new(new Store(Home), Settings, Engine, Player);
+        Window = new();
+        Editor.Start();
+        Window.Activate();
+
+        Open(Environment.GetCommandLineArgs());
+        AppInstance.GetCurrent().Activated += (_, e) =>
+        {
+            if (e.Data is ILaunchActivatedEventArgs launch)
+                Window.DispatcherQueue.TryEnqueue(() => Open(Words().Matches(launch.Arguments).Select(m => m.Value.Trim('"'))));
+        };
+    }
+
+    [GeneratedRegex("\"[^\"]*\"|[^\\s\"]+")] private static partial Regex Words();
+
+    /// <summary>"Open with" in File Explorer passes the video's path along.</summary>
+    private static void Open(IEnumerable<string> words)
+    {
+        if (words.FirstOrDefault(w => Editor.IsVideo(w) && File.Exists(w)) is { } file) Editor.Show(Showing.Video(Path.GetFullPath(file)), play: true);
+    }
+
+    /// <summary>Keeps the details of something unexpected, for a bug report.</summary>
+    public static void Note(Exception e)
+    {
+        try
+        {
+            Directory.CreateDirectory(Local);
+            File.AppendAllText(Path.Combine(Local, "problems.txt"), $"{DateTime.Now:s}\n{e}\n\n");
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+    }
+}
