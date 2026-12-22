@@ -50,7 +50,7 @@ An "Original" export that joins clips from different cameras or encoders can sho
 ## Missing features
 
 1. **First:** iPhone, iPad, Android and Windows apps; upright, square and 4:5 export; H.264 export; slow motion and volume for each clip; finding loud moments; sharing and saving to Photos; redo; library search.
-2. **Next:** music, titles, fades between clips, crop and rotate, more than one project, relinking missing footage, audio waveform.
+2. **Next:** titles, crop and rotate, more than one project.
 3. **Later:** syncing projects between devices, HDR export, automatic captions, store releases.
 
 ## Decisions
@@ -68,5 +68,6 @@ An "Original" export that joins clips from different cameras or encoders can sho
 
 - `apple/` builds for Mac, iPhone and iPad (`apple/SimpleVideoEditor.xcodeproj`, or `apple/build.sh` for the Mac alone).
   - Tested on 21 December 2026: the Mac interaction, lossless and feature checks all pass. On iPhone and iPad simulators, playback, trimming, adding, reordering, exporting, adding from Photos and saving to Photos were tried by hand.
-  - Not tested yet: real devices, adding from Files, sharing, deleting a video, large text and VoiceOver on iOS, and performance measurements.
+  - Tested on 22 December 2026: music, fades, the sound along the trim strip and finding moved videos pass their checks on the Mac. On the iPhone simulator, a missing clip was found again and a video with music and crossfades was exported. Nobody has listened to the result yet.
+  - Not tested yet: real devices, adding videos from Files, sharing, deleting a video, large text and VoiceOver on iOS, and performance measurements.
 - `android/` and `windows/` are being built on their own branches.

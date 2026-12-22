@@ -160,6 +160,7 @@ struct Storyboard: View {
                     .buttonStyle(.plain).accessibilityLabel("Close clips")
             }
             list
+            FinishControls()
             HStack {
                 Button {
                     close()
@@ -261,7 +262,7 @@ private struct ShotRow: View {
 
     private var active: Bool { m.showing == .reel && m.playingShot == index }
     private func play() {
-        m.show(.reel, at: m.shots.prefix(index).reduce(0) { $0 + $1.duration }, play: true)
+        m.show(.reel, at: m.begins(index), play: true)
     }
     private var missing: Bool { m.missing.contains(shot.id) }
     private func edit() { if missing { find() } else { m.show(.shot(shot.id)) } }

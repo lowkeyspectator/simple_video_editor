@@ -158,9 +158,10 @@ struct ExportSettings: Equatable {
 struct Reel {
     var needsConversion: [String]   // clips whose shape or rotation can't be joined untouched
     var adjusted: [String]          // clips with their own speed or volume, which an untouched copy can't hold
+    var extras: String?             // music or fades, which it can't hold either
     var composition: AVMutableComposition
     var video: AVMutableVideoComposition
-    var audio: AVAudioMix?          // only when a clip's volume was changed
+    var audio: AVAudioMix?          // only when a level changes or there is music
     var starts: [Double]     // where each shot begins in the reel
     var duration: Double
     var directPlayback: Bool
@@ -259,7 +260,7 @@ enum Engine {
         return nil
     }
 
-    static func makeReel(_ shots: [Shot], copies: URL, settings: ExportSettings = .original) async throws -> Reel {
+    static func makeReel(_ shots: [Shot], copies: URL, settings: ExportSettings = .original, finish: Finish = Finish()) async throws -> Reel {
         guard !shots.isEmpty else { throw EngineError.empty }
         let locations = locations(shots, copies: copies, checkBackups: false)
         let places = shots.map { locations.found[$0.id] }
@@ -270,49 +271,56 @@ enum Engine {
         let titles = Dictionary(zip(resolved.map(\.url), shots.map(\.title)), uniquingKeysWith: { first, _ in first })
         let assets = try await sources(titles)
         let comp = AVMutableComposition()
-        let vTrack = comp.addMutableTrack(withMediaType: .video, preferredTrackID: 1)!
-        let aTrack = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: 2)!
-        let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: vTrack)
-        var rates: [Int: Double] = [:]
-        var starts: [Double] = []
-        var cursor = CMTime.zero
-        var hasAudio = false
-        var shapes: [(title: String, natural: CGSize, transform: CGAffineTransform, at: CMTime)] = []
-        var volumes: [(Float, CMTimeRange)] = []
-        var tall = 0.0, bytes = 0.0
-
-        for (shot, r) in zip(shots, resolved) {
-            try Task.checkCancellation()
+        // How long each clip lasts, worked out first because a fade depends on the clips on both sides of it.
+        let pieces = try zip(shots, resolved).map { shot, r -> (source: Source, range: CMTimeRange, length: CMTime) in
             guard let source = assets[r.url] else { throw EngineError.noVideo(shot.title) }
             let want = CMTimeRange(start: cm(shot.start - r.offset), end: cm(shot.end - r.offset))
             let range = want.intersection(source.range)
             guard range.duration > .zero else { throw EngineError.noVideo(shot.title) }
+            return (source, range, shot.pace == 1 ? range.duration : cm(range.duration.seconds / shot.pace))
+        }
+        let joins = finish.fade.joins(pieces.map(\.length.seconds)).map(cm)
+        let overlapping = finish.fade == .crossfade && !joins.isEmpty
+        // Clips that overlap take turns on two tracks. Otherwise one track, which can be copied untouched.
+        let vTracks = (overlapping ? [1, 3] : [1]).map { comp.addMutableTrack(withMediaType: .video, preferredTrackID: $0)! }
+        let aTracks = (overlapping ? [2, 4] : [2]).map { comp.addMutableTrack(withMediaType: .audio, preferredTrackID: $0)! }
+        var rates: [Int: Double] = [:]
+        var starts: [Double] = []
+        var cursor = CMTime.zero
+        var shapes: [(title: String, natural: CGSize, transform: CGAffineTransform)] = []
+        var spans: [CMTimeRange] = []
+        var tall = 0.0, bytes = 0.0
 
+        for (i, (shot, (source, range, length))) in zip(shots, pieces).enumerated() {
+            try Task.checkCancellation()
+            if overlapping, i > 0 { cursor = cursor - joins[i - 1] }
             starts.append(cursor.seconds)
+            // Each track is stretched by itself, because the other one may be showing another clip.
+            let vTrack = vTracks[i % vTracks.count], aTrack = aTracks[i % aTracks.count]
             try vTrack.insertTimeRange(range, of: source.video, at: cursor)
+            if shot.pace != 1 { vTrack.scaleTimeRange(CMTimeRange(start: cursor, duration: range.duration), toDuration: length) }
             if let a = source.audio {
                 let aRange = range.intersection(source.audioRange)
                 if aRange.duration > .zero {
-                    try aTrack.insertTimeRange(aRange, of: a, at: cursor + (aRange.start - range.start))
-                    hasAudio = true
+                    var late = aRange.start - range.start
+                    if shot.pace != 1 { late = cm(late.seconds / shot.pace) }
+                    try aTrack.insertTimeRange(aRange, of: a, at: cursor + late)
+                    if shot.pace != 1 {
+                        aTrack.scaleTimeRange(CMTimeRange(start: cursor + late, duration: aRange.duration),
+                                              toDuration: min(cm(aRange.duration.seconds / shot.pace), length - late))
+                    }
                 }
             }
 
-            shapes.append((shot.title, source.natural, source.transform, cursor))
+            shapes.append((shot.title, source.natural, source.transform))
             let fps = source.fps
             rates[Int((fps > 0 ? fps : 30).rounded()), default: 0] += range.duration.seconds
             bytes += source.rate * range.duration.seconds
             let box = CGRect(origin: .zero, size: source.natural).applying(source.transform)
             tall += (box.height > box.width ? 1 : -1) * range.duration.seconds
-            var length = range.duration
-            if shot.pace != 1 {
-                length = cm(range.duration.seconds / shot.pace)
-                comp.scaleTimeRange(CMTimeRange(start: cursor, duration: range.duration), toDuration: length)
-            }
-            volumes.append((Float(shot.loudness), CMTimeRange(start: cursor, duration: length)))
+            spans.append(CMTimeRange(start: cursor, duration: length))
             cursor = cursor + length
         }
-        if !hasAudio { comp.removeTrack(aTrack) }
 
         // Never shrink: the frame is as big as the largest source, and upright when most of the
         // footage is. Others are fitted and centred, or cropped when asked.
@@ -326,18 +334,22 @@ enum Engine {
         func even(_ v: CGFloat) -> CGFloat { (v / 2).rounded() * 2 }
         let size = ratio >= 1 ? CGSize(width: even(short * ratio), height: short)
                               : CGSize(width: short, height: even(short / ratio))
-        for s in shapes {
+        let placed = shapes.enumerated().map { i, s -> Placed in
             let box = CGRect(origin: .zero, size: s.natural).applying(s.transform)
             let x = size.width / box.width, y = size.height / box.height
             let k = settings.fill ? max(x, y) : min(x, y)
-            layer.setTransform(s.transform
+            let transform = s.transform
                 .concatenating(CGAffineTransform(translationX: -box.minX, y: -box.minY))
                 .concatenating(CGAffineTransform(scaleX: k, y: k))
                 .concatenating(CGAffineTransform(translationX: (size.width - box.width * k) / 2,
-                                                 y: (size.height - box.height * k) / 2)), at: s.at)
+                                                 y: (size.height - box.height * k) / 2))
+            return Placed(track: i % vTracks.count, range: spans[i], transform: transform,
+                          box: CGRect(origin: .zero, size: s.natural).applying(transform).intersection(CGRect(origin: .zero, size: size)),
+                          volume: Float(shots[i].loudness))
         }
+        let edges = finish.fade.edges(spans, joins)
         let first = shapes[0]
-        vTrack.preferredTransform = first.transform
+        vTracks[0].preferredTransform = first.transform
         let odd = shapes.filter {
             $0.transform != first.transform ||
             abs($0.natural.width / $0.natural.height - first.natural.width / first.natural.height) > 0.01
@@ -345,35 +357,45 @@ enum Engine {
 
         // Use the frame rate most of the reel already has, so it doesn't stutter.
         let fps = settings.fps ?? min(60, rates.max { $0.value < $1.value }?.key ?? 50)
-        let ins = AVMutableVideoCompositionInstruction()
-        ins.timeRange = CMTimeRange(start: .zero, duration: cursor)
-        ins.layerInstructions = [layer]
         let vc = AVMutableVideoComposition()
         vc.renderSize = size
         vc.frameDuration = CMTime(value: 1, timescale: CMTimeScale(fps))
-        vc.instructions = [ins]
+        if overlapping { vc.instructions = crossfades(placed, edges, tracks: vTracks) } else {
+            let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: vTracks[0])
+            for (clip, edge) in zip(placed, edges) {
+                layer.setTransform(clip.transform, at: clip.range.start)
+                if let r = edge.enter { layer.setOpacityRamp(fromStartOpacity: 0, toEndOpacity: 1, timeRange: r) }
+                if let r = edge.leave { layer.setOpacityRamp(fromStartOpacity: 1, toEndOpacity: 0, timeRange: r) }
+            }
+            let ins = AVMutableVideoCompositionInstruction()
+            ins.timeRange = CMTimeRange(start: .zero, duration: cursor)
+            ins.layerInstructions = [layer]
+            vc.instructions = [ins]
+        }
         vc.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
         vc.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
         vc.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
-        var mix: AVMutableAudioMix?
-        if hasAudio, volumes.contains(where: { $0.0 != 1 }) {
-            let levels = AVMutableAudioMixInputParameters(track: aTrack)
-            // A level ramp over each clip. Single points would be blended into each other across the clips.
-            for (volume, range) in volumes { levels.setVolumeRamp(fromStartVolume: volume, toEndVolume: volume, timeRange: range) }
-            mix = AVMutableAudioMix()
-            mix?.inputParameters = [levels]
+        var sound: [AVMutableAudioMixInputParameters] = []
+        if !joins.isEmpty || placed.contains(where: { $0.volume != 1 }) { sound = levels(placed, edges, tracks: aTracks) }
+        // Tracks that no clip had sound for would only be in the way.
+        for track in aTracks where track.segments.allSatisfy(\.isEmpty) {
+            sound.removeAll { $0.trackID == track.trackID }
+            comp.removeTrack(track)
         }
+        if let music = finish.music { sound.append(try await lay(music, copies: copies, under: comp, until: cursor)) }
+        let mix = sound.isEmpty ? nil : AVMutableAudioMix()
+        mix?.inputParameters = sound
         return Reel(needsConversion: Array(Set(odd.map(\.title))).sorted(),
-                    adjusted: Array(Set(shots.filter(\.adjusted).map(\.title))).sorted(),
+                    adjusted: Array(Set(shots.filter(\.adjusted).map(\.title))).sorted(), extras: finish.extras(clips: shots.count),
                     composition: comp, video: vc, audio: mix, starts: starts, duration: cursor.seconds,
-                    directPlayback: shapes.allSatisfy { $0.natural == first.natural && $0.transform == first.transform },
+                    directPlayback: joins.isEmpty && shapes.allSatisfy { $0.natural == first.natural && $0.transform == first.transform },
                     bytes: Int64(bytes))
     }
 
     /// Writes to a hidden temporary file first, so a failed or cancelled export never leaves half a video.
-    static func export(_ shots: [Shot], copies: URL, to dest: URL, settings: ExportSettings,
+    static func export(_ shots: [Shot], copies: URL, to dest: URL, settings: ExportSettings, finish: Finish = Finish(),
                        progress: @escaping @Sendable (Double) -> Void) async throws {
-        let reel = try await makeReel(shots, copies: copies, settings: settings)
+        let reel = try await makeReel(shots, copies: copies, settings: settings, finish: finish)
         if settings.isOriginal, !reel.needsConversion.isEmpty {
             throw EngineError.export("These clips are a different shape or rotation, so they can't be joined untouched: "
                 + reel.needsConversion.joined(separator: ", ") + ". Remove them or choose another quality.")
@@ -381,6 +403,9 @@ enum Engine {
         if settings.isOriginal, !reel.adjusted.isEmpty {
             throw EngineError.export("These clips have their own speed or volume, so they can't be copied untouched: "
                 + reel.adjusted.joined(separator: ", ") + ". Choose another quality.")
+        }
+        if settings.isOriginal, let extras = reel.extras {
+            throw EngineError.export("An untouched copy can't hold \(extras). Choose another quality.")
         }
         let preset = settings.isOriginal ? AVAssetExportPresetPassthrough
             : settings.compatible ? AVAssetExportPresetHighestQuality : AVAssetExportPresetHEVCHighestQuality

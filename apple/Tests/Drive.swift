@@ -1,5 +1,6 @@
 // Test build only: sends real key, pinch and mouse events through the app and checks what happened.
 import AppKit
+import AVFoundation
 import SwiftUI
 
 @MainActor func drive(_ m: Model) {
@@ -156,6 +157,32 @@ import SwiftUI
         ok("Both edges of a 90 s selection fit", m.selection.map { near($0.upperBound - $0.lowerBound, 90, 0.05) && m.stripSpan > 90 } ?? false, m.stripSpan)
         m.selection = nil; m.show(.nothing)
         await driveFinding(m, long, ok, until)
+        // Music and fades for the whole reel.
+        let plainTotal = m.total, clipsNow = m.shots
+        let saved = { (try? String(contentsOf: m.home.appendingPathComponent("highlights.json"), encoding: .utf8)) ?? "" }
+        ok("Nothing about music or fades is saved until they are used", !saved().contains("\"music\"") && !saved().contains("\"fade\""))
+        m.show(.reel); await until { m.duration > 0 }; await wait(0.3); m.seek(5); await wait()
+        m.setFade(.crossfade); await until { m.duration > 0 }; await wait(0.3)
+        ok("A crossfade shortens the total, and the reel stays open where it was", m.total < plainTotal && near(m.duration, m.total, 0.05) && m.showing == .reel && near(m.head.time, 5, 0.05), "\(m.duration) of \(plainTotal)")
+        ok("Clips begin where the player says", m.reelStarts.count == m.shots.count && m.reelStarts.indices.allSatisfy { near(m.reelStarts[$0], m.begins($0), 0.03) }, m.reelStarts)
+        m.setFade(.black); ok("Fading through black keeps the total", near(m.total, plainTotal)); m.undo(); ok("Undo goes back to the crossfade", m.finish.fade == .crossfade)
+        let tune = FileManager.default.temporaryDirectory.appendingPathComponent("Drive tune \(UUID().uuidString.prefix(4)).wav")
+        do {
+            let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!, sound = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 88200)!
+            sound.frameLength = 88200; for i in 0..<88200 { sound.floatChannelData![0][i] = 0.1 * sin(Float(i) / 16) }
+            try AVAudioFile(forWriting: tune, settings: format.settings).write(from: sound)
+        } catch { ok("A test tune is made", false, error) }
+        m.addMusic(tune); await until { !m.addingMusic }; try? FileManager.default.removeItem(at: tune)
+        await until { m.duration > 0 }; await wait(0.3)
+        ok("Music is added and heard in the player", m.finish.music != nil && m.player.currentItem?.audioMix != nil && m.error == nil, m.finish.music as Any)
+        m.setMusicLevel(0.25); ok("The music has its own volume", m.finish.music?.loudness == 0.25 && saved().contains("\"music\""))
+        m.removeMusic(); ok("Music can be removed", m.finish.music == nil); m.undo(); ok("Undo brings the music back", m.finish.music?.loudness == 0.25); m.redo(); ok("Redo removes it again", m.finish.music == nil); m.undo()
+        await until { m.duration > 0 }; await wait(0.3); ok("Several quick changes keep the place in the reel", near(m.head.time, 5, 0.05), m.head.time)
+        m.show(.nothing); await wait(); m.startExport(); await until { m.export != nil }
+        if case .options(let c)? = m.export { ok("Music and fades can't be exported untouched", !c.allowsOriginal && c.extras == "music and fades" && c.settings.height == 1080) } else { ok("Music and fades can't be exported untouched", false) }
+        m.export = nil; await wait(0.8)
+        m.removeMusic(); m.setFade(.none); await wait()
+        ok("Without them the list is as before", near(m.total, plainTotal) && m.shots.map(\.id) == clipsNow.map(\.id) && !saved().contains("\"music\"") && !saved().contains("\"fade\""))
         ok("Export starts at Original", ExportChoice().settings == .original)
         ok("Export starts at 1080p when clips don't match", ExportChoice(mismatched: ["x"]).settings == ExportSettings(height: 1080))
         lines.append("DONE"); ok("ready for drag test", m.shots.count == 4, m.shots.count)

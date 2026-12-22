@@ -11,26 +11,28 @@ final class ExportChoice: ObservableObject {
     @Published var compatible = false
     let mismatched: [String]        // clips that can't be joined untouched, so the original isn't offered
     let adjusted: [String]          // clips with their own speed or volume, likewise
+    let extras: String?             // music or fades, likewise
     let tallest: Int                // the footage's picture height and frame rate
     let usual: Int
     let bytes: Int64
     let seconds: Double
 
-    init(mismatched: [String] = [], adjusted: [String] = [], tallest: Int = 1080, usual: Int = 30, bytes: Int64 = 0, seconds: Double = 0) {
+    init(mismatched: [String] = [], adjusted: [String] = [], extras: String? = nil, tallest: Int = 1080, usual: Int = 30, bytes: Int64 = 0, seconds: Double = 0) {
         self.mismatched = mismatched
         self.adjusted = adjusted
+        self.extras = extras
         self.tallest = tallest
         self.usual = usual
         self.bytes = bytes
         self.seconds = seconds
-        height = mismatched.isEmpty && adjusted.isEmpty ? 0 : 1080
+        height = mismatched.isEmpty && adjusted.isEmpty && extras == nil ? 0 : 1080
     }
     convenience init(_ reel: Reel) {
-        self.init(mismatched: reel.needsConversion, adjusted: reel.adjusted, tallest: reel.shortSide,
+        self.init(mismatched: reel.needsConversion, adjusted: reel.adjusted, extras: reel.extras, tallest: reel.shortSide,
                   usual: Int(reel.video.frameDuration.timescale), bytes: reel.bytes, seconds: reel.duration)
     }
 
-    var allowsOriginal: Bool { mismatched.isEmpty && adjusted.isEmpty }
+    var allowsOriginal: Bool { mismatched.isEmpty && adjusted.isEmpty && extras == nil }
     var heights: [Int] { ExportSettings.heights.filter { $0 <= max(1080, tallest) } }
     var settings: ExportSettings {
         height == 0 ? .original : ExportSettings(height: height, fps: fps == 0 ? nil : fps, shape: shape,
@@ -175,6 +177,10 @@ private struct ExportOptions: View {
             lines.append("Original isn't available because \(named(first, choice.mismatched.count)) a different shape or rotation.")
         } else if let first = choice.adjusted.first {
             lines.append("Original isn't available because \(named(first, choice.adjusted.count)) a changed speed or volume.")
+        }
+        if let extras = choice.extras {
+            lines.append(lines.isEmpty ? "Original isn't available because an untouched copy can't hold \(extras)."
+                                       : "An untouched copy can't hold \(extras) either.")
         }
         if choice.height == 0 {
             lines.append("Fastest, and keeps your exact picture and sound. Some phones and apps may not play it.")

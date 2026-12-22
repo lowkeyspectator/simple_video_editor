@@ -28,8 +28,6 @@ enum Showing: Equatable { case nothing, video(URL), shot(UUID), reel }
     @Published var playing = false
 }
 
-private struct Project: Codable { var shots: [Shot] }
-
 @MainActor final class Model: ObservableObject {
     @Published var videos: [Video] = []
     @Published var folder: URL { didSet { UserDefaults.standard.set(folder.path, forKey: "folder"); refresh() } }
@@ -39,6 +37,9 @@ private struct Project: Codable { var shots: [Shot] }
             locate()
         }
     }
+    /// Music and fades, which belong to the highlights as a whole.
+    @Published private(set) var finish = Finish()
+    @Published private(set) var addingMusic = false
     private var usage: [String: Int] = [:]
     /// Where each shot's footage is; missing shots aren't in here. Looked up once, not on every redraw.
     @Published private(set) var located: [UUID: Resolved] = [:]
@@ -90,8 +91,9 @@ private struct Project: Codable { var shots: [Shot] }
     var copies: URL { home.appendingPathComponent("Shots") }
     private var file: URL { home.appendingPathComponent("highlights.json") }
 
-    private var undoStack: [[Shot]] = [] { didSet { canUndo = !undoStack.isEmpty } }
-    private var redoStack: [[Shot]] = [] { didSet { canRedo = !redoStack.isEmpty } }
+    private typealias Saved = (shots: [Shot], finish: Finish)
+    private var undoStack: [Saved] = [] { didSet { canUndo = !undoStack.isEmpty } }
+    private var redoStack: [Saved] = [] { didSet { canRedo = !redoStack.isEmpty } }
     private var foundMoments: [URL: [Double]] = [:]
     private var momentSearch: Task<Void, Never>?
     private var offset = 0.0
@@ -175,7 +177,9 @@ private struct Project: Codable { var shots: [Shot] }
         guard fm.fileExists(atPath: file.path) else { return }
         do {
             let data = try Data(contentsOf: file)
-            shots = try JSONDecoder().decode(Project.self, from: data).shots
+            let project = try JSONDecoder().decode(Project.self, from: data)
+            finish = project.finish
+            shots = project.shots
             #if os(iOS)
             // The app's own folder moves when the app is updated.
             shots = shots.map { s in
@@ -189,10 +193,10 @@ private struct Project: Codable { var shots: [Shot] }
             let backup = home.appendingPathComponent("highlights-backup.json")
             for s in shots { if let c = s.copy { made[s.id] = [c] } }
             // Keep whatever the list or its backup still refers to.
-            let old = (try? JSONDecoder().decode(Project.self, from: Data(contentsOf: backup)))?.shots ?? []
-            let used = Set((shots + old).compactMap { $0.copy?.file }), copies = copies
+            let old = try? JSONDecoder().decode(Project.self, from: Data(contentsOf: backup))
+            let used = Set((shots + (old?.shots ?? [])).compactMap { $0.copy?.file } + [finish.music, old?.music].compactMap { $0?.file }), copies = copies
             Task.detached(priority: .background) {
-                let ours = /[0-9a-f]{16}\.\w+|[0-9A-F\-]{36}-\d+-\d+\.mov|\.tmp-.+/
+                let ours = /[0-9a-f]{16}\.\w+|[0-9A-F\-]{36}-\d+-\d+\.mov|\.tmp-.+|music-[0-9A-F\-]{36}\..+/
                 for f in (try? fm.contentsOfDirectory(atPath: copies.path)) ?? [] where !used.contains(f) && f.wholeMatch(of: ours) != nil {
                     try? fm.removeItem(at: copies.appendingPathComponent(f))
                 }
@@ -210,7 +214,7 @@ private struct Project: Codable { var shots: [Shot] }
         do {
             try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
             let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try e.encode(Project(shots: shots)).write(to: file, options: .atomic)
+            try e.encode(Project(shots: shots, finish: finish)).write(to: file, options: .atomic)
         } catch { self.error = "Couldn't save your highlights list: \(error.localizedDescription)" }
     }
 
@@ -275,13 +279,48 @@ private struct Project: Codable { var shots: [Shot] }
         copyQueue = task
     }
 
-    private func change(_ new: [Shot]) {
-        undoStack.append(shots)
+    private func change(_ new: [Shot], finish added: Finish? = nil) {
+        undoStack.append((shots, finish))
         if undoStack.count > 100 { undoStack.removeFirst() }
         redoStack = []
-        shots = new
+        if let added { finish = added } else { shots = new }
         save()
-        if showing == .reel { show(.nothing) }
+        if showing == .reel { if added != nil { replay() } else { show(.nothing) } }
+    }
+
+    /// Music and fades can be changed while the highlights play: they carry on from the same place.
+    private func replay() {
+        let place = duration > 0 ? (time: head.time, play: head.playing) : reelPlace    // may still be opening after the last change
+        show(.reel, at: place.time, play: place.play)
+    }
+    private var reelPlace = (time: 0.0, play: false)
+
+    func setFade(_ fade: Fade) { finishing { $0.fade = fade } }
+    func setMusicLevel(_ level: Double) { finishing { $0.music?.volume = level == 1 ? nil : level } }
+    func removeMusic() {
+        finishing { $0.music = nil }
+        say("Music removed", undo: true)
+    }
+
+    private func finishing(_ edit: (inout Finish) -> Void) {
+        var new = finish
+        edit(&new)
+        if new != finish { change(shots, finish: new) }
+    }
+
+    func addMusic(_ url: URL) {
+        guard !addingMusic else { return }
+        addingMusic = true
+        Task { [copies] in
+            defer { addingMusic = false }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            do {
+                var music = try await Task.detached { try await Engine.keepMusic(url, copies: copies) }.value
+                if let now = finish.music { music.volume = now.volume }     // a replacement keeps the chosen level
+                finishing { $0.music = music }
+            } catch { fail(error) }
+        }
     }
 
     /// Points missing clips at the video the person found.
@@ -296,18 +335,22 @@ private struct Project: Codable { var shots: [Shot] }
 
     func undo() {
         guard let last = undoStack.popLast() else { return }
-        redoStack.append(shots)
+        redoStack.append((shots, finish))
         restore(last)
     }
 
     func redo() {
         guard let next = redoStack.popLast() else { return }
-        undoStack.append(shots)
+        undoStack.append((shots, finish))
         restore(next)
     }
 
-    private func restore(_ list: [Shot]) {
-        shots = list.map { s in
+    private func restore(_ saved: Saved) {
+        // Copies made since don't count: the clips are the same ones.
+        func plain(_ list: [Shot]) -> [Shot] { list.map { var s = $0; s.copy = nil; return s } }
+        let sameClips = plain(saved.shots) == plain(shots)
+        finish = saved.finish
+        shots = saved.shots.map { s in
             var s = s
             if s.copy?.covers(s) != true, let c = made[s.id]?.last(where: { $0.covers(s) }) { s.copy = c }
             return s
@@ -320,7 +363,7 @@ private struct Project: Codable { var shots: [Shot] }
                 selection = (s.start - offset)...(s.end - offset)
                 applyClip()
             } else { show(.nothing) }
-        } else if showing == .reel { show(.nothing) }
+        } else if showing == .reel { if sameClips { replay() } else { show(.nothing) } }
     }
 
     // MARK: Videos
@@ -424,10 +467,11 @@ private struct Project: Codable { var shots: [Shot] }
                 } catch { if token == loadToken { fail(error) } }
             }
         case .reel:
-            let list = shots
+            let list = shots, finish = finish
+            reelPlace = (time ?? 0, play)
             loading = Task {
                 do {
-                    let reel = try await Engine.makeReel(list, copies: copies)
+                    let reel = try await Engine.makeReel(list, copies: copies, finish: finish)
                     guard token == loadToken else { return }
                     duration = reel.duration
                     fps = 1 / reel.video.frameDuration.seconds
@@ -802,7 +846,9 @@ private struct Project: Codable { var shots: [Shot] }
 
     // MARK: Export
 
-    var total: Double { shots.reduce(0) { $0 + $1.duration } }
+    var total: Double { finish.timeline(shots.map(\.duration)).end }
+    /// Where a clip begins in the highlights. With a crossfade that is before the last one has ended.
+    func begins(_ index: Int) -> Double { finish.timeline(shots.map(\.duration)).starts[index] }
 
     /// Opens the export options. What the footage is decides which qualities make sense to offer.
     func startExport() {
@@ -811,7 +857,7 @@ private struct Project: Codable { var shots: [Shot] }
         Task {
             defer { preparingExport = false }
             do {
-                let reel = try await Engine.makeReel(shots, copies: copies)
+                let reel = try await Engine.makeReel(shots, copies: copies, finish: finish)
                 player.pause()
                 export = .options(ExportChoice(reel))
             } catch { fail(error) }
@@ -841,10 +887,10 @@ private struct Project: Codable { var shots: [Shot] }
         #endif
         export = .running
         exportProgress = 0
-        let list = shots, copies = copies, settings = choice.settings
+        let list = shots, copies = copies, settings = choice.settings, finish = finish
         exportTask = Task {
             do {
-                try await Engine.export(list, copies: copies, to: dest, settings: settings) { p in
+                try await Engine.export(list, copies: copies, to: dest, settings: settings, finish: finish) { p in
                     Task { @MainActor in if self.exportProgress != nil { self.exportProgress = p } }
                 }
                 export = .done(dest)

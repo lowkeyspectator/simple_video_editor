@@ -1,5 +1,6 @@
-// Checks speed, volume, picture shape, H.264 and loud-moment finding on real exports.
-// Usage: features <folder with "Short moment 1.mp4" (10 s, landscape)> <empty output folder>
+// Checks speed, volume, picture shape, H.264, loud-moment finding, music and fades on real exports.
+// Compile with Sources/Engine.swift and Sources/Soundtrack.swift.
+// Usage: features <folder with "Short moment 1.mp4" and "Short moment 2.mp4" (10 s, landscape)> <empty output folder>
 import Accelerate
 import AVFoundation
 let clips = URL(fileURLWithPath: CommandLine.arguments[1]), out = URL(fileURLWithPath: CommandLine.arguments[2])
@@ -54,3 +55,122 @@ for t in [60, 150, 290] { for i in 0..<8 { levels[t * 4 + i] = -15 } }
 let found = Engine.peaks(levels, step: 0.25)
 ok("finds the three cheers and nothing else", found.count == 3 && zip(found, [60.0, 150, 290]).allSatisfy { abs($0 - $1) <= 2 }, found)
 ok("steady sound has no moments", Engine.peaks([Float](repeating: -30, count: 2000), step: 0.25).isEmpty)
+
+// Music and fades. The tone is loud for two seconds and silent for one, so repeats can be told apart.
+let second = clips.appendingPathComponent("Short moment 2.mp4")
+let tone = out.appendingPathComponent("Test tone.wav"); try? FileManager.default.removeItem(at: tone)
+do {
+    let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
+    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 3 * 44100)!
+    buffer.frameLength = 3 * 44100
+    for i in 0..<Int(buffer.frameLength) { buffer.floatChannelData![0][i] = i < 2 * 44100 ? 0.5 * sin(Float(i % 100) / 100 * 2 * .pi) : 0 }
+    try AVAudioFile(forWriting: tone, settings: format.settings).write(from: buffer)
+}
+/// A small copy of one frame, as red, green and blue from 0 to 255.
+func frame(_ url: URL, _ t: Double) async throws -> [Double] {
+    let g = AVAssetImageGenerator(asset: AVURLAsset(url: url)); g.appliesPreferredTrackTransform = true
+    g.requestedTimeToleranceBefore = .zero; g.requestedTimeToleranceAfter = .zero
+    let image = try await g.image(at: CMTime(seconds: t, preferredTimescale: 60000)).image
+    var bytes = [UInt8](repeating: 0, count: 64 * 36 * 4)
+    CGContext(data: &bytes, width: 64, height: 36, bitsPerComponent: 8, bytesPerRow: 256, space: CGColorSpace(name: CGColorSpace.itur_709)!,
+              bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!.draw(image, in: CGRect(x: 0, y: 0, width: 64, height: 36))
+    return bytes.enumerated().filter { $0.offset % 4 != 3 }.map { Double($0.element) }
+}
+func apart(_ a: [Double], _ b: [Double]) -> Double { zip(a, b).reduce(0) { $0 + abs($1.0 - $1.1) } / Double(a.count) }
+func mean(_ a: [Double]) -> Double { a.reduce(0, +) / Double(a.count) }
+func finished(_ shots: [Shot], _ finish: Finish, _ name: String, _ k: ExportSettings = .init(height: 720)) async throws -> (URL, Double) {
+    let u = out.appendingPathComponent(name + ".mp4"); try? FileManager.default.removeItem(at: u)
+    try await Engine.export(shots, copies: out, to: u, settings: k, finish: finish) { _ in }
+    return (u, try await AVURLAsset(url: u).loadTracks(withMediaType: .video)[0].load(.timeRange).duration.seconds)
+}
+let song = try await Engine.keepMusic(tone, copies: out)
+do {
+    ok("music is copied in, at half volume", song.loudness == 0.5 && song.title == "Test tone" && fileSize(out.appendingPathComponent(song.file).path) == fileSize(tone.path), song)
+    let quiet = [shot(source, 0, 5, volume: 0), shot(second, 0, 5, volume: 0)]
+    let (u, d) = try await finished(quiet, Finish(music: song), "music")
+    let sound = try await AVURLAsset(url: u).loadTracks(withMediaType: .audio), end = try await sound[0].load(.timeRange).end.seconds
+    ok("music doesn't change the length, and ends with the video", abs(d - 10) < 0.03 && abs(end - d) < 0.06 && sound.count == 1, (d, end, sound.count))
+    let want: Float = 0.5 / Float(2).squareRoot() * 0.5
+    let (one, gap, two, three) = (try await loudness(u, 0.3, 1.7), try await loudness(u, 2.2, 2.8), try await loudness(u, 3.3, 4.7), try await loudness(u, 6.3, 7.7))
+    ok("music plays at half its level", abs(one - want) < want * 0.05, (one, want))
+    ok("music repeats every 3 s", gap < 0.002 && abs(two - want) < want * 0.05 && abs(three - want) < want * 0.05, (gap, two, three))
+    // The last repeat is loud from 9 to 10 s, in the second half of the fade.
+    let (late, last) = (try await loudness(u, 9.0, 9.2), try await loudness(u, 9.85, 9.98))
+    ok("music fades out over the last 2 s", abs(late - want * 0.45) < want * 0.08 && last < want * 0.12, (late, last))
+    let (both, _) = try await finished([shot(source, 0, 6)], Finish(music: Music(file: song.file, title: "x", volume: 1)), "music-over-sound")
+    let (alone, _) = try await finished([shot(source, 0, 6)], Finish(), "sound-only")
+    let (mixed, plain, under) = (try await loudness(both, 0.3, 1.7), try await loudness(alone, 0.3, 1.7), try await loudness(both, 2.2, 2.8))
+    ok("the clip's own sound is still there under music", under > 0.02 && mixed > plain, (mixed, plain, under))
+    do {
+        let (url, why) = (up, "a file with no sound")
+        let had = try FileManager.default.contentsOfDirectory(atPath: out.path).count
+        do { _ = try await Engine.keepMusic(url, copies: out); ok("\(why) isn't accepted as music", false) }
+        catch { ok("\(why) isn't accepted as music, and leaves nothing behind", try FileManager.default.contentsOfDirectory(atPath: out.path).count == had, error.localizedDescription) }
+    }
+}
+do {
+    let pair = [shot(source, 0, 4), shot(second, 2, 6)]
+    let (u, d) = try await finished(pair, Finish(fade: .black), "fade-black")
+    let (dark, before, after) = (mean(try await frame(u, 4.0)), mean(try await frame(u, 3.5)), mean(try await frame(u, 4.5)))
+    ok("fade through black keeps the length", abs(d - 8) < 0.03, d)
+    ok("the picture is black at the join and whole on both sides", dark < 2 && before > 20 && after > 20, (dark, before, after))
+    let half = mean(try await frame(u, 3.86)), full = mean(try await frame(source, 3.86))
+    ok("the picture dims gradually", half > full * 0.2 && half < full * 0.8, (half, full))
+    let hush = try await loudness(u, 3.98, 4.02), loud = try await loudness(u, 3.0, 3.6)
+    ok("the sound dips with the picture", hush < loud * 0.2 && loud > 0.02, (hush, loud))
+}
+do {
+    let pair = [shot(source, 0, 4), shot(second, 2, 6)]
+    let (u, d) = try await finished(pair, Finish(fade: .crossfade), "crossfade")
+    let reel = try await Engine.makeReel(pair, copies: out, finish: Finish(fade: .crossfade)), plan = Finish(fade: .crossfade).timeline(pair.map(\.duration))
+    ok("a crossfade overlaps the clips by half a second", abs(d - 7.5) < 0.03 && abs(reel.duration - 7.5) < 0.001 && plan.end == 7.5, d)
+    ok("the list and the player agree on where clips begin", zip(reel.starts, plan.starts).allSatisfy { abs($0 - $1) < 0.001 } && plan.starts == [0, 3.5], reel.starts)
+    let (a, b, mix) = (try await frame(source, 3.76), try await frame(second, 2.26), try await frame(u, 3.76))
+    let even = zip(a, b).map { ($0 + $1) / 2 }
+    ok("mid-way the picture is an even mix of both clips", apart(mix, even) < 8 && apart(mix, a) > 2 * apart(mix, even) && apart(mix, b) > 2 * apart(mix, even), (apart(mix, even), apart(mix, a), apart(mix, b)))
+    let (first, last) = (try await frame(u, 3.0), try await frame(u, 4.5))
+    let (firstOnly, secondOnly) = (try await frame(source, 3.0), try await frame(second, 3.0))
+    ok("only one clip shows outside the fade", apart(first, firstOnly) < 5 && apart(last, secondOnly) < 5, (apart(first, firstOnly), apart(last, secondOnly)))
+    let (whole, _) = try await finished(pair.map { var s = $0; s.volume = 0; return s }, Finish(fade: .crossfade), "crossfade-muted")
+    let silent = try await loudness(whole, 0, 7)
+    ok("a muted clip stays silent through a crossfade", silent < 0.001, silent)
+    let joined = try await loudness(u, 3.7, 3.8)
+    ok("both clips are heard mid-way", joined > 0.01, joined)
+}
+do {
+    // Speed, volume, an upright clip without sound and a very short one together, with music.
+    let busy = [shot(source, 1, 3, speed: 0.5), shot(up, 0, 2), shot(second, 3, 3.3), shot(source, 5, 9, speed: 2, volume: 0), shot(second, 0, 2)]
+    for fade in Fade.allCases {
+        let finish = Finish(fade: fade, music: song), plan = finish.timeline(busy.map(\.duration))
+        let (_, d) = try await finished(busy, finish, "busy-\(fade)", .init(height: 720, shape: .square, fill: fade == .black))
+        ok("\(fade): mixed clips come out at the planned length", abs(d - plan.end) < 0.04, (d, plan.end))
+    }
+    ok("fades are shorter around a very short clip", zip(Fade.crossfade.joins(busy.map(\.duration)), [0.5, 0.1, 0.1, 0.5]).allSatisfy { abs($0 - $1) < 0.001 })
+    // An upright clip in a wide frame: the wide one has to fade away at the sides, not vanish at the end.
+    let (u, _) = try await finished([shot(source, 0, 4), shot(up, 0, 2)], Finish(fade: .crossfade), "crossfade-shapes", .init(height: 720, shape: .wide))
+    func side(_ t: Double) async throws -> Double { let f = try await frame(u, t); return mean((0..<36).flatMap { r in f[(r * 192)..<(r * 192 + 48)] }) }
+    let (full, mid, gone) = (try await side(3.4), try await side(3.76), try await side(4.2))
+    ok("a wide clip fades away around an upright one", mid > full * 0.3 && mid < full * 0.7 && gone < 2, (full, mid, gone))
+}
+do {
+    for (finish, clips) in [(Finish(music: song), 1), (Finish(fade: .black), 2), (Finish(fade: .crossfade, music: song), 2)] {
+        do { _ = try await finished((0..<clips).map { shot(source, Double($0), Double($0) + 1) }, finish, "refused", .original); ok("original refuses \(finish.extras(clips: clips)!)", false) }
+        catch { ok("original refuses \(finish.extras(clips: clips)!)", fileSize(out.appendingPathComponent("refused.mp4").path) == nil, error.localizedDescription) }
+    }
+    ok("one clip has nothing to fade into, so original is allowed", Finish(fade: .black).extras(clips: 1) == nil)
+    do { _ = try await finished([shot(source, 0, 1)], Finish(music: Music(file: "gone.m4a", title: "Gone")), "missing"); ok("missing music is reported", false) }
+    catch { ok("missing music is reported", error.localizedDescription.contains("Gone"), error.localizedDescription) }
+}
+do {
+    struct Old: Codable { var shots: [Shot] }       // what earlier versions read and write
+    let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]
+    let list = [shot(source, 0, 4), shot(second, 1, 3, speed: 2)], before = try e.encode(Old(shots: list))
+    let opened = try JSONDecoder().decode(Project.self, from: before)
+    ok("an old list opens, and is saved again byte for byte", try opened.finish == Finish() && e.encode(Project(shots: opened.shots, finish: opened.finish)) == before)
+    let finish = Finish(fade: .crossfade, music: song), data = try e.encode(Project(shots: list, finish: finish))
+    let again = try JSONDecoder().decode(Project.self, from: data)
+    ok("music and fades are saved", again.finish == finish && again.shots == list)
+    ok("earlier versions still open the new list", try JSONDecoder().decode(Old.self, from: data).shots == list)
+    let odd = Data(#"{"shots":[],"fade":"sparkle","music":7}"#.utf8)
+    ok("unknown music or fades never cost the list", try JSONDecoder().decode(Project.self, from: odd).finish == Finish())
+}
