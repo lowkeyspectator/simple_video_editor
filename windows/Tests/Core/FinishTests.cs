@@ -133,10 +133,10 @@ public class FinishTests
         }
         Assert.Equal("", Note(Finish.None));
         Assert.Equal("", Note(new(Fade.Black), clips: 1));
-        Assert.Equal("Original isn't available because an untouched copy can't hold fades.", Note(new(Fade.Black)));
-        Assert.Equal("Original isn't available because an untouched copy can't hold music.", Note(new(Music: song)));
-        Assert.Equal("Original isn't available because an untouched copy can't hold music and fades.", Note(new(Fade.Crossfade, song)));
-        Assert.Equal("Original isn't available because “a” has a file type that can't be copied as it is. An untouched copy can't hold music either.",
+        Assert.Equal("Original isn't available because it can't hold fades.", Note(new(Fade.Black)));
+        Assert.Equal("Original isn't available because it can't hold music.", Note(new(Music: song)));
+        Assert.Equal("Original isn't available because it can't hold music and fades.", Note(new(Fade.Crossfade, song)));
+        Assert.Equal("Original isn't available because “a” has a file type that can't be copied as it is. Original can't hold music either.",
             new ExportChoice(Make(new(Music: song), "/music-1.m4a", (0, 3, 1)), canBeSmaller: true).Note);
     }
 

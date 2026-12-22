@@ -29,6 +29,7 @@ public sealed partial class ClipsPanel : UserControl
         switch (e.PropertyName)
         {
             case nameof(Editor.Shots) or nameof(Editor.Located) or nameof(Editor.Looking) or nameof(Editor.Showing): Update(); break;
+            case nameof(Editor.Checking): Refresh(); break;
             case nameof(Editor.Total): Count(); break;
             case nameof(Editor.Videos): Refresh(); break;       // one of them may have come from the cloud
             case nameof(Editor.PlayingShot): Follow(); break;
@@ -71,6 +72,8 @@ public sealed partial class ClipsPanel : UserControl
     {
         if (e.InRecycleQueue || e.ItemContainer is not ListViewItem { ContentTemplateRoot: ClipRow row } holder) return;
         row.Show((Guid)e.Item);
+        // The keyboard is on the list's item, so that is where the menu key looks for the menu.
+        if (row.ContextFlyout is { } menu) { row.ContextFlyout = null; holder.ContextFlyout = menu; }
         Describe(holder, row, e.ItemIndex);
         e.Handled = true;
     }

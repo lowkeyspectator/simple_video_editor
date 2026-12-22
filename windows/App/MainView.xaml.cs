@@ -116,6 +116,8 @@ public sealed partial class MainView : UserControl
         {
             Stage.Children.Add(cinema = new());
             FullChanged(window.Full);
+            // The video comes first. A Windows without them plays it all the same.
+            Careful.Later(() => _ = new MediaKeys(window.Handle, () => dialogs.Any), Microsoft.UI.Dispatching.DispatcherQueuePriority.Low);
         }
         return cinema;
     }

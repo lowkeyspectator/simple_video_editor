@@ -98,12 +98,11 @@ public sealed partial class VideoCard : Button
 
     private void Menu(object sender, object e)
     {
-        var menu = (MenuFlyout)sender;
-        menu.Items.Clear();
+        var items = Menus.Opening(sender, video?.Name.Title ?? "Video");
         if (video is not { } v) return;
-        menu.Items.Add(Menus.Item(Action, Short ? "\uE8C6" : "\uE768", Open));
-        menu.Items.Add(Menus.Item("Add whole video to highlights", "\uE710", () => _ = editor.AddWholeAsync(new[] { v.File })));
-        menu.Items.Add(new MenuFlyoutSeparator());
-        menu.Items.Add(Menus.Item("Show in File Explorer", "\uE838", () => Native.ShowInExplorer(v.File)));
+        items.Add(Menus.Item(Action, Short ? "\uE8C6" : "\uE768", Open));
+        items.Add(Menus.Item("Add whole video to highlights", "\uE710", () => _ = editor.AddWholeAsync(new[] { v.File })));
+        items.Add(new MenuFlyoutSeparator());
+        items.Add(Menus.Item("Show in File Explorer", "\uE838", () => Native.ShowInExplorer(v.File)));
     }
 }

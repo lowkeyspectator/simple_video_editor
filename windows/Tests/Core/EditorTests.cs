@@ -222,13 +222,63 @@ public class EditorTests
         editor.Dismiss();
         await Ui.Until(() => editor.Located.Count == 0 && !editor.Looking);
 
-        await editor.RelinkAsync(editor.Shots[0].Id, short_);
-        Assert.Contains("can't be the same one", editor.Problem?.Text);
+        await editor.RelinkAsync(editor.Shots[0].Id, Path.Combine(bench.Folder, "nope.mkv"));
+        Assert.Equal(("This video can't be used", "“nope” has no video that this PC can play."), (editor.Problem?.Title, editor.Problem?.Text));
+        Assert.Null(editor.Checking);
+        editor.Dismiss();
+
+        var hold = new TaskCompletionSource();
+        bench.Media.Slow = (short_, hold);
+        var running = editor.RelinkAsync(editor.Shots[0].Id, short_);
+        await Ui.Until(() => editor.Checking == editor.Shots[0].Id);
+        await editor.RelinkAsync(editor.Shots[0].Id, elsewhere);
+        Assert.Null(editor.Problem);
+        Assert.Equal(editor.Shots[0].Id, editor.Checking);
+        hold.SetResult();
+        bench.Media.Slow = null;
+        await running;
+        Assert.Null(editor.Checking);
+        Assert.Equal(("This is a different video", "“Other.mkv” is 0:20 long, but the missing video was 10:00. It isn't the same video, so the clips would show the wrong moments."), (editor.Problem?.Title, editor.Problem?.Text));
         editor.Dismiss();
         await editor.RelinkAsync(editor.Shots[0].Id, elsewhere);
         Assert.Null(editor.Problem);
         Assert.Equal(elsewhere, editor.Shots[0].Path);
         await editor.ShowAsync(Showing.Reel);
+        Assert.Null(editor.Problem);
+    });
+
+    [Fact]
+    public void DuplicatesSlowsAndMutesAMissingClip() => Run(async (bench, editor) =>
+    {
+        var file = await Open(bench);
+        editor.Select(10, 20);
+        editor.AddSelection();
+        Assert.True(await editor.FinishAsync(TimeSpan.FromSeconds(10)));
+        editor.GoHome();
+        File.Delete(file);
+        Directory.Delete(Path.Combine(bench.Home, "Shots"), true);
+        editor.Refresh();
+        await Ui.Until(() => editor.Located.Count == 0 && !editor.Looking);
+
+        var id = editor.Shots[0].Id;
+        editor.Duplicate(id);
+        editor.SetPace(id, 0.5);
+        editor.SetLevel(id, 0);
+        Assert.Equal((id, 0.5, 0.0, editor.Shots[0].Title, 1.0, 1.0), (editor.Shots[0].Id, editor.Shots[0].Pace, editor.Shots[0].Loudness, editor.Shots[1].Title, editor.Shots[1].Pace, editor.Shots[1].Loudness));
+        Assert.NotEqual(id, editor.Shots[1].Id);
+        Assert.Equal(editor.Shots[0].Path, editor.Shots[1].Path);
+        await Ui.Until(() => !editor.Looking);
+        Assert.True(await editor.FinishAsync(TimeSpan.FromSeconds(10)));
+        Assert.Empty(editor.Located);
+        Assert.Null(editor.Problem);
+
+        editor.Undo();
+        Assert.Equal((2, 0.5, 1.0), (editor.Shots.Count, editor.Shots[0].Pace, editor.Shots[0].Loudness));
+        editor.Undo();
+        Assert.Equal((2, 1.0, 1.0), (editor.Shots.Count, editor.Shots[0].Pace, editor.Shots[0].Loudness));
+        editor.Undo();
+        Assert.Equal((id, 1.0, 1.0), (Assert.Single(editor.Shots).Id, editor.Shots[0].Pace, editor.Shots[0].Loudness));
+        Assert.True(await editor.FinishAsync(TimeSpan.FromSeconds(10)));
         Assert.Null(editor.Problem);
     });
 
@@ -693,7 +743,7 @@ public class EditorTests
         Task<bool> Ask(string text) { asked.Add(text); return Task.FromResult(answer); }
 
         await editor.RelinkAsync(ids[0], Make("Too short.mkv", 599.05), Ask);
-        Assert.Equal("“Too short.mkv” ends before one of the clips begins, so it can't be used.", editor.Problem?.Text);
+        Assert.Equal(("This is a different video", "“Too short.mkv” ends before one of the clips begins, so it can't be used."), (editor.Problem?.Title, editor.Problem?.Text));
         editor.Dismiss();
         Assert.Empty(asked);
         await editor.RelinkAsync(ids[0], Make("Shorter.mkv", 599.5), Ask);

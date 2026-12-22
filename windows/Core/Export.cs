@@ -128,7 +128,7 @@ public sealed class ExportChoice : Observable
                     : $"Original isn't available because “{title}” has {why}, and {more} more {(more == 1 ? "clip doesn't" : "clips don't")} match either.");
             }
             if (reel.Extras is { } extras)
-                lines.Add(lines.Count == 0 ? $"Original isn't available because an untouched copy can't hold {extras}." : $"An untouched copy can't hold {extras} either.");
+                lines.Add(lines.Count == 0 ? $"Original isn't available because it can't hold {extras}." : $"Original can't hold {extras} either.");
             if (Height == 0)
             {
                 lines.Add("Fastest. Copies your picture and sound as they are, and only makes a few pictures next to each cut again.");
@@ -150,7 +150,7 @@ public sealed class ExportChoice : Observable
     public static string Name(int height) => height switch { 0 => "Original", 2160 => "4K", _ => $"{height}p" };
     public static string Detail(int height) => height switch
     {
-        0 => "No quality loss",
+        0 => "Best quality",
         2160 => "Sharpest",
         1440 => "Very sharp",
         1080 => "Best for sharing",

@@ -33,7 +33,7 @@ public sealed partial class App : Application
 
     // Compiled ahead of time, the app keeps only what the compiler sees being used. These classes come from Windows as
     // plain objects, and a cast to what they really are fails unless they are named here.
-    [DynamicDependency(Making, typeof(Style)), DynamicDependency(Making, typeof(SolidColorBrush)), DynamicDependency(Making, typeof(MenuFlyout))]
+    [DynamicDependency(Making, typeof(Style)), DynamicDependency(Making, typeof(SolidColorBrush)), DynamicDependency(Making, typeof(MenuFlyout)), DynamicDependency(Making, typeof(Setter))]
     [DynamicDependency(Making, typeof(TextBox)), DynamicDependency(Making, typeof(ListViewItem)), DynamicDependency(Making, typeof(ComboBoxItem)), DynamicDependency(Making, typeof(MenuFlyoutPresenter)), DynamicDependency(Making, typeof(FlyoutPresenter))]
     [DynamicDependency(Making, typeof(OverlappedPresenter)), DynamicDependency(Making, typeof(StorageFile)), DynamicDependency(Making, typeof(StorageFolder))]
     public App()

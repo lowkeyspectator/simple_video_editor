@@ -26,7 +26,9 @@ public sealed partial class ClipRow : UserControl
         if (Shot is not { } shot) return;
         var active = editor.Showing.Screen == Screen.Reel && editor.PlayingShot == Index;
         var found = editor.Located.TryGetValue(id, out var footage);
-        var missing = !found && !editor.Looking;
+        var checking = editor.Checking == id;
+        // It stays "missing" while its new video is opened, which can take a moment.
+        var missing = checking || (!found && !editor.Looking);
         var away = found && editor.Videos.Any(v => v.Away && v.File == footage.File);
 
         Heading.Text = $"Clip {Index + 1}{(missing ? "  ·  Missing" : "")}";
@@ -38,7 +40,9 @@ public sealed partial class ClipRow : UserControl
 
         Cloud.Visibility = Look.When(away);
         Art.Visibility = Look.Unless(missing);
-        Lost.Visibility = Search.Visibility = Look.When(missing);
+        Lost.Visibility = Look.When(missing);
+        Search.Visibility = Look.When(missing && !checking);
+        Look.Spin(Ring, checking);
         if (found) Art.Show(new(footage.File, Math.Max(0, shot.Start - footage.Offset + Math.Min(4, shot.Length / 2)), 240, Math.Min(1, shot.Length / 3)), away: away);
 
         Mark.Glyph = active ? "\uE767" : "\uE76F";
@@ -58,24 +62,19 @@ public sealed partial class ClipRow : UserControl
 
     private void Menu(object sender, object e)
     {
-        var items = ((MenuFlyout)sender).Items;
-        items.Clear();
+        var items = Menus.Opening(sender, $"Clip {Index + 1}");
         if (Shot is not { } shot) return;
         int i = Index, last = editor.Shots.Count - 1;
+        // Only the first line differs. The rest is there even when the video itself is missing.
         if (Lost.Visibility == Visibility.Visible)
-        {
             items.Add(Menus.Item("Find the video…", "\uE721", () => _ = App.Window.View.FindVideoAsync(id)));
-            items.Add(new MenuFlyoutSeparator());
-        }
         else
-        {
             items.Add(Menus.Item("Trim clip", "\uE8C6", () => editor.Show(Showing.Trim(id)), "Enter"));
-            items.Add(Menus.Item("Play all from here", "\uE768", () => editor.Show(Showing.Reel, editor.StartOf(i), play: true)));
-            items.Add(Menus.Item("Duplicate", "\uE8C8", () => editor.Duplicate(id)));
-            items.Add(new MenuFlyoutSeparator());
-            Menus.AddClipChoices(items, shot);
-            items.Add(new MenuFlyoutSeparator());
-        }
+        items.Add(Menus.Item("Play all from here", "\uE768", () => editor.Show(Showing.Reel, editor.StartOf(i), play: true)));
+        items.Add(Menus.Item("Duplicate", "\uE8C8", () => editor.Duplicate(id)));
+        items.Add(new MenuFlyoutSeparator());
+        Menus.AddClipChoices(items, shot);
+        items.Add(new MenuFlyoutSeparator());
         items.Add(Menus.Item("Move to start", null, () => editor.Move(id, 0), enabled: i > 0));
         items.Add(Menus.Item("Move earlier", null, () => editor.Move(id, i - 1), "Alt+Up", i > 0));
         items.Add(Menus.Item("Move later", null, () => editor.Move(id, i + 1), "Alt+Down", i < last));

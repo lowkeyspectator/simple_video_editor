@@ -330,4 +330,117 @@ internal static unsafe partial class Desktop
 
     [DllImport("user32")] public static extern bool IsZoomed(nint window);
     public static void Maximize(nint window) => ShowWindow(window, 3);
+
+    /// <summary>Presses one key without bringing the tested program to the front. A media key is for whoever is playing.</summary>
+    public static void MediaKey(ushort key)
+    {
+        Input Stroke(bool up) => new() { Type = 1, Key = key, Scan = (ushort)MapVirtualKeyW(key, 0), KeyFlags = up ? 2u : 0 };
+        Send(Stroke(false));
+        Thread.Sleep(15);
+        Send(Stroke(true));
+    }
+
+    /// <summary>Puts the tested window out of the way. Minimizing works while it is in front; taking the keyboard from it does not.</summary>
+    public static void Minimize(nint window) => ShowWindow(window, 6);
+
+    /// <summary>Brings a minimized window back to the size it had.</summary>
+    public static void Restore(nint window) => ShowWindow(window, 9);
+
+    /// <summary>Brings what covers the tested program to the front with a click. A busy machine can take a while for it.</summary>
+    public static void Leave(nint window)
+    {
+        double x = Whole.Width / 2.0, y = Whole.Height / 2.0;
+        for (var tries = 0; tries < 6 && Front(0); tries++)
+        {
+            Point(x, y);
+            Send(At(x, y, 0x2));
+            Thread.Sleep(40);
+            Send(At(x, y, 0x4));
+            Thread.Sleep(250);
+        }
+        if (!Front(0.3)) return;
+        Console.WriteLine($"        a click on {Describe(GetAncestor(WindowFromPoint(new() { X = (int)x, Y = (int)y }), 2))} left {Describe(GetForegroundWindow())} in front, so that is minimised");
+        Minimize(window);
+    }
+}
+
+/// <summary>Hears when a taskbar button blinks. Windows only tells a window that asked, and only on that window's own thread.</summary>
+internal sealed class Flashes : IDisposable
+{
+    private readonly Thread thread;
+    private readonly ManualResetEventSlim ready = new();
+    private readonly List<nint> seen = [];
+    private readonly object gate = new();
+    private uint threadId;
+    public bool Hears { get; private set; }
+
+    public Flashes()
+    {
+        thread = new Thread(Listen) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        ready.Wait(TimeSpan.FromSeconds(10));
+    }
+
+    public bool Saw(nint window) { lock (gate) return seen.Contains(window); }
+    public void Forget() { lock (gate) seen.Clear(); }
+    /// <summary>Which windows blinked, so a missed one can be told apart from none at all.</summary>
+    public string Report { get { lock (gate) return seen.Count == 0 ? "no blink" : string.Join(" ", seen.Select(h => h.ToString("X"))); } }
+
+    public void Dispose()
+    {
+        if (Hears) PostThreadMessageW(threadId, 0x12, 0, 0);     // WM_QUIT, so the loop ends
+        if (thread.Join(5000)) ready.Dispose();
+    }
+
+    private void Note(nint window) { lock (gate) if (!seen.Contains(window)) seen.Add(window); }
+
+    private void Listen()
+    {
+        Hook? window = null;
+        var registered = false;
+        try
+        {
+            threadId = GetCurrentThreadId();
+            var message = RegisterWindowMessageW("SHELLHOOK");
+            window = new Hook(message, Note);
+            window.CreateHandle(new System.Windows.Forms.CreateParams());
+            registered = message != 0 && FindWindowW("Shell_TrayWnd", null) != 0 && RegisterShellHookWindow(window.Handle);
+            Hears = registered;
+            ready.Set();
+            if (!registered) return;
+            System.Windows.Forms.Application.Run();
+        }
+        catch (Exception e)
+        {
+            Hears = false;
+            Console.WriteLine($"        the taskbar button can't be watched ({e.Message})");
+        }
+        finally
+        {
+            if (window is { Handle: not 0 })
+            {
+                if (registered) DeregisterShellHookWindow(window.Handle);
+                window.DestroyHandle();
+            }
+            ready.Set();
+        }
+    }
+
+    [DllImport("user32", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessageW(string name);
+    [DllImport("user32")] private static extern bool RegisterShellHookWindow(nint window);
+    [DllImport("user32")] private static extern bool DeregisterShellHookWindow(nint window);
+    [DllImport("user32")] private static extern bool PostThreadMessageW(uint thread, uint message, nint w, nint l);
+    [DllImport("kernel32")] private static extern uint GetCurrentThreadId();
+    [DllImport("user32", CharSet = CharSet.Unicode)] private static extern nint FindWindowW(string? kind, string? title);
+
+    private sealed class Hook(uint message, Action<nint> note) : System.Windows.Forms.NativeWindow
+    {
+        protected override void WndProc(ref System.Windows.Forms.Message m)
+        {
+            // 0x8006 is the news that a taskbar button blinked, and lParam is that window.
+            if ((uint)m.Msg == message && m.WParam == 0x8006) note(m.LParam);
+            base.WndProc(ref m);
+        }
+    }
 }

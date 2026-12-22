@@ -26,7 +26,7 @@ public sealed record Finish(Fade Fade = Fade.None, Music? Music = null)
 {
     public static readonly Finish None = new();
 
-    /// <summary>What an untouched copy of this many clips can't hold, in words. Null when there is nothing.</summary>
+    /// <summary>What Original can't hold of this for so many clips, in words. Null when there is nothing.</summary>
     public string? Extras(int clips) => (Music is not null, Fade != Fade.None && clips > 1) switch
     {
         (true, true) => "music and fades",

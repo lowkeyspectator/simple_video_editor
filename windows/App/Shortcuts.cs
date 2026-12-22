@@ -15,6 +15,7 @@ public sealed partial class Shortcuts : UserControl
         [
             ("Space", "Play or pause"), ("← →", "Back or forward one jump"), (", .", "Back or forward one frame"), ("J L", "Back or forward 5 seconds"),
             ("Home End", "To the beginning or the end"), ("[ ]", "Slower or faster"), ("E", "Play the end of your highlights"), ("F11", "Full screen"),
+            ("Media keys", "Play, pause and skip, also from a headset or while another app is in front"),
         ]),
         ("Everywhere",
         [
@@ -50,12 +51,12 @@ public sealed partial class Shortcuts : UserControl
     {
         var line = new Grid { ColumnSpacing = 16, ColumnDefinitions = { new() { Width = new(Math.Min(136 * Look.TextScale, 230)) }, new() } };
         var caps = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        // Names of two words are one key.
-        foreach (var key in keys is "Side buttons" ? [keys] : keys.Split(' '))
+        // Names of two words are one key. A comma is only three pixels wide, so its text gets all the room inside the key.
+        foreach (var key in keys is "Side buttons" or "Media keys" ? [keys] : keys.Split(' '))
             caps.Children.Add(new Border
             {
                 Style = (Style)Application.Current.Resources["KeyCapStyle"],
-                Child = new TextBlock { Text = key, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center },
+                Child = new TextBlock { Text = key, FontSize = 12, MinWidth = 10, HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center },
             });
         var words = new TextBlock { Text = what, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(words, 1);

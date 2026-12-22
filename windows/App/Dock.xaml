@@ -56,7 +56,7 @@
                         <FontIcon FontSize="{StaticResource IconTiny}" Glyph="&#xE70D;" />
                     </Button>
                 </StackPanel>
-                <Button x:Name="Export" Margin="4,0,0,0" Click="Exports" Style="{StaticResource ActionButtonStyle}" ToolTipService.ToolTip="Save your highlights as a video (Ctrl+E)">
+                <Button x:Name="Export" Margin="4,0,0,0" AutomationProperties.Name="Export…" Click="Exports" Style="{StaticResource ActionButtonStyle}" ToolTipService.ToolTip="Save your highlights as a video (Ctrl+E)">
                     <StackPanel Style="{StaticResource IconWordsStyle}">
                         <FontIcon FontSize="{StaticResource IconNormal}" Glyph="&#xEDE1;" />
                         <TextBlock Text="Export…" />

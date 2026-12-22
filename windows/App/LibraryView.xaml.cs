@@ -131,9 +131,8 @@ public sealed partial class LibraryView : UserControl
 
     private void SortMenu(object sender, object e)
     {
-        var menu = (MenuFlyout)sender;
-        menu.Items.Clear();
-        foreach (var item in Menus.Choices("Sort by", Enum.GetValues<Order>(), order, o => o.ToString(), o => { order = o; Sorted(); })) menu.Items.Add(item);
+        var items = Menus.Opening(sender, "Sort by");
+        foreach (var item in Menus.Choices("Sort by", Enum.GetValues<Order>(), order, o => o.ToString(), o => { order = o; Sorted(); })) items.Add(item);
     }
 
     private void PickFolder(object sender, RoutedEventArgs e) => _ = App.Window.View.PickFolderAsync();

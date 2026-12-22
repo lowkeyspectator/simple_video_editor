@@ -77,6 +77,7 @@ internal static unsafe partial class Desktop
     [DllImport("user32")] private static extern nint WindowFromPoint(Place point);
     [DllImport("user32")] private static extern nint GetAncestor(nint window, uint which);
     [DllImport("user32")] private static extern bool ShowWindow(nint window, int how);
+    [DllImport("user32")] private static extern bool IsIconic(nint window);
     [DllImport("user32")] private static extern bool IsWindowVisible(nint window);
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern nint FindWindowExW(nint parent, nint after, string? kind, string? title);
 
@@ -171,6 +172,7 @@ internal static unsafe partial class Desktop
     /// </summary>
     public static void Activate(nint window)
     {
+        if (IsIconic(window)) Restore(window);
         SetForegroundWindow(window);
         if (Front(0.6)) return;
         var place = Bounds(window);
@@ -271,12 +273,14 @@ internal static unsafe partial class Desktop
     // MARK: Starting the app
 
     [DllImport("advapi32", SetLastError = true)] private static extern bool SaferCreateLevel(uint scope, uint level, uint open, out nint made, nint nothing);
+    [DllImport("advapi32")] private static extern bool SaferCloseLevel(nint level);
     [DllImport("advapi32", SetLastError = true)] private static extern bool SaferComputeTokenFromLevel(nint level, nint from, out nint token, uint how, nint nothing);
     [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool ConvertStringSidToSidW(string name, out nint made);
     [DllImport("advapi32", SetLastError = true)] private static extern bool SetTokenInformation(nint token, int what, nint* data, int size);
     [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool CreateProcessAsUserW(nint token, string program, char* line, nint a, nint b, bool inherit, uint how, nint environment, string? folder, byte* start, nint* made);
     [DllImport("kernel32")] private static extern bool CloseHandle(nint handle);
+    [DllImport("kernel32")] private static extern nint LocalFree(nint memory);
 
     /// <summary>
     /// GitHub's account is an administrator, and all it starts may do anything. The programs of people may not, and
@@ -288,20 +292,16 @@ internal static unsafe partial class Desktop
         static void Must(bool worked) { if (!worked) throw new System.ComponentModel.Win32Exception(); }
         Must(SaferCreateLevel(2, 0x20000, 1, out var level, 0));
         Must(SaferComputeTokenFromLevel(level, 0, out var token, 0, 0));
+        SaferCloseLevel(level);     // Windows only has room for a few dozen of them
         Must(ConvertStringSidToSidW("S-1-16-8192", out var medium));
         var label = stackalloc nint[] { medium, 0x20 };
         Must(SetTokenInformation(token, 25, label, 16));
+        LocalFree(medium);
         var start = stackalloc byte[104];
         *(int*)start = 104;
         var made = stackalloc nint[3];
         fixed (char* line = string.Join(' ', arguments.Prepend(program).Select(a => $"\"{a}\"")) + '\0')
-            for (var again = 0; !CreateProcessAsUserW(token, program, line, 0, 0, false, 0x08000000, 0, null, start, made); again++)     // no console of its own
-            {
-                // GitHub's Arm machine was once short of resources for a moment (1450). Everything else is a mistake.
-                Must(Marshal.GetLastWin32Error() == 1450 && again < 5);
-                Console.WriteLine("        Windows is short of resources, so nothing can be started right now");
-                Thread.Sleep(3000);
-            }
+            Must(CreateProcessAsUserW(token, program, line, 0, 0, false, 0x08000000, 0, null, start, made));     // no console of its own
         var process = System.Diagnostics.Process.GetProcessById((int)made[2]);
         _ = process.SafeHandle;     // or its exit code can't be read later
         CloseHandle(made[0]);

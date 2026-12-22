@@ -54,13 +54,12 @@ public sealed partial class Commands : UserControl
     private void Play(object sender, RoutedEventArgs e) => editor.Show(Showing.Reel, play: true);
     private void Browse(object sender, RoutedEventArgs e) => App.Window.View.Browsing = !App.Window.View.Browsing;
     private void Full(object sender, RoutedEventArgs e) => App.Window.ToggleFull();
-    private void MoreMenu(object sender, object e) => Menus.FillMore((MenuFlyout)sender);
+    private void MoreMenu(object sender, object e) => Menus.FillMore(sender);
 
     private void PlayMenu(object sender, object e)
     {
-        var menu = (MenuFlyout)sender;
-        menu.Items.Clear();
-        menu.Items.Add(Menus.Item("Play from the beginning", "\uE768", () => editor.Show(Showing.Reel, play: true)));
-        menu.Items.Add(Menus.Item("Play the ending", "\uE893", editor.PlayEnding, "E"));
+        var items = Menus.Opening(sender, "Highlights");
+        items.Add(Menus.Item("Play from the beginning", "\uE768", () => editor.Show(Showing.Reel, play: true)));
+        items.Add(Menus.Item("Play the ending", "\uE893", editor.PlayEnding, "E"));
     }
 }

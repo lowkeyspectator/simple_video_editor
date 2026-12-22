@@ -2,7 +2,7 @@
   <PropertyGroup>
     <!-- WPF is only here for its accessibility client, which finds the app's buttons the way Narrator does. -->
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -10,6 +10,8 @@
     <AssemblyName>tour</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <!-- The rules of Microsoft's Accessibility Insights. The app itself doesn't need this. -->
+    <PackageReference Include="Axe.Windows" Version="2.4.2" />
     <!-- A cloud of our own, for videos that aren't on the disk yet. -->
     <Compile Include="../../Tests/Media/CloudFolder.cs;../../Tests/Media/Check.cs" LinkBase="Cloud" />
     <Using Include="System.IO" />

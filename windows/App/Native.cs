@@ -143,6 +143,31 @@ internal static partial class Native
         if (done is { } d) taskbar.SetProgressValue(window, (ulong)(Math.Clamp(d, 0, 1) * 1000), 1000);
     }
 
+    // MARK: Calling the person back
+
+    [LibraryImport("user32")] private static partial nint GetForegroundWindow();
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FlashInfo
+    {
+        public uint Size;
+        public nint Window;
+        public uint Flags;
+        public uint Count;
+        public uint Timeout;
+    }
+
+    [LibraryImport("user32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool FlashWindowEx(in FlashInfo info);
+
+    /// <summary>Blinks the taskbar button until the person comes back. Nothing happens when this window is already the one in front.</summary>
+    public static unsafe void CallBack(nint window)
+    {
+        if (window == 0 || GetForegroundWindow() == window) return;
+        // 2 | 12 is the taskbar button, a few times, then left lit until the window is in front. Windows' own programs pass 3.
+        var info = new FlashInfo { Size = (uint)sizeof(FlashInfo), Window = window, Flags = 2 | 12, Count = 3 };
+        FlashWindowEx(in info);
+    }
+
     // MARK: The film
 
     /// <summary>Lets an element show what the player draws, which goes straight to the screen without XAML in between.</summary>

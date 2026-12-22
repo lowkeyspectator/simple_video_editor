@@ -287,23 +287,35 @@ public sealed partial class Editor
         Say("Split in two", undoes: true);
     }
 
+    /// <summary>The clip whose chosen video is being opened and measured. Null when none is.</summary>
+    public Guid? Checking { get; private set => Set(ref field, value); }
+
     /// <summary>Points clips whose video was moved or renamed at the file it is now.</summary>
     /// <param name="sure">Asks the person about a video that may be another one. Without it, the answer is yes.</param>
     public async Task RelinkAsync(Guid id, string file, Func<string, Task<bool>>? sure = null)
     {
+        if (Checking is not null) return;
         if (Find(id) is not { } lost) return;
         bool Family(Shot s) => string.Equals(s.Path, lost.Path, StringComparison.OrdinalIgnoreCase) && s.SourceSize == lost.SourceSize;
+        Checking = id;
         try
         {
             await FetchAsync([file]);
             var video = await media.OpenAsync(file);
             var apart = Math.Abs(video.Duration - lost.SourceDuration);
-            if (apart > 1) throw new EditorException($"That video is {Clock.Text(video.Duration)} long, but this clip came from one of {Clock.Text(lost.SourceDuration)}, so it can't be the same one.");
+            if (apart > 1)
+            {
+                Different($"“{Path.GetFileName(file)}” is {Clock.Text(video.Duration)} long, but the missing video was {Clock.Text(lost.SourceDuration)}. It isn't the same video, so the clips would show the wrong moments.");
+                return;
+            }
             var family = Shots.Where(Family).ToList();
             var found = (await Task.Run(() => store.Locate(family))).Found;
             var same = video.Bytes == lost.SourceSize;
             if (!same && family.Exists(s => !found.ContainsKey(s.Id) && s.Start > video.Duration - 0.1))
-                throw new EditorException($"“{Path.GetFileName(file)}” ends before one of the clips begins, so it can't be used.");
+            {
+                Different($"“{Path.GetFileName(file)}” ends before one of the clips begins, so it can't be used.");
+                return;
+            }
             if (!same && await Doubt(video, apart, family.Where(s => found.ContainsKey(s.Id)).Select(s => found[s.Id].File)) is { } doubt && sure is not null && !await sure(doubt)) return;
 
             // The same file fits all of its clips. Another version is only for those that have nothing else, and they become
@@ -329,7 +341,13 @@ public sealed partial class Editor
             Say(count == 1 ? "Footage found" : $"Footage found for {count} clips", undoes: true);
         }
         catch (OperationCanceledException) { }      // the person stopped the download
-        catch (Exception e) { Fail(e); }
+        catch (Exception e)
+        {
+            Problem = e is EditorException and not MissingCodecException ? new(e.Message, Title: "This video can't be used") : Problem.From(e);
+        }
+        finally { Checking = null; }
+
+        void Different(string text) => Problem = new(text, Title: "This is a different video");
     }
 
     /// <summary>What speaks against a video being the one that was lost. Null when nothing does.</summary>

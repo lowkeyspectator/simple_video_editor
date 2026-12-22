@@ -74,6 +74,27 @@ internal sealed partial class Session
         return false;
     }
 
+    /// <summary>How many of these are on the screen, in every window of the app. Reading the tree can fail while a window changes, so that is tried again.</summary>
+    public int Count(string name, ControlType type)
+    {
+        for (var until = Stopwatch.StartNew();;)
+        {
+            try
+            {
+                var n = 0;
+                foreach (var window in Windows)
+                    foreach (AutomationElement e in window.FindAll(TreeScope.Subtree, Condition.TrueCondition))
+                        if (e.Current is { IsOffscreen: false } c && c.ControlType == type && c.Name == name) n++;
+                return n;
+            }
+            catch (Exception x) when (x is ElementNotAvailableException or System.Runtime.InteropServices.COMException or InvalidOperationException)
+            {
+                if (until.Elapsed.TotalSeconds > 2) return 0;
+                Thread.Sleep(60);
+            }
+        }
+    }
+
     /// <summary>Whether a yellow button can really be seen. One that is fading away is still in the list of controls.</summary>
     public bool Yellow(string name)
     {
@@ -101,5 +122,42 @@ internal sealed partial class Session
             .Where(e => e.Current is { IsOffscreen: false, IsKeyboardFocusable: true, Name.Length: 0 } && e.Current.ControlType != ControlType.Window && e.Current.ControlType != ControlType.Pane)
             .Select(e => $"{e.Current.LocalizedControlType} {e.Current.ClassName} {e.Current.AutomationId} at {e.Current.BoundingRectangle}").ToList();
         Check(nameless.Count == 0, $"every control has a name: {screen}{string.Concat(nameless.Select(n => $"\n            {n}"))}");
+        Audit(screen);
+    }
+
+    // MARK: Accessibility
+
+    /// <summary>The screens that were looked at already. That takes seconds, and the dark theme has no rules of its own.</summary>
+    private static readonly HashSet<string> audited = [];
+
+    /// <summary>Lets Microsoft's own rules for people who can't see the screen look at the app. A scan that can't be done is only written down.</summary>
+    public void Audit(string screen)
+    {
+        if (!audited.Add(screen)) return;
+        var clock = Stopwatch.StartNew();
+        try
+        {
+            var config = Axe.Windows.Automation.Config.Builder.ForProcessId(process.Id).WithOutputFileFormat(Axe.Windows.Automation.OutputFileFormat.None).WithDPIAwareness(new SameScale()).Build();
+            var found = Axe.Windows.Automation.ScannerFactory.CreateScanner(config).Scan(null).WindowScanOutputs.SelectMany(w => w.Errors)
+                .GroupBy(e => (Rule: $"{e.Rule.ID}", Kind: Said(e.Element, "ClassName"))).ToList();
+            var report = $"Accessibility, {screen}: {(found.Count == 0 ? "nothing" : $"{found.Sum(f => f.Count())} mistakes")} found in {clock.Elapsed.TotalSeconds:0.0} s";
+            foreach (var same in found)
+            {
+                report += $"\n          {same.Key.Rule}, {same.Count()} times: {same.First().Rule.Description}";
+                foreach (var e in same.Take(3))
+                    report += $"\n            {Said(e.Element, "LocalizedControlType")} “{Said(e.Element, "Name")}”, {same.Key.Kind} {Said(e.Element, "AutomationId")} at {Said(e.Element, "BoundingRectangle")}, in “{Said(e.Element.Parent, "Name")}”, {Said(e.Element.Parent, "ClassName")}";
+            }
+            Check(found.Count == 0, report);
+        }
+        catch (Exception e) { Console.WriteLine($"        Accessibility, {screen}: couldn't be tested after {clock.Elapsed.TotalSeconds:0.0} s. {e.GetType().Name}: {e.Message}"); }
+
+        static string Said(Axe.Windows.Automation.ElementInfo? element, string what) => element?.Properties?.GetValueOrDefault(what)?.ReplaceLineEndings(" ") ?? "";
+    }
+
+    /// <summary>The tour knows the screen's scale already, and must not think that it is another one from now on.</summary>
+    private sealed class SameScale : Axe.Windows.Automation.IDPIAwareness
+    {
+        public object Enable() => this;
+        public void Restore(object dpiState) { }
     }
 }

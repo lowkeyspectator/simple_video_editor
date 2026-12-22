@@ -182,6 +182,7 @@ public sealed partial class CinemaView : UserControl
         Collection.Brief = width < 900;
         Dock.Margin = compact ? new(12, 0, 12 + covered, 12) : new(24, 0, 24 + covered, 24);
         Forwards.Margin = new(16, 0, 16 + covered, 0);
+        Dock.Listed = App.Window.View.Browsing;
         Dock.Fit(width - covered / Look.TextScale);
         Update();
     }
@@ -207,8 +208,14 @@ public sealed partial class CinemaView : UserControl
 
     private void AreaMenu(object sender, object e)
     {
-        var items = ((MenuFlyout)sender).Items;
-        items.Clear();
+        var name = editor.Showing switch
+        {
+            { Screen: Screen.Reel } => "Highlights",
+            { Screen: Screen.Clip, Clip: var id } => $"Clip {editor.Shots.TakeWhile(s => s.Id != id).Count() + 1}",
+            { File: { } file } => new ClipName(file).Title,
+            _ => "Video",
+        };
+        var items = Menus.Opening(sender, name);
         items.Add(Menus.Item(Look.PlayName(editor.Head.Playing), Look.PlayIcon(editor.Head.Playing), editor.TogglePlay, "Space"));
         items.Add(new MenuFlyoutSeparator());
         items.Add(Menus.Item("Back one frame", "\uE76B", () => editor.Step(-1), ","));

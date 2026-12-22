@@ -166,7 +166,8 @@ public sealed partial class Editor
 
     /// <summary>The chosen playback speed. The open clip's own comes on top.</summary>
     public double Rate { get; private set => Set(ref field, value); } = 1;
-    private double Speed => Rate * (Editing?.Pace ?? 1);
+    /// <summary>How fast the playhead moves.</summary>
+    public double Speed => Rate * (Editing?.Pace ?? 1);
     private double? stopAt;
 
     private void PlayerChanged()

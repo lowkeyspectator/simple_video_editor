@@ -12,7 +12,7 @@ public readonly record struct Piece(Shot Shot, MediaInfo Source, double Start, d
     public Part Part => new(Source.File, Start, End, Shot.Pace, Shot.Loudness);
 }
 
-/// <summary>A clip that rules out an untouched copy, and why: "a different size", "a changed speed".</summary>
+/// <summary>A clip that rules out Original, and why: "a different size", "a changed speed".</summary>
 public readonly record struct Obstacle(string Title, string Why);
 
 /// <summary>All the clips laid end to end, and what they have in common.</summary>
@@ -37,13 +37,13 @@ public sealed class Reel
     public bool HasSound { get; }
     /// <summary>Clips that can only keep their sound by being copied untouched, and the kind of it, which this PC can't play.</summary>
     public IReadOnlyList<(string Title, string Kind)> Silent { get; }
-    /// <summary>Roughly how big an untouched copy is.</summary>
+    /// <summary>Roughly how big Original is.</summary>
     public long Bytes { get; }
     /// <summary>Bytes a second of the richest footage. Nothing is gained by going far beyond it.</summary>
     public double Flow { get; }
     /// <summary>Empty when the clips can be joined without changing anything.</summary>
     public IReadOnlyList<Obstacle> Obstacles { get; }
-    /// <summary>What is added to the clips and can't be in an untouched copy, in words. Null when there is nothing.</summary>
+    /// <summary>What is added to the clips and Original can't hold, in words. Null when there is nothing.</summary>
     public string? Extras { get; }
 
     public IEnumerable<double> Starts => Pieces.Select(p => p.At);

@@ -7,6 +7,7 @@ using System.Diagnostics;
 using SimpleVideoEditor.Tour;
 using static SimpleVideoEditor.Tour.Session;
 using CloudFolder = SimpleVideoEditor.Media.Tests.CloudFolder;
+using MediaPanels = Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager;
 
 if (args[0] == "offer") { Desktop.Offer(args[1], args[2] == "names", args[3..]); return 0; }        // see Desktop.DropFiles
 
@@ -315,6 +316,7 @@ Part("library", () =>
     app.RightClick("Trim video, Riding over the pass*");
     Check(app.Has("Show in File Explorer"), "a video has a menu");
     app.Shot("library-menu");
+    app.Audit("a video's menu");
     app.Keys(Esc);
     Desktop.Dark(true);
     Rest(0.5);
@@ -429,7 +431,77 @@ Part("watch", () =>
     app.Close();
 });
 
-// Where the time goes while a video plays. Without a graphics chip, the processor does all the drawing.
+Part("keys", () =>
+{
+    static T Now<T>(Windows.Foundation.IAsyncOperation<T> what) => what.AsTask().GetAwaiter().GetResult();
+    // Windows Server 2022 lacks the service that keeps track of what is playing, so not even Windows' own player is shown there.
+    using (var service = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\NPSMSvc"))
+        if (service is null) { Console.WriteLine("        This Windows doesn't show what is playing, so nothing of this could be tested."); return; }
+    var panels = Now(MediaPanels.RequestAsync());
+    using var app = new Session(exe, Home("keys", videos));
+    app.Size(1280, 860);
+
+    Windows.Media.Control.GlobalSystemMediaTransportControlsSession? Panel() =>
+        panels.GetSessions().FirstOrDefault(s => s.SourceAppUserModelId.Contains("simple_video_editor", StringComparison.OrdinalIgnoreCase));
+    string Shown()
+    {
+        try
+        {
+            if (Panel() is not { } panel) return "nothing";
+            var words = Now(panel.TryGetMediaPropertiesAsync());
+            return $"{panel.GetPlaybackInfo().PlaybackStatus}: {words.Title}{(words.Subtitle is { Length: > 0 } more ? $", {more}" : "")}";
+        }
+        catch (Exception e) when (e is System.Runtime.InteropServices.COMException or NullReferenceException) { return e.Message; }      // it is just changing
+    }
+    void Expect(string wanted, string what)
+    {
+        var shown = Shown();
+        for (var clock = Stopwatch.StartNew(); shown != wanted && clock.Elapsed.TotalSeconds < 8; shown = Shown()) Rest(0.1);
+        Check(shown == wanted, $"{what} ({shown})");
+    }
+
+    app.Click("Watch video, Sunset on the lake*");
+    app.Get("Pause");
+    Expect("Playing: Sunset on the lake", "Windows shows which video is playing");
+    Rest(1);
+    Console.WriteLine($"        {(Now(Panel()!.TryGetMediaPropertiesAsync()).Thumbnail is null ? "without a picture" : "with a picture of it")}, and at {Panel()!.GetTimelineProperties().Position.TotalSeconds:0.0} of {Panel()!.GetTimelineProperties().EndTime.TotalSeconds:0.0} s");
+    Now(Panel()!.TryPauseAsync());
+    Check(app.Has("Play"), "its button for pausing pauses it");
+    Expect("Paused: Sunset on the lake", "and Windows knows");
+    Now(Panel()!.TryChangePlaybackPositionAsync(TimeSpan.FromSeconds(50).Ticks));
+    double At() => app.Value(app.Get("Position in video", ControlType.Slider));
+    for (var i = 0; i < 40 && Math.Abs(At() - 50) > 0.1; i++) Rest(0.1);
+    Check(Math.Abs(At() - 50) < 0.1, $"its bar leads to another place ({At():0.0} s)");
+    app.Keys(0xB3);
+    Check(app.Has("Pause"), "the key for playing plays it");
+    Desktop.Minimize(app.Window);
+    Rest(0.8);
+    Desktop.MediaKey(0xB3);
+    Expect("Paused: Sunset on the lake", "and pauses it while the window is minimised");
+    Desktop.MediaKey(0xB3);
+    Expect("Playing: Sunset on the lake", "and plays it again");
+    Desktop.Restore(app.Window);
+    Desktop.Activate(app.Window);
+
+    for (var i = 0; i < 2; i++)
+    {
+        app.Letter('g');
+        Rest(0.8);
+    }
+    app.Click("Play highlights*");
+    Expect("Playing: Highlights, Clip 1 of 2", "the highlights are there, too");
+    Desktop.MediaKey(0xB0);
+    Expect("Playing: Highlights, Clip 2 of 2", "the key for the next track leads to the next clip");
+    Desktop.MediaKey(0xB1);
+    Expect("Playing: Highlights, Clip 1 of 2", "and the one for the track before to the clip before");
+    app.Click("Go back, Highlights*");
+    app.Click("All videos*");
+    var left = Shown();
+    for (var i = 0; i < 40 && left != "nothing" && !left.StartsWith("Closed"); i++) { Rest(0.1); left = Shown(); }
+    Check(left == "nothing" || left.StartsWith("Closed"), $"back at all videos, nothing is playing any more ({left})");
+    app.Close();
+});
+
 Part("cost", () =>
 {
     Desktop.Dark(true);
@@ -542,6 +614,18 @@ Part("clips", () =>
     app.RightClick("Clip 3 of 5*");
     app.Shot("clip-menu");
     app.Keys(Esc);
+    var area = app.Get("Clip 3 of 5*", ControlType.ListItem).Current.BoundingRectangle;
+    Desktop.Click(area.Right - 60, area.Top + 6, right: true);
+    Check(app.Has("Trim clip"), "the whole row opens a clip's menu, not only its picture and its words");
+    app.Keys(Esc);
+    app.Get("Clip 3 of 5*", ControlType.ListItem).SetFocus();
+    app.Keys(0x5D);
+    Check(app.Has("Trim clip"), "the menu key opens it, too");
+    app.Keys(Esc);
+    app.Gone("Trim clip");
+    app.Keys(0x10, 0x79);
+    Check(app.Has("Trim clip"), "and so does Shift+F10");
+    app.Keys(Esc);
     app.Get("Clip 3 of 5*", ControlType.ListItem).SetFocus();
     app.Keys(Alt, Up);
     Check(app.Has("Clip 2 of 5, Sunset*"), "Alt and an arrow move a clip as well");
@@ -550,15 +634,22 @@ Part("clips", () =>
     Check(app.Has("Go back, Highlights  ·  1 of 5"), "the highlights play");
     Rest(1);
     app.Shot("reel");
+    var exports = app.Count("Export…", ControlType.Button);
+    Check(exports == 1, $"one Export… button while the highlights play ({exports})");
     app.Click("Show all 5 clips");
     Rest(1);
     app.Shot("clips-dark");
+    exports = app.Count("Export…", ControlType.Button);
+    Check(exports == 1, $"and the list's own is the only one while it is open ({exports})");
     app.Get("Clip 5 of 5*", ControlType.ListItem).SetFocus();
     app.Keys(0x2E);
     Check(app.Has("Clip 4 of 4*") && app.Has("Go back, Highlights*", 0), "a clip can be removed while the highlights play, and its list stays open");
     app.Keys(Ctrl, 'Z');
     Check(app.Has("Clip 5 of 5*") && app.Has("Go back, Highlights*", 0), "and Ctrl+Z brings it back there");
     app.Keys(Esc);
+    Rest(0.6);      // one that is fading away is still in the list of controls
+    exports = app.Count("Export…", ControlType.Button);
+    Check(exports == 1, $"and one again once the list has closed ({exports})");
     app.Close();
 });
 
@@ -639,6 +730,18 @@ Part("export", () =>
     app.Click("480p, Smallest file");
     app.Click("Export…", ControlType.Button);
     var file = Path.Combine(root, "Finished highlights.mp4");
+    using var flashes = new Flashes();
+    var deaf = false;
+    void Blink(bool on, string what)
+    {
+        if (!flashes.Hears)
+        {
+            if (!deaf) Console.WriteLine("        this machine doesn't say when a taskbar button blinks");
+            deaf = true;
+            return;
+        }
+        Check(flashes.Saw(app.Window) == on, $"{what} ({flashes.Report})");
+    }
     Name(app, file, "export-place");
     Check(app.Has("Exporting highlights"), "the export runs");
     app.Shot("exporting");
@@ -649,10 +752,13 @@ Part("export", () =>
         app.Shot("closing");
         app.Click("Keep exporting");
         Check(app.Running, "closing the window asks first, and the export goes on");
+        app.Audit("exporting, while it runs");
     }
     Check(app.Has("Your highlights are ready", 120), "the export finishes");
+    Blink(false, "nothing blinks when the export finishes while the window is in front");
     Rest(0.8);
     app.Shot("exported");
+    app.Audit("exporting, finished");
     Check(File.Exists(file) && new FileInfo(file).Length > 100_000, "the video is where it was asked for");
     app.Click("Share…", ControlType.Button);
     Rest(3);
@@ -667,10 +773,24 @@ Part("export", () =>
     Name(app, file);
     app.Click("Yes", ControlType.Button);
     app.Get("Exporting highlights");
-    using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read)) app.Has("Your highlights are ready", 120);
+    flashes.Forget();
+    var made = Path.Combine(root, "Finished highlights 2.mp4");
+    // Finished while another window is in front, so the taskbar button has to blink. A covered window's words can count as off the screen, so the new file is what we wait for.
+    using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read))
+        Desktop.Covered(() =>
+        {
+            Desktop.Leave(app.Window);
+            Check(!Desktop.Front(0.4), "another window is in front");
+            var clock = Stopwatch.StartNew();
+            while (clock.Elapsed.TotalSeconds < 120 && !File.Exists(made)) Thread.Sleep(80);
+            for (var i = 0; flashes.Hears && !flashes.Saw(app.Window) && i < 60; i++) Thread.Sleep(50);
+        });
+    Blink(true, "the taskbar button blinks when the export finishes behind another window");
+    Desktop.Activate(app.Window);
+    app.Has("Your highlights are ready", 15);
     Rest(0.8);
     app.Shot("exported-other-name");
-    Check(File.Exists(Path.Combine(root, "Finished highlights 2.mp4")) && app.Names().Any(n => n.Contains("“Finished highlights.mp4” is open in another app")), "a video that another program has open is kept, and the new one gets another name");
+    Check(File.Exists(made) && app.Names().Any(n => n.Contains("“Finished highlights.mp4” is open in another app")), "a video that another program has open is kept, and the new one gets another name");
     app.Click("Done");
     app.Close();
 });
@@ -856,8 +976,15 @@ Part("opened", () =>
         Fill(again, "maximised-full");
         again.Close();
     }
+    using (var again = new Session(exe, home))
+    {
+        Check(Desktop.IsZoomed(again.Window), "and is maximised again if it was");
+        again.Keys(F11);
+        Rest(1);
+        again.Close();
+    }
     using var last = new Session(exe, home);
-    Check(Desktop.IsZoomed(last.Window), "and fills the screen again if it did");
+    Check(Desktop.IsZoomed(last.Window), "also when it was closed in full screen");
     last.Close();
 });
 
@@ -882,6 +1009,20 @@ Part("trouble", () =>
     Check(app.Has("Clip 2 of 2, Summer party, Missing") && app.Has("Summer party"), "a clip whose video has gone says so, and which one to look for");
     Rest(0.8);
     app.Shot("missing");
+    app.RightClick("Clip 2 of 2, Summer party, Missing");
+    Check(app.Has("Find the video…") && app.Has("Play all from here") && app.Has("Duplicate") && app.Has("Clip speed") && app.Has("Clip volume"), "a missing clip can be found, played from, duplicated, slowed down or muted");
+    app.Shot("missing-menu");
+    app.Click("Duplicate");
+    Check(app.Has("Clip 3 of 3, Summer party, Missing") && app.Has("Clip 1 of 3*") && app.Has("Clip 2 of 3*"), "duplicating it makes three clips, and the new one is missing too");
+    app.Keys(Ctrl, 'Z');
+    Check(app.Has("Clip 2 of 2, Summer party, Missing") && !app.Has("Clip 3 of 3*", 0), "Ctrl+Z takes the copy away");
+    app.Click("Find…");
+    Check(app.Has("Find “Summer party.mp4”", 15), "Windows' own window says which video to look for");
+    // City at night is 16 seconds, and the missing video is 10.
+    Name(app, city);
+    Check(app.Has("This is a different video", 20), "a video of another length says so");
+    app.Shot("missing-different");
+    app.Click("OK");
     app.Click("Find…");
     Check(app.Has("Find “Summer party.mp4”", 15), "Windows' own window says which video to look for");
     Name(app, beach, "missing-find");
@@ -1051,6 +1192,7 @@ Part("music", () =>
         app.Keys(Ctrl, 'Z');
         Check(app.Has($"Music, Sunny afternoon, volume {Percent(0.5)}"), "one Ctrl+Z takes back all of its way");
 
+        app.Audit("the clips, with music");
         app.Click("Music, Sunny afternoon*");
         Rest(0.5);
         var bar = Knob().Current.BoundingRectangle;
@@ -1131,7 +1273,7 @@ Part("music", () =>
         app.Keys(Esc);
         app.Keys(Ctrl, 'E');
         app.Get("Export highlights");
-        Check(app.Names().Any(n => n.Contains("an untouched copy can't hold music and fades")), "the export window says why there is no original");
+        Check(app.Names().Any(n => n.Contains("it can't hold music and fades")), "the export window says why there is no original");
         Rest(0.6);
         app.Shot("music-export");
         app.Click("480p, Smallest file");
@@ -1280,7 +1422,7 @@ void Album(string name, bool dark, System.Drawing.Rectangle place)
     app.Get("Your highlights are ready", null, 120);
     Take("6-finished");
     double real = new FileInfo(film).Length / 1048576.0, told = size.Success ? double.Parse(size.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : 0;
-    Check(told > real * 0.7 && told < real * 1.5, $"the size it says for an untouched copy is about right ({told:0.00} MB, and it is {real:0.00})");
+    Check(told > real * 0.7 && told < real * 1.5, $"the size it says for Original is about right ({told:0.00} MB, and it is {real:0.00})");
     app.Press("Done");
     app.Close();
 }

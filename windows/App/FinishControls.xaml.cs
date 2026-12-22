@@ -143,8 +143,7 @@ public sealed partial class FinishControls : UserControl
 
     private void Fades(object sender, object e)
     {
-        var menu = (MenuFlyout)sender;
-        menu.Items.Clear();
-        foreach (var item in Menus.Choices("Between clips", Enum.GetValues<Fade>(), editor.Finish.Fade, Said, editor.SetFade)) menu.Items.Add(item);
+        var items = Menus.Opening(sender, "Fades");
+        foreach (var item in Menus.Choices("Between clips", Enum.GetValues<Fade>(), editor.Finish.Fade, Said, editor.SetFade)) items.Add(item);
     }
 }

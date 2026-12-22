@@ -23,7 +23,8 @@ public sealed partial class MainView
         explaining = true;
         while (editor.Problem is { } problem)
         {
-            var answer = problem.Store is null ? await AskAsync("Something went wrong", problem.Text)
+            Native.CallBack(window.Handle);
+            var answer = problem.Store is null ? await AskAsync(problem.Title ?? "Something went wrong", problem.Text)
                 : await AskAsync("Something is missing", problem.Text, "Open Microsoft Store", "Not now", ContentDialogButton.Primary);
             if (answer == ContentDialogResult.Primary) _ = Launcher.LaunchUriAsync(new(problem.Store!));
             if (editor.Problem == problem) editor.Dismiss();
@@ -110,6 +111,8 @@ public sealed partial class MainView
     /// <summary>The video of a clip was moved or renamed.</summary>
     public async Task FindVideoAsync(Guid clip)
     {
+        // One video is already being opened and measured. Another choice would only get in its way.
+        if (editor.Checking is not null) return;
         if (editor.Shots.FirstOrDefault(s => s.Id == clip) is not { } lost) return;
         var clips = editor.Shots.Count(s => s.Path == lost.Path && s.SourceSize == lost.SourceSize && !editor.Located.ContainsKey(s.Id));
         var title = $"Find “{Path.GetFileName(lost.Path)}”{(clips > 1 ? $", used by {clips} missing clips" : "")}";
@@ -148,6 +151,7 @@ public sealed partial class MainView
             if (export is not null) dialogs.Close(export);
             return;
         }
+        if (stage is ExportStage.Done) Native.CallBack(window.Handle);
         if (export is not null) { export.Show(stage); return; }
         export = new(window);
         export.Show(stage);

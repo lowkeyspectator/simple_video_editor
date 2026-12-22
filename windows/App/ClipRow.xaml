@@ -5,7 +5,10 @@
     xmlns:views="using:SimpleVideoEditor.Views">
     <UserControl.Resources>
         <!-- The clip that is playing stands out in yellow. -->
-        <Style x:Key="Resting" TargetType="Grid" />
+        <!-- Without a background, the gaps between the picture and the words would let the pointer through. -->
+        <Style x:Key="Resting" TargetType="Grid">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
         <Style x:Key="Playing" TargetType="Grid">
             <Setter Property="Background" Value="{ThemeResource ActionBrush}" />
         </Style>
@@ -50,5 +53,6 @@
         </StackPanel>
         <FontIcon x:Name="Mark" Grid.Column="2" Margin="0,0,6,0" FontSize="{StaticResource IconNormal}" />
         <Button x:Name="Search" Grid.Column="2" VerticalAlignment="Center" Click="Finds" Content="Find…" ToolTipService.ToolTip="Show where this video is now" Visibility="Collapsed" />
+        <ProgressRing x:Name="Ring" Grid.Column="2" Width="{StaticResource IconNormal}" Height="{StaticResource IconNormal}" MinWidth="16" MinHeight="16" VerticalAlignment="Center" AutomationProperties.Name="Checking the video" IsActive="False" ToolTipService.ToolTip="Checking the video" Visibility="Collapsed" />
     </Grid>
 </UserControl>

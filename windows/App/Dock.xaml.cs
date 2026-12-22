@@ -23,6 +23,18 @@ public sealed partial class Dock : UserControl
 
     public FlyoutBase[] Flyouts => [Speed.Flyout, AddLength.Flyout];
 
+    /// <summary>The list of clips is open. It has its own export button, so this one stays away.</summary>
+    public bool Listed
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            Update();
+        }
+    }
+
     private void Changed(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(Editor.Selection) or nameof(Editor.Showing) or nameof(Editor.Rate) or nameof(Editor.Quick)
@@ -31,6 +43,8 @@ public sealed partial class Dock : UserControl
 
     private void Update()
     {
+        // Doesn't wait for the highlights to be laid out, or there would be two of it for a moment.
+        Export.Visibility = Look.When(editor.Showing.Screen == Screen.Reel && !Listed);
         if (Look.Laying) return;
         var playing = editor.Head.Playing;
         PlayIcon.Glyph = Look.PlayIcon(playing);
@@ -45,7 +59,6 @@ public sealed partial class Dock : UserControl
         SpeedWords.Text = Look.Rate(editor.Rate);
         AutomationProperties.SetName(Speed, $"Playback speed, {Clock.Number(editor.Rate)} times");
         Find.Visibility = Start.Visibility = Adding.Visibility = Look.Unless(reel);
-        Export.Visibility = Look.When(reel);
         var finding = editor.FindingMoments;
         Find.IsEnabled = !finding;
         FindIcon.Visibility = Look.Unless(finding);
@@ -154,17 +167,11 @@ public sealed partial class Dock : UserControl
         if (editor.Editing is null) editor.AddSelection(); else editor.Close();
     }
 
-    private void Speeds(object sender, object e)
-    {
-        var items = ((MenuFlyout)sender).Items;
-        items.Clear();
-        Menus.AddSpeeds(items);
-    }
+    private void Speeds(object sender, object e) => Menus.AddSpeeds(Menus.Opening(sender, "Speed"));
 
     private void Lengths(object sender, object e)
     {
-        var items = ((MenuFlyout)sender).Items;
-        items.Clear();
+        var items = Menus.Opening(sender, "Quick add length");
         foreach (var item in Menus.Choices("Quick add length", Editor.QuickLengths, editor.Quick, v => $"Last {Look.Seconds(v)}", v => editor.Quick = v)) items.Add(item);
     }
 }

@@ -27,7 +27,8 @@ public sealed record Toast(string Text, Guid? Added = null, bool Undoes = false)
 
 /// <summary>Something that went wrong, in words the person can act on.</summary>
 /// <param name="Store">The page of an add-on in the Microsoft Store that would solve it.</param>
-public sealed record Problem(string Text, string? Store = null)
+/// <param name="Title">Shown above the words, when “Something went wrong” doesn't say what kind of problem it is.</param>
+public sealed record Problem(string Text, string? Store = null, string? Title = null)
 {
     public static Problem From(Exception e) => new(e is EditorException ? e.Message : $"{e.Message} ({e.GetType().Name})", (e as MissingCodecException)?.Store);
 }

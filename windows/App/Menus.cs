@@ -51,12 +51,28 @@ public static class Menus
         foreach (var item in Choices("Playback speed", Editor.Rates, editor.Rate, Look.Rate, editor.SetRate)) items.Add(item);
     }
 
-    /// <summary>Everything there is to do on the current screen that isn't a button already.</summary>
-    public static void FillMore(MenuFlyout menu)
+    /// <summary>
+    /// Empties a menu that is about to open and gives it a name, which screen readers say first. Only a style reaches the
+    /// part that has the name.
+    /// </summary>
+    public static IList<MenuFlyoutItemBase> Opening(object sender, string name)
     {
-        var items = menu.Items;
+        var menu = (MenuFlyout)sender;
+        menu.Items.Clear();
+        if (menu.MenuFlyoutPresenterStyle?.Setters is not [Setter { Value: string now }] || now != name)
+            menu.MenuFlyoutPresenterStyle = new(typeof(MenuFlyoutPresenter))
+            {
+                BasedOn = (Style)Application.Current.Resources["DefaultMenuFlyoutPresenterStyle"],
+                Setters = { new Setter(AutomationProperties.NameProperty, name) },
+            };
+        return menu.Items;
+    }
+
+    /// <summary>Everything there is to do on the current screen that isn't a button already.</summary>
+    public static void FillMore(object sender)
+    {
+        var items = Opening(sender, "More");
         var shell = App.Window.View;
-        items.Clear();
         void Line() { if (items.Count > 0 && items[^1] is not MenuFlyoutSeparator) items.Add(new MenuFlyoutSeparator()); }
 
         if (editor.Showing.Screen != Screen.Library)
