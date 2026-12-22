@@ -77,17 +77,34 @@ void Part(string name, Action run)
     Console.WriteLine($"        {clock.Elapsed.TotalSeconds:0} s");
 }
 
-Session Open()
+Session Open() => new(exe, home);
+
+/// <summary>The numbers can only be read where a video fills the screen. Going back to the library leaves the full screen.</summary>
+void Fill(Session app)
 {
-    var app = new Session(exe, home);
+    if (Desktop.Bounds(app.Window) is var now && now.Width >= Desktop.Whole.Width && now.Height >= Desktop.Whole.Height) return;
     app.Keys(F11);
     Rest(1);
-    return app;
+}
+
+/// <summary>Watches what is on the screen, and once more if a window of another program came up meanwhile.</summary>
+Watched Look(Session app, double seconds, Action begin)
+{
+    for (var again = 0; ; again++)
+    {
+        begin();
+        var seen = Numbers.Watch(seconds);
+        if (again == 2 || Desktop.Front(0)) return seen;
+        Console.WriteLine("        another window came up, so once more");
+        Desktop.Uncover();
+        Desktop.Activate(app.Window);
+    }
 }
 
 /// <summary>Opens a video, without the selection that short ones get.</summary>
 double? Show(Session app, Sample film)
 {
+    Fill(app);
     var (x, y) = Middle(app.Get($"Trim video, {film.Name}*"));
     Desktop.Click(x, y);
     var took = Numbers.Wait(n => n == 0, 10);
@@ -113,6 +130,9 @@ Part("start", () =>
     }
 });
 
+// These machines have no graphics chip, so their processor draws every single dot. A smaller screen leaves it time to look.
+Console.WriteLine($"\nScreen: {Desktop.Enlarge(1280, 720)}");
+
 // MARK: Watching
 
 Part("watch", () =>
@@ -126,7 +146,7 @@ Part("watch", () =>
 
         var wrong = new List<string>();
         var looks = 0;
-        void Look(string after)
+        void See(string after)
         {
             var time = app.Value(app.Get("Position in video"));
             var due = film.At(time);
@@ -134,7 +154,7 @@ Part("watch", () =>
             if (Numbers.Wait(n => n == due, 1.5) is null) wrong.Add($"#{Numbers.Now()} instead of #{due} at {time:0.0000} s after {after}");
         }
         void Say(char sign) { Desktop.Type(sign.ToString()); Rest(0.3); }
-        void Press(string what, int times, params ushort[] keys) { for (var i = 0; i < times; i++) app.Keys(keys); Look(what); }
+        void Press(string what, int times, params ushort[] keys) { for (var i = 0; i < times; i++) app.Keys(keys); See(what); }
 
         Press("End", 1, End);
         Press("Home", 1, HomeKey);
@@ -142,10 +162,10 @@ Part("watch", () =>
         Press("a quarter of a second forward, twice", 2, Right);
         Press("two frames back", 2, Shift, Left);
         app.Letter('l');
-        Look("5 seconds forward");
+        See("5 seconds forward");
         Press("a frame back", 1, Shift, Left);
         app.Letter('j');
-        Look("5 seconds back");
+        See("5 seconds back");
 
         var jumps = new List<double>();
         var random = new Random(7);
@@ -156,7 +176,7 @@ Part("watch", () =>
             Desktop.Click(line.X + line.Width * (0.02 + 0.96 * random.NextDouble()), line.Y + line.Height / 2);
             if (Numbers.Wait(n => n != before && n >= 0, 3) is { } took) jumps.Add(took * 1000);
             Rest(0.2);
-            Look("a click on the line");
+            See("a click on the line");
         }
         jumps.Sort();
         Check(wrong.Count == 0, $"{film.Name}: the right picture after all of {looks} moves{(wrong.Count == 0 ? "" : $", except {string.Join("; ", wrong)}")}");
@@ -166,16 +186,19 @@ Part("watch", () =>
         {
             // Typed as a sign, because these two aren't in the same place on every keyboard.
             for (var i = 0; speed == 2 && i < 5 && !app.Has("Playback speed, 2 times", 0); i++) Say(']');
-            Press("Home", 1, HomeKey);
-            Rest(0.3);
-            var work = app.Work;
-            var clock = Stopwatch.StartNew();
-            Desktop.Keys(Space);
-            var seen = Numbers.Watch(Math.Min(6, length / speed - 1.5));
+            var (work, clock) = (app.Work, Stopwatch.StartNew());
+            var seen = Look(app, Math.Min(6, length / speed - 1.5), () =>
+            {
+                if (app.Has("Pause", 0)) app.Keys(Space);
+                Press("Home", 1, HomeKey);
+                Rest(0.3);
+                (work, clock) = (app.Work, Stopwatch.StartNew());
+                Desktop.Keys(Space);
+            });
             var load = (app.Work - work).TotalSeconds / clock.Elapsed.TotalSeconds;
             if (speed == 1) app.Shot($"playing-{film.Made}");
             app.Keys(Space);
-            Look("pausing");
+            See("pausing");
             var trouble = seen.Compare(new([new(film, 0, length)]), speed, out var summary);
             Check(trouble is null, $"{film.Name} plays{(speed == 2 ? " at double speed" : "")}: {summary}{(trouble is null ? "" : $". {trouble}")}");
             Console.WriteLine($"        that takes {load * 100:0} % of one processor core, and {app.Memory / 1048576} MB of memory");
@@ -223,12 +246,16 @@ void Choose(Session app, string name, int five, int frames, int length)
 /// <summary>Plays all the highlights and compares every picture that comes up.</summary>
 void Play(Session app, string what, Expected due)
 {
-    var (x, y) = Middle(app.Get("Play highlights*"));
-    Desktop.Click(x, y);
-    var seen = Numbers.Watch(due.Length + 2.5);
+    var seen = Look(app, due.Length + 2.5, () =>
+    {
+        if (!app.Has("Play highlights*", 1)) app.Keys(Esc);
+        Fill(app);
+        var (x, y) = Middle(app.Get("Play highlights*"));
+        Desktop.Click(x, y);
+    });
     var trouble = seen.Compare(due, 1, out var summary);
     Check(trouble is null, $"{what}: {summary}{(trouble is null ? "" : $". {trouble}")}");
-    Console.WriteLine($"        the first picture is up after {seen.Seen.FirstOrDefault(s => s.Number == due.Pictures[0].Number).At * 1000:0} ms, and the cuts are at {string.Join(", ", due.Cuts.Skip(1).Select(c => $"{c:0.00}"))} s");
+    Console.WriteLine($"        the first picture is up after {seen.Begin(due, 1)?.At * 1000:0} ms, and the cuts are at {string.Join(", ", due.Cuts.Skip(1).Select(c => $"{c:0.00}"))} s");
     app.Keys(Esc);
 }
 

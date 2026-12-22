@@ -135,13 +135,20 @@ internal static unsafe class Numbers
 /// <param name="Blind">The longest time between two looks, in seconds.</param>
 internal sealed record Watched(List<(double At, int Number)> Seen, int Looks, double Blind)
 {
+    /// <summary>The first look at what was played. What is on the screen before it begins doesn't count, and the very first pictures can be gone before anybody looks.</summary>
+    public (double At, int Number)? Begin(Expected due, double speed)
+    {
+        var early = due.Pictures.TakeWhile(p => p.Time < 0.4 * speed).Select(p => p.Number).ToHashSet();
+        var i = Seen.FindIndex(s => early.Contains(s.Number));
+        return i < 0 ? null : Seen[i];
+    }
+
     /// <summary>Compares what was on the screen with what should have been.</summary>
     /// <param name="speed">How fast it was played.</param>
     /// <returns>What was wrong, or null.</returns>
     public string? Compare(Expected due, double speed, out string summary)
     {
-        // Before it begins, and after it has ended, nothing changes any more.
-        var seen = Seen.SkipWhile(s => s.Number != due.Pictures[0].Number).ToList();
+        var seen = Begin(due, speed) is { } first ? Seen.SkipWhile(s => s.At < first.At).ToList() : [];
         if (seen.Count < 3) { summary = $"only {seen.Count} pictures"; return $"it never played: {string.Join(", ", Seen.Take(8).Select(s => $"#{s.Number} at {s.At:0.00} s"))}"; }
         var strange = new List<string>();
         var found = new List<(double At, double Due)>();
