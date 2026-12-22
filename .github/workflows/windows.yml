@@ -154,4 +154,12 @@ jobs:
         run: windows/package.ps1
       - uses: actions/upload-artifact@v7
         if: always()
-        with: { name: "simple_video_editor-${{ runner.arch }}", path: windows/artifacts/package, if-no-files-found: ignore }
+        with: { path: windows/artifacts/package/*.zip, archive: false, if-no-files-found: ignore }
+      - name: See how Windows greets a downloaded copy
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: windows/Tests/Windows/greeting.ps1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: "greeting-${{ runner.arch }}", path: windows/artifacts/greeting, if-no-files-found: ignore }
