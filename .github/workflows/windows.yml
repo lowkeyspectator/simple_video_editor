@@ -97,7 +97,7 @@ jobs:
           $files = @(Get-ChildItem windows\Tests\videos\others\*.mp4)
           if ('${{ matrix.part }}' -eq 'play') {
               # In real time, so one at a time.
-              $files += 'x264', 'big', 'mixed', 'long', 'hevc', 'hevc-open', 'hdr', 'uneven', 'mixed-hevc' | ForEach-Object { Get-Item "joined\made-$_.mp4" -ErrorAction Ignore }
+              $files += 'x264', 'big', 'mixed', 'long', 'hevc', 'hevc-open', 'hdr', 'uneven', 'mixed-hevc', 'reorder' | ForEach-Object { Get-Item "joined\made-$_.mp4" -ErrorAction Ignore }
               & $watch play $files.FullName
           } else {
               $files += Get-ChildItem joined\made-*.mp4, joined\ends.mp4, joined\joined-x264.mp4, joined\joined-hevc.mp4 -ErrorAction Ignore

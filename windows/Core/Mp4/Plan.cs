@@ -377,7 +377,9 @@ internal sealed class Plan : IDisposable
     private void RepeatStartUp()
     {
         if (Video.Kinds.Count < 2) return;
-        var data = Video.Kinds.ConvertAll(k => Picture.StartUp(k.Own));
+        var most = Demand.Most(Video.Kinds.Select(k => k.Own));
+        for (var i = 0; i < Video.Entries.Count; i++) Video.Entries[i] = most.In(Video.Entries[i]);
+        var data = Video.Kinds.ConvertAll(k => Picture.StartUp(most.In(k.Own)));
         foreach (ref var p in CollectionsMarshal.AsSpan(Video.Packets))
         {
             if (!p.Key) continue;

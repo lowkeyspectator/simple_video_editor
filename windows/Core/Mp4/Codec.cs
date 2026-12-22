@@ -162,18 +162,22 @@ internal static class Picture
     /// <summary>Whether two recordings can share a file without one of them getting the other's colours.</summary>
     internal static bool LooksLike(byte[] a, byte[] b) => Look(a) == Look(b);
 
-    private static (int Depth, bool Hdr) Look(byte[] e)
+    /// <summary>
+    /// Grain is how finely colours are stored: the bits of each, and how many pixels share one (1 for 4:2:0, 2 for 4:2:2,
+    /// 3 for 4:4:4). No decoder can change that on the way.
+    /// </summary>
+    private static ((int Depth, int Pixels) Grain, bool Hdr) Look(byte[] e)
     {
-        int depth = 8, transfer = 0;
+        int depth = 8, pixels = 1, transfer = 0;
         foreach (var (type, start, _) in Box.In(e, 86, e.Length))
         {
-            if (type == "avcC") depth = e[start + 1] is 110 or 122 or 244 ? 10 : 8;
-            else if (type == "hvcC") depth = 8 + (e[start + 17] & 7);
-            else if (type == "vpcC") depth = e[start + 6] >> 4;
-            else if (type == "av1C") depth = (e[start + 2] & 0x40) != 0 ? 10 : 8;
+            if (type == "avcC") (depth, pixels) = e[start + 1] switch { 110 => (10, 1), 122 => (10, 2), 244 => (10, 3), _ => (8, 1) };
+            else if (type == "hvcC") (depth, pixels) = (8 + (e[start + 17] & 7), Math.Max(1, e[start + 16] & 3));
+            else if (type == "vpcC") (depth, pixels) = (e[start + 6] >> 4, Math.Max(1, e[start + 6] >> 1 & 7));
+            else if (type == "av1C") (depth, pixels) = ((e[start + 2] & 0x40) != 0 ? 10 : 8, (e[start + 2] >> 2 & 3) switch { 0 => 3, 2 => 2, _ => 1 });
             else if (type == "colr" && Encoding.Latin1.GetString(e, start, 4) is "nclx" or "nclc") transfer = Box.U16(e, start + 6);
         }
-        return (depth, transfer is 16 or 18);
+        return ((depth, pixels), transfer is 16 or 18);
     }
 
     /// <summary>How the pieces of a picture are packed, for the two codecs whose start-up data can go in front of pictures.</summary>
@@ -188,7 +192,7 @@ internal static class Picture
     }
 
     /// <summary>Whether pictures made here can go in between a recording's own.</summary>
-    internal static bool Mixes(byte[] made, byte[] own) => Packing(made) is { } a && a == Packing(own) && Look(made).Depth == Look(own).Depth;
+    internal static bool Mixes(byte[] made, byte[] own) => Packing(made) is { } a && a == Packing(own) && Look(made).Grain == Look(own).Grain;
 
     internal enum Role
     {
@@ -254,43 +258,48 @@ internal static class Picture
     /// <summary>The decoder's start-up data (SPS, PPS and so on) as it would appear inside the picture data.</summary>
     internal static byte[]? StartUp(byte[] entry)
     {
+        if (Packing(entry) is not (_, var prefix)) return null;
+        var w = new BoxWriter();
+        foreach (var set in Sets(entry))
+        {
+            for (var i = prefix - 1; i >= 0; i--) w.U8((byte)(set.Length >> (8 * i)));
+            w.Bytes(set);
+        }
+        return w.Done();
+    }
+
+    /// <summary>The start-up data of H.264 and HEVC, piece by piece.</summary>
+    internal static List<byte[]> Sets(byte[] entry)
+    {
+        var sets = new List<byte[]>();
+        var p = 0;
         foreach (var (type, start, _) in Box.In(entry, 86, entry.Length))
         {
-            var sets = new List<byte[]>();
-            int prefix, p;
             if (type == "avcC")
             {
-                prefix = (entry[start + 4] & 3) + 1;
                 p = start + 5;
                 Take(entry[p++] & 31);
                 Take(entry[p++]);
             }
             else if (type == "hvcC")
             {
-                prefix = (entry[start + 21] & 3) + 1;
                 p = start + 23;
-                for (int i = 0, n = entry[start + 22]; i < n; i++) { p++; var count = Box.U16(entry, p); p += 2; Take(count); }
+                for (int i = 0, n = entry[start + 22]; i < n; i++) { p += 3; Take(Box.U16(entry, p - 2)); }
             }
             else continue;
-            var w = new BoxWriter();
-            foreach (var set in sets)
-            {
-                for (var i = prefix - 1; i >= 0; i--) w.U8((byte)(set.Length >> (8 * i)));
-                w.Bytes(set);
-            }
-            return w.Done();
+            break;
+        }
+        return sets;
 
-            void Take(int count)
+        void Take(int count)
+        {
+            for (var i = 0; i < count; i++)
             {
-                for (var i = 0; i < count; i++)
-                {
-                    int length = Box.U16(entry, p);
-                    sets.Add(entry[(p + 2)..(p + 2 + length)]);
-                    p += 2 + length;
-                }
+                int length = Box.U16(entry, p);
+                sets.Add(entry[(p + 2)..(p + 2 + length)]);
+                p += 2 + length;
             }
         }
-        return null;
     }
 }
 
