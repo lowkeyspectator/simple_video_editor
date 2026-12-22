@@ -89,13 +89,12 @@
     <Color x:Key="SystemAccentColorDark2">#705400</Color>
     <Color x:Key="SystemAccentColorDark3">#574100</Color>
 
-    <!-- A dark surface that floats over the picture. -->
+    <!-- A dark surface that floats over the picture. Its shadow also needs a Translation, which a style can't set. -->
     <Style x:Key="FloatingStyle" TargetType="Grid">
         <Setter Property="Background" Value="{ThemeResource FloatingBrush}" />
         <Setter Property="BorderBrush" Value="{ThemeResource FloatingEdgeBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="12" />
-        <Setter Property="Translation" Value="0,0,32" />
     </Style>
 
     <!-- A panel over the library or the picture, in the colours of what is below it. -->
@@ -104,7 +103,6 @@
         <Setter Property="BorderBrush" Value="{ThemeResource SurfaceStrokeColorFlyoutBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="12" />
-        <Setter Property="Translation" Value="0,0,32" />
     </Style>
 
     <Style x:Key="ActionButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">

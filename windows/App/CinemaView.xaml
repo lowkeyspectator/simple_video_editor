@@ -36,7 +36,7 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Grid x:Name="Leave" HorizontalAlignment="Left" VerticalAlignment="Center" Style="{StaticResource FloatingStyle}" PointerEntered="Holds" PointerExited="LetsGo">
+                <Grid x:Name="Leave" HorizontalAlignment="Left" VerticalAlignment="Center" Style="{StaticResource FloatingStyle}" Translation="0,0,32" PointerEntered="Holds" PointerExited="LetsGo">
                     <Grid.Shadow>
                         <ThemeShadow />
                     </Grid.Shadow>
@@ -51,7 +51,7 @@
                         </Grid>
                     </Button>
                 </Grid>
-                <Grid x:Name="Tools" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FloatingStyle}" PointerEntered="Holds" PointerExited="LetsGo">
+                <Grid x:Name="Tools" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FloatingStyle}" Translation="0,0,32" PointerEntered="Holds" PointerExited="LetsGo">
                     <Grid.Shadow>
                         <ThemeShadow />
                     </Grid.Shadow>
@@ -72,7 +72,7 @@
                 </Grid>
             </Grid>
 
-            <Grid x:Name="Backwards" Margin="16,0" HorizontalAlignment="Left" VerticalAlignment="Center" CornerRadius="24" Style="{StaticResource FloatingStyle}" PointerEntered="Holds" PointerExited="LetsGo">
+            <Grid x:Name="Backwards" Margin="16,0" HorizontalAlignment="Left" VerticalAlignment="Center" CornerRadius="24" Style="{StaticResource FloatingStyle}" Translation="0,0,32" PointerEntered="Holds" PointerExited="LetsGo">
                 <Grid.Shadow>
                     <ThemeShadow />
                 </Grid.Shadow>
@@ -80,7 +80,7 @@
                     <FontIcon FontSize="18" Glyph="&#xE76B;" />
                 </RepeatButton>
             </Grid>
-            <Grid x:Name="Forwards" Margin="16,0" HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="24" Style="{StaticResource FloatingStyle}" PointerEntered="Holds" PointerExited="LetsGo">
+            <Grid x:Name="Forwards" Margin="16,0" HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="24" Style="{StaticResource FloatingStyle}" Translation="0,0,32" PointerEntered="Holds" PointerExited="LetsGo">
                 <Grid.Shadow>
                     <ThemeShadow />
                 </Grid.Shadow>
