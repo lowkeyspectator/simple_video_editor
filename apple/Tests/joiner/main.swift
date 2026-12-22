@@ -212,6 +212,19 @@ func types(_ d: Data, hevc: Bool) -> [Int] {
     return l
 }
 
+/// Raising nothing must give the same bytes back, and raising must give what was asked for.
+func limits(_ r: Recipe) async throws {
+    _ = try await source(r)
+    let f = try await AVURLAsset(url: r.url).loadTracks(withMediaType: .video)[0].load(.formatDescriptions)[0], sets = try Joiner.Look(f, name: r.name).sets
+    var same = 0, right = 0, found: [Joiner.Needs] = []
+    for u in sets { if let n = Joiner.HEVCLimits.read(u) {
+        found.append(n); if Joiner.HEVCLimits.raised(u, n) == u { same += 1 }
+        let more = Joiner.Needs(level: n.level + 3, kept: n.kept + 5, reordered: n.reordered + 4), v = Joiner.HEVCLimits.raised(u, more)
+        if Joiner.HEVCLimits.read(v) == more { right += 1 }
+    } }
+    expect(found.count == 2 && same == 2 && right == 2, r.name + ": limits are read, kept and raised", "\(found)")
+}
+
 // MARK: Checking a join
 
 struct Cut { var clip: Recipe, from: Double, to: Double }
@@ -310,6 +323,13 @@ func check(_ name: String, _ cuts: [Cut], sound: Bool = true, output: String? = 
     expect(sudden == 0, name + ": copied pictures decode exactly as in the recording", sudden == 0 ? "" : "PSNR \(99 - sudden)")
     if made > 0 { expect(worst > 38, name + ": encoded pictures look the same", String(format: "PSNR worst %.1f, average %.1f dB", worst, sum / Double(made)))
         expect(noSettings == 0, name + ": settings in front of every key picture") }
+    if hevc, made > 0 {     // Android loses pictures where a recording asks for other limits than the header
+        let f = try await AVURLAsset(url: out).loadTracks(withMediaType: .video)[0].load(.formatDescriptions)[0]
+        var sets = try Joiner.Look(f, name: "out").sets
+        for i in v.keys { let p = Data(data[v.offsets[i]..<v.offsets[i] + v.sizes[i]]); var at = 0; while at + 4 < p.count { sets.append(Data(p[at + 4..<at + 4 + int(p, at)])); at += 4 + int(p, at) } }
+        let limits = sets.compactMap(Joiner.HEVCLimits.read)
+        expect(limits.count >= 2 * (v.keys.count + 1) && limits.allSatisfy { $0 == limits[0] }, name + ": the same limits everywhere", "\(limits.count) of \(Set(limits.map { "\($0)" }))")
+    }
 
     // Jumping straight to a time must give the right picture too, above all at the start and around the cuts.
     let g = AVAssetImageGenerator(asset: AVURLAsset(url: out)); g.requestedTimeToleranceBefore = .zero; g.requestedTimeToleranceAfter = .zero
@@ -401,6 +421,7 @@ if only == nil || "split clip".contains(only!) {
     let v = inside(try Data(contentsOf: out), "moov/trak").map(table)[0], file = try Data(contentsOf: out), mine = try await source(ab).packets
     expect(v.sizes.indices.allSatisfy { mine.contains(Data(file[v.offsets[$0]..<v.offsets[$0] + v.sizes[$0]])) }, "split clip: every packet is copied untouched")
 }
+if only == nil || "limits".contains(only!) { for r in [e, f, t, u] { try await limits(r) } }
 if only == nil || "settle".contains(only!) {
     // The app's usual exports start late on some Windows versions. Rewriting them mustn't change a picture.
     for (name, k) in [("h264", ExportSettings(height: 480, compatible: true)), ("hevc", ExportSettings(height: 480))] {

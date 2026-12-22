@@ -261,6 +261,117 @@ enum Joiner {
         }
     }
 
+    /// The most any of the joined recordings asks of a decoder.
+    struct Needs: Equatable { var level: Int, kept: Int, reordered: Int }
+
+    /// Reads and raises those numbers in an HEVC VPS or SPS. They are upper limits, so raising them is always allowed.
+    struct HEVCLimits {
+        private var bits: [UInt8] = [], at = 0      // one bit each
+
+        /// Nil for other units, and for those of another layer, which are laid out differently.
+        private init?(_ unit: Data) {
+            let b = [UInt8](unit)
+            guard b.count > 16, [64, 66].contains(b[0]), b[1] & 0xf8 == 0 else { return nil }
+            var zeros = 0
+            for v in b {
+                if zeros >= 2, v == 3 { zeros = 0; continue }      // an escape
+                zeros = v == 0 ? zeros + 1 : 0
+                for i in (0..<8).reversed() { bits.append(v >> i & 1) }
+            }
+        }
+
+        private mutating func take(_ n: Int) -> Int {
+            defer { at += n }
+            return (at..<at + n).reduce(0) { $0 << 1 | ($1 < bits.count ? Int(bits[$1]) : 1) }
+        }
+        private mutating func number() -> Int {
+            var zeros = 0
+            while zeros < 32, take(1) == 0 { zeros += 1 }
+            return (1 << zeros) - 1 + take(zeros)
+        }
+        private mutating func number(atLeast least: Int) -> Int {
+            let from = at, old = number()
+            guard old < least, at <= bits.count else { return old }
+            let new = String(least + 1, radix: 2), coded = [UInt8](repeating: 0, count: new.count - 1) + new.utf8.map { $0 - 48 }
+            bits.replaceSubrange(from..<at, with: coded)
+            at = from + coded.count
+            return least
+        }
+
+        private mutating func walk(_ least: Needs) -> Needs? {
+            let vps = bits[1..<7].reduce(0) { $0 << 1 | $1 } == 32
+            at = vps ? 28 : 20
+            let layers = take(3)
+            at += (vps ? 17 : 1) + 88
+            var found = Needs(level: take(8), kept: 0, reordered: 0)
+            if found.level < least.level, at <= bits.count {
+                for i in 0..<8 { bits[at - 8 + i] = UInt8(least.level >> (7 - i) & 1) }
+                found.level = least.level
+            }
+            if layers > 0 {
+                let more = (0..<layers).reduce(0) { n, _ in n + take(1) * 88 + take(1) * 8 }
+                at += 2 * (8 - layers) + more
+            }
+            if !vps {
+                _ = number()
+                if number() == 3 { at += 1 }
+                _ = number(); _ = number()
+                if take(1) == 1 { for _ in 0..<4 { _ = number() } }
+                for _ in 0..<3 { _ = number() }
+            }
+            if take(1) == 1 { for _ in 0..<layers * 3 { _ = number() } }     // the lower layers never need more than the last
+            found.kept = number(atLeast: least.kept)
+            found.reordered = number(atLeast: least.reordered)
+            return at <= bits.count ? found : nil
+        }
+
+        static func read(_ unit: Data) -> Needs? {
+            var u = HEVCLimits(unit)
+            return u?.walk(Needs(level: 0, kept: 0, reordered: 0))
+        }
+
+        static func raised(_ unit: Data, _ needs: Needs) -> Data {
+            guard var u = HEVCLimits(unit), u.walk(needs) != nil, let end = u.bits.lastIndex(of: 1) else { return unit }
+            var bits = u.bits[...end]
+            while bits.count % 8 != 0 { bits.append(0) }        // after the last 1 comes only filling
+            var out = Data(), zeros = 0
+            for i in stride(from: 0, to: bits.count, by: 8) {
+                let v = bits[i..<i + 8].reduce(0) { $0 << 1 | $1 }
+                if zeros >= 2, v <= 3 { out.append(3); zeros = 0 }
+                zeros = v == 0 ? zeros + 1 : 0
+                out.append(v)
+            }
+            return out
+        }
+
+        /// The same for the units in a sample entry's hvcC box.
+        static func raised(entry: Data, _ needs: Needs) throws -> Data {
+            guard let box = Joiner.boxes(entry, from: 86).first(where: { $0.type == "hvcC" }), box.body.count > 22 else { return entry }
+            let old = [UInt8](box.body)
+            var new = Data(old[..<23]), at = 23
+            new[12] = UInt8(max(Int(old[12]), needs.level))
+            func bad() -> Failure { Failure("The first clip has an unusual video format, so these clips can't be joined untouched.") }
+            func short() throws -> Int { guard at + 2 <= old.count else { throw bad() }; defer { at += 2 }; return Int(old[at]) << 8 | Int(old[at + 1]) }
+            for _ in 0..<old[22] {
+                guard at < old.count else { throw bad() }
+                new.append(old[at]); at += 1
+                let count = try short()
+                new += Joiner.number(count, 2)
+                for _ in 0..<count {
+                    let n = try short()
+                    guard at + n <= old.count else { throw bad() }
+                    let unit = raised(Data(old[at..<at + n]), needs)
+                    new += Joiner.number(unit.count, 2) + unit
+                    at += n
+                }
+            }
+            var e = entry
+            e.replaceSubrange(box.range, with: Joiner.box("hvcC", new))
+            e.replaceSubrange(0..<4, with: Joiner.number(e.count))
+            return e
+        }
+    }
+
     /// Reads packets straight from the recordings. Keeps few files open, however many clips there are.
     final class Files {
         private var open: [URL: FileHandle] = [:]
@@ -310,13 +421,14 @@ enum Joiner {
     final class Picture {
         var steps: [Step] = [], times: [Int64] = [], keys: [Bool] = []      // in decoding order
         var pieces: [[Frame]] = []      // in the order shown
-        var timescale: Int32, length: Int64 = 0, inBand = false, entry: Data
-        let first: Source
+        var timescale: Int32, length: Int64 = 0, inBand = false, entry: Data, needs: Needs?
+        let first: Source, looks: [Look]
         /// A key picture at least this often inside a long encoded piece, so it can be searched.
         static let spacing = 120
 
         init(_ parts: [Part], _ sources: [URL: Source]) throws {
             first = sources[parts[0].url]!
+            looks = sources.values.flatMap(\.looks)
             entry = first.looks[0].entry
             // One unit of time that fits every recording exactly, so nothing is rounded.
             var scale = Set(sources.values.map { Int($0.pictures.timescale) }).reduce(600) { a, b in
@@ -361,6 +473,21 @@ enum Joiner {
             inBand = kinds.count > 1 || !pieces.isEmpty
             // Encoded pictures don't have the extra Dolby Vision data, so then everything plays as the HDR underneath.
             if !pieces.isEmpty { entry = Joiner.without(["dvcC", "dvvC", "dvwC"], entry) }
+        }
+
+        /// Android's HEVC decoder can't change how many pictures it keeps before it has shown one, and loses all up
+        /// to the next key picture if a recording asks for another number than the header. So all ask for the same.
+        func agree(_ files: Files) throws {
+            guard first.looks[0].hevc, inBand else { return }
+            var sets = looks.flatMap(\.sets)
+            if !pieces.isEmpty {        // what the encoder will ask for is only known once it has made a picture
+                let prefix = first.looks[0].prefix, d = try Encoder(self, files).next(0, key: true)
+                sets += try Joiner.units(d, prefix: prefix).map { Data(d[$0]) }
+            }
+            let all = sets.compactMap(HEVCLimits.read)
+            guard let level = all.map(\.level).max(), let kept = all.map(\.kept).max(), let reordered = all.map(\.reordered).max() else { return }
+            needs = Needs(level: level, kept: kept, reordered: reordered)
+            entry = try HEVCLimits.raised(entry: entry, needs!)
         }
 
         private func ticks(_ t: CMTime) -> Int64 { t.convertScale(timescale, method: .roundHalfAwayFromZero).value }
@@ -462,7 +589,7 @@ enum Joiner {
             guard key else { return try Joiner.repacked(data, from: 4, to: want.prefix) }
             let look = try Look(format, name: "The new piece")
             guard look.size.width == want.size.width, look.size.height == want.size.height, look.depth == want.depth, look.prefix == 4 else { throw problem(-1) }
-            return try Joiner.opened(Joiner.repacked(data, from: 4, to: want.prefix), look, prefix: want.prefix, sets: true, first: true)
+            return try Joiner.opened(Joiner.repacked(data, from: 4, to: want.prefix), look, prefix: want.prefix, sets: true, first: true, needs: picture.needs)
         }
 
         private func problem(_ s: OSStatus) -> Failure { Failure("This device couldn't encode the pictures around a cut (\(s)). Choose another quality.") }
@@ -592,17 +719,26 @@ enum Joiner {
 
     /// Puts the settings a decoder needs in front of a key picture. An open one that starts a stretch is marked
     /// as following a cut, so that players don't look for the pictures that came before it.
-    private static func opened(_ data: Data, _ look: Look, prefix: Int, sets: Bool, first: Bool) throws -> Data {
+    private static func opened(_ data: Data, _ look: Look, prefix: Int, sets: Bool, first: Bool, needs: Needs? = nil) throws -> Data {
         var data = data
         let list = try units(data, prefix: prefix)
         if look.hevc, first {
             for u in list where [16, 17, 21].contains(data[u.lowerBound] >> 1 & 63) { data[u.lowerBound] = data[u.lowerBound] & 0x81 | 18 << 1 }
         }
         guard sets else { return data }
+        if let needs, look.hevc, list.contains(where: { (32...33).contains(data[$0.lowerBound] >> 1 & 63) }) {
+            // The recording repeats its settings here itself.
+            let same = try list.reduce(into: Data()) { $0 += try sized(HEVCLimits.raised(Data(data[$1]), needs), prefix) }
+            return try opened(same, look, prefix: prefix, needs, among: units(same, prefix: prefix))
+        }
+        return try opened(data, look, prefix: prefix, needs, among: list)
+    }
+
+    private static func opened(_ data: Data, _ look: Look, prefix: Int, _ needs: Needs?, among list: [Range<Int>]) throws -> Data {
         // An access unit delimiter must stay in front.
         let marked = list.first.map { look.hevc ? data[$0.lowerBound] >> 1 & 63 == 35 : data[$0.lowerBound] & 31 == 9 } ?? false
         let at = marked ? list[0].upperBound : data.startIndex
-        return try look.sets.reduce(into: Data(data[data.startIndex..<at])) { $0 += try sized($1, prefix) } + data[at...]
+        return try look.sets.reduce(into: Data(data[data.startIndex..<at])) { $0 += try sized(needs == nil ? $1 : HEVCLimits.raised($1, needs!), prefix) } + data[at...]
     }
 
     // MARK: Planning the sound
@@ -819,7 +955,8 @@ enum Joiner {
             if a > a0 { chunks.append((false, a - a0)) }
             turn += 1
         }
-        let look = picture.first.looks[0]
+        let files = Files(), look = picture.first.looks[0]
+        try picture.agree(files)
         let most = picture.steps.reduce(Int64(sound.count) * 8192) { n, s in
             switch s {
             case .copy(let f, _): return n + Int64(f.source.pictures.packets[f.packet].size + 4096)
@@ -840,7 +977,7 @@ enum Joiner {
             at += Int64(d.count)
             if waiting.count > 1 << 20 { try file.write(contentsOf: waiting); waiting.removeAll(keepingCapacity: true) }
         }
-        let files = Files(), encoder = Encoder(picture, files), sounds = SoundReader(sound, files)
+        let encoder = Encoder(picture, files), sounds = SoundReader(sound, files)
         var step = 0, told = 0.0
         for c in chunks {
             offsets.append(at)
@@ -855,7 +992,7 @@ enum Joiner {
                     case .copy(let f, let first):
                         let p = f.source.pictures.packets[f.packet], look = f.source.looks[Int(p.format)]
                         d = try files.read(f.source, p)
-                        if key { d = try opened(d, look, prefix: look.prefix, sets: picture.inBand, first: first) }
+                        if key { d = try opened(d, look, prefix: look.prefix, sets: picture.inBand, first: first, needs: picture.needs) }
                     }
                     sizes.video.append(d.count)
                     try put(d)

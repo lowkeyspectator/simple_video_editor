@@ -42,7 +42,7 @@ An "Original" export shows the wrong picture on Windows when a clip starts betwe
 
 ## "Original" exports of mixed footage on Android
 
-**Changed on 22 December 2026, and not yet checked on Android.** The new files have a single `stsd` entry. What follows is about version 2.0.
+**Changed after version 2.0, on 22 December 2026.** The new files have a single `stsd` entry. On emulators with Android 10 and 17, H.264 joined from two encoders now plays correctly in both players. In the first HEVC test file, 24 pictures were missing after the first one: Android's decoder can't change `sps_max_num_reorder_pics` or `sps_max_dec_pic_buffering` before it has shown a picture. So the joiner now writes the same, highest limits into every VPS and SPS. That version has not been checked on Android yet. What follows is about version 2.0.
 
 An "Original" export that joins clips from different cameras or encoders can show some of its clips as black or broken on Android.
 
