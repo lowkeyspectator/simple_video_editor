@@ -5,9 +5,6 @@ namespace SimpleVideoEditor.Media;
 /// <summary>What a graphics chip has to cope with when it decodes a video: how it is compressed, how finely, and its stored size.</summary>
 internal readonly record struct Kind(Guid Codec, bool Deep, int Width, int Height)
 {
-    /// <summary>The same at any size.</summary>
-    public Kind Any => this with { Width = 0, Height = 0 };
-
     /// <summary>Such as “H264 with 8 bits”. Windows makes the numbers for these from four letters.</summary>
     public override string ToString() => $"{Encoding.ASCII.GetString(Codec.ToByteArray(), 0, 4)} with {(Deep ? 10 : 8)} bits";
 }
@@ -42,10 +39,9 @@ internal sealed class Judge(Func<Gpu> make)
         }
     }
 
-    // What is right for one size can be wrong for another. What is wrong for one isn't tried again with others. But if a
-    // chip only refuses one, it may simply be too large.
-    private readonly Dictionary<Kind, Task> asked = [];
-    private readonly HashSet<Kind> wrong = [];
+    // What is right for one size can be wrong for another. What is wrong for one isn't tried again with others.
+    private readonly Dictionary<Kind, Task<bool>> asked = [];
+    private readonly HashSet<(Guid, bool)> wrong = [];
     // What somebody has waited for in vain.
     private readonly HashSet<Kind> late = [];
     private volatile bool blind;
@@ -56,17 +52,18 @@ internal sealed class Judge(Func<Gpu> make)
     /// <summary>Whether the chip may decode such videos, as far as anybody knows.</summary>
     public bool Trusts(Kind kind)
     {
-        lock (asked) return !wrong.Contains(kind) && !wrong.Contains(kind.Any);
+        lock (asked) return !wrong.Contains((kind.Codec, kind.Deep));
     }
 
     /// <summary>Has it found out in the background, if nobody asked before. Trusts and Draws know the answer as soon as this is over.</summary>
     /// <param name="video">One of that kind.</param>
     /// <param name="kind">The default for a chip that doesn't decode it and only draws.</param>
-    public Task Ask(MediaInfo video, Kind kind)
+    /// <returns>False if it is wrong, or if the chip hardly gave any pictures. Whoever gets some from it all the same can go on.</returns>
+    public Task<bool> Ask(MediaInfo video, Kind kind)
     {
         lock (asked)
         {
-            if (!Trusts(kind) || !Draws) return Task.CompletedTask;
+            if (!Trusts(kind) || !Draws) return Task.FromResult(false);
             if (!asked.TryGetValue(kind, out var work))
                 asked[kind] = work = Task.Factory.StartNew(() => Find(video, kind), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             return work;
@@ -79,14 +76,14 @@ internal sealed class Judge(Func<Gpu> make)
         var work = Ask(video, kind);
         bool enough;
         lock (asked) enough = late.Contains(kind);
-        if (work.Wait(enough ? TimeSpan.Zero : Patience)) return Trusts(kind);
+        if (work.Wait(enough ? TimeSpan.Zero : Patience)) return work.Result && Trusts(kind);
         lock (asked) enough = !late.Add(kind);
         if (!enough) Engine.Notice(new EditorException($"The graphics chip ({Chip}) couldn't show within {Patience.TotalSeconds:0} s that it {(kind == default ? "draws pictures right" : $"gets {kind} right at {kind.Width} × {kind.Height}. Until it does, the processor decodes such videos for exports and small pictures")}."));
         return false;
     }
 
-    /// <summary>On a thread of its own. If this can't tell, the chip goes on.</summary>
-    private void Find(MediaInfo video, Kind kind)
+    /// <summary>On a thread of its own. If there is nothing to compare its pictures with, the chip goes on.</summary>
+    private bool Find(MediaInfo video, Kind kind)
     {
         Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
         Gpu? gpu = null;
@@ -96,21 +93,23 @@ internal sealed class Judge(Func<Gpu> make)
             (Fault Fault, string Problem)? found;
             try { found = Compare(video, gpu); }
             catch (Exception) when (gpu.Lost) { found = (kind == default ? Fault.Draws : Fault.Decodes, "Its driver gave up."); }
-            if (found is not { } verdict) return;
+            if (found is not { } verdict) return true;
             if (verdict.Fault == Fault.Draws) Draws = false;
-            else lock (asked) wrong.Add(verdict.Fault == Fault.Refuses ? kind : kind.Any);
+            if (verdict.Fault == Fault.Decodes) lock (asked) wrong.Add((kind.Codec, kind.Deep));
             var what = verdict.Fault switch
             {
                 Fault.Draws => "draws pictures wrong, so the processor does that",
                 Fault.Decodes => $"gets {kind} wrong, so the processor decodes such videos",
-                _ => $"can't decode {kind} at {kind.Width} × {kind.Height}, so the processor decodes such videos",
+                _ => $"couldn't show that it gets {kind} right at {kind.Width} × {kind.Height}, so the processor decodes such videos for exports and small pictures",
             };
             Engine.Notice(new EditorException($"The graphics chip “{gpu.Name}” (driver {gpu.Driver}) {what} until the app is closed. {verdict.Problem}"));
+            return false;
         }
         catch (Exception)
         {
             // The processor can't decode everything. But if something else went wrong, the next one may ask again.
             if (gpu is null || !File.Exists(video.Playable)) lock (asked) asked.Remove(kind);
+            return true;
         }
         finally { gpu?.Dispose(); }
     }
@@ -121,7 +120,7 @@ internal sealed class Judge(Func<Gpu> make)
         Draws,
         /// <summary>It decodes something else than the processor.</summary>
         Decodes,
-        /// <summary>It gives no pictures at all.</summary>
+        /// <summary>Now and then it gives none at all. They may be too large, or the player already has its only decoder.</summary>
         Refuses,
     }
 
@@ -177,7 +176,7 @@ internal sealed class Judge(Func<Gpu> make)
                 }
                 if (bad.Count == 2) break;
             }
-            return bad.Count > good ? (refused == bad.Count ? Fault.Refuses : Fault.Decodes, Sum(bad)) : null;
+            return bad.Count > good ? (refused > 0 ? Fault.Refuses : Fault.Decodes, Sum(bad)) : null;
         }
         finally { chip?.Dispose(); }
 

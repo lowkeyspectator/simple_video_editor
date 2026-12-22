@@ -71,18 +71,19 @@ internal sealed unsafe class PictureReader : IDisposable
             judge = gpu.Judge;
             // Even if the processor decodes it, the chip still draws it.
             var known = chip is null ? default : new Kind(stored is null ? default : Mf.Kind(stored), format.Deep, format.Width, format.Height);
-            if (sure ? judge.Sure(video, known) : judge.Trusts(known)) kind = known;
+            var fine = sure ? judge.Sure(video, known) : judge.Trusts(known);
+            if (sure && !judge.Draws)
+            {
+                reader.Dispose();
+                throw new InvalidOperationException("The graphics chip doesn't draw what it should.");
+            }
+            if (fine) kind = known;
             else if (chip is not null)
             {
                 reader.Dispose();
                 chip = null;
                 reader = Start(chip);
                 format = Look();
-            }
-            if (sure && !judge.Draws)
-            {
-                reader.Dispose();
-                throw new InvalidOperationException("The graphics chip doesn't draw what it should.");
             }
         }
         spoil = chip is null ? null : gpu.Spoil?.Invoke();
@@ -93,7 +94,7 @@ internal sealed unsafe class PictureReader : IDisposable
     /// <summary>The graphics chip decodes this, and somebody found out that it gets such videos wrong. Another reader won't use it any more.</summary>
     public bool Wrong => kind is { } known && !judge!.Trusts(known);
 
-    /// <summary>Has somebody find out in the background whether the graphics chip gets this right. Null when it isn't used, or already known to be wrong.</summary>
+    /// <summary>Has somebody find out in the background whether the graphics chip gets this right. Null when it isn't used, or not to be relied on.</summary>
     public Task? Ask() => kind is { } known ? judge!.Ask(video, known) : null;
 
     /// <summary>
