@@ -220,6 +220,9 @@ internal sealed unsafe class Stage(Gpu gpu) : IDisposable
         return layers.Count > latest.Count ? [(latest[^1], 1)] : layers.Select(l => (latest.First(s => s.Part == l.Part), l.Shown));
     }
 
+    /// <summary>Gets a bit of what it takes to draw ready, for when there is nothing else to do. False when nothing is missing.</summary>
+    public bool Warm() => painter.Warm();
+
     public void Clear()
     {
         Slides = [];

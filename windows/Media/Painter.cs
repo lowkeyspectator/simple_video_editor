@@ -99,7 +99,24 @@ internal sealed unsafe class Painter : IDisposable
         }
     }
 
-    private static byte[] Compile(string name, string version, string only)
+    /// <summary>
+    /// Makes one more of the shaders for the screen. That takes a moment, and a video would stand still for so long when the
+    /// first clip of another kind or size comes.
+    /// </summary>
+    /// <returns>False when all of them are there already.</returns>
+    public bool Warm()
+    {
+        // For easy pictures, for easy ones that get bigger, and for all others.
+        foreach (var which in new[] { 3, 6, 0 })
+        {
+            if (shaders[which] is not null) continue;
+            shaders[which] = Shader(Compiled[which].Value);
+            return true;
+        }
+        return false;
+    }
+
+    internal static byte[] Compile(string name, string version, string only)
     {
         using var file = new StreamReader(typeof(Painter).Assembly.GetManifestResourceStream("Painter.hlsl")!);
         var text = Encoding.UTF8.GetBytes(string.Concat(only.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(o => $"#define {o}\n")) + file.ReadToEnd());

@@ -327,6 +327,20 @@ internal static partial class PlayerTests
         Check.Note($"{gpu.Name} (maker {about.VendorId:x}, kind {about.DeviceId:x}) counts as {(gpu.Real ? "a" : "no")} graphics chip");
         // Its name is the same in every language. In the app, this decides who enlarges the first pictures.
         Check.That(gpu.Real != (gpu.Name == "Microsoft Basic Render Driver"), "Windows' stand-in isn't recognised");
+        // The player does this while nobody is waiting. Otherwise a video would stand still for so long at a clip of another kind.
+        var ready = new[] { "EASY", "EASY BIGGER", "" }.Select(only =>
+        {
+            var start = Stopwatch.GetTimestamp();
+            Painter.Compile("Whole", "ps_4_0", only);
+            return Ms(Stopwatch.GetTimestamp() - start);
+        }).ToList();
+        Check.Note($"to get the shaders ready takes {string.Join(", ", ready.Select(r => $"{r:0}"))} ms");
+        using (var painter = new Painter(gpu))
+        {
+            var steps = 0;
+            while (steps < 9 && painter.Warm()) steps++;
+            Check.That(steps == 3, $"it takes {steps} steps to get ready");
+        }
         foreach (var name in new[] { "x264.mp4", "big.mp4" })
         {
             var video = await Film(engine, name);

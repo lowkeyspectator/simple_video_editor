@@ -258,12 +258,12 @@ public sealed class Player : IPlayer, IDisposable
                 if (effort.IsCancellationRequested) effort = new();
                 now = new(order, open, waiting, playing, from, rate, size, effort.Token);
             }
+            // Only getting ready can take place in the background. As soon as something is open, somebody watches.
+            if (now.Open is not null && thread.Priority == ThreadPriority.Normal) thread.Priority = ThreadPriority.AboveNormal;
             var rest = 0;
             try { rest = Do(now); }
             catch (OperationCanceledException) { }      // something newer is wanted
             catch (Exception e) { rest = Cope(e, now); }
-            // Only getting ready can take place in the background. From here on, somebody watches.
-            if (thread.Priority == ThreadPriority.Normal) thread.Priority = ThreadPriority.AboveNormal;
             if (rest != 0) lock (gate) if (order == now.Number && size == now.Size && !alarm && !closed) Monitor.Wait(gate, rest);
         }
         Silence();
@@ -298,7 +298,7 @@ public sealed class Player : IPlayer, IDisposable
         }
         if (current is null)
         {
-            if (stage.Slides.Count == 0) return Timeout.Infinite;
+            if (stage.Slides.Count == 0) return stage.Warm() ? 0 : Timeout.Infinite;
             var rest = Linger - (int)Stopwatch.GetElapsedTime(left).TotalMilliseconds;
             if (rest > 0) return rest;
             stage.Clear();
@@ -322,7 +322,7 @@ public sealed class Player : IPlayer, IDisposable
         projector.Prepare(now.From, 1, now.Cancel);
         // If it was paused while the part that comes was still being opened, its picture is due by now.
         if (projector.Slides.Count > stage.Slides.Count) Show();
-        return projector.Lacks(now.From) ? 20 : 2000;
+        return projector.Lacks(now.From) ? 20 : stage.Warm() ? 0 : 2000;
     }
 
     /// <summary>For another thread, which found out that the graphics chip shows wrong pictures. This one may be resting.</summary>
