@@ -11,6 +11,7 @@ public sealed partial class Thumbnail : Grid
     private readonly Rectangle face = new() { Opacity = 0 };
     private readonly FontIcon missing = new() { Glyph = "\uE8B2", FontSize = 20, Opacity = 0.5, Visibility = Visibility.Collapsed };
     private PictureRequest? wanted;
+    private bool inCloud;
     private CancellationTokenSource? loading;
 
     public Thumbnail()
@@ -40,12 +41,14 @@ public sealed partial class Thumbnail : Grid
     }
 
     /// <param name="settle">Waits until the request stops changing, so a strip of pictures isn't decoded again for every step of a zoom.</param>
-    public async void Show(PictureRequest? request, bool settle = false)
+    /// <param name="away">The video is only in the cloud. Then there is a small picture or none, and a better one after it was downloaded.</param>
+    public async void Show(PictureRequest? request, bool settle = false, bool away = false)
     {
-        if (request == wanted) return;
+        if (request == wanted && away == inCloud) return;
         var other = wanted?.File != request?.File;
         settle &= wanted is not null;
         wanted = request;
+        inCloud = away;
         loading?.Cancel();
         if (other)
         {
@@ -57,11 +60,13 @@ public sealed partial class Thumbnail : Grid
         if (request is not { } r) return;
         var cancel = (loading = new()).Token;
         Picture? picture = null;
+        var only = away;
         try
         {
             if (settle) await Task.Delay(95, cancel);
             var began = Environment.TickCount64;
             picture = await App.Engine.PictureAsync(r, cancel);
+            if (picture is null && !away) only = await Task.Run(() => App.Engine.Away(new(r.File)), cancel);
             if (cancel.IsCancellationRequested) return;
             // A picture that was ready anyway shouldn't make a show of it.
             face.OpacityTransition = Motion.On && Environment.TickCount64 - began > 30 ? new ScalarTransition { Duration = TimeSpan.FromSeconds(0.2) } : null;
@@ -69,7 +74,9 @@ public sealed partial class Thumbnail : Grid
         catch (OperationCanceledException) { return; }
         catch (Exception e) when (e is EditorException or IOException or UnauthorizedAccessException or NotImplementedException) { }
         if (cancel.IsCancellationRequested) return;
-        missing.Visibility = Look.When(picture is null);
+        inCloud = only;
+        missing.Glyph = only ? "\uE753" : "\uE8B2";
+        missing.Visibility = Look.When(picture is null && face.Fill is null);
         if (picture is null) return;
         var bitmap = new WriteableBitmap(picture.Width, picture.Height);
         picture.Pixels.CopyTo(bitmap.PixelBuffer);

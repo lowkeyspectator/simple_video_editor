@@ -21,22 +21,23 @@ internal sealed unsafe class Opener(string cache)
             var known = Movie.Knows(file) && Movie.TryRead(file) is { } movie ? MediaInfo.From(movie) : null;
             var info = known is null ? Ask(file, name) : Follow(known, cancel);
             // Decoding some of it is the only sure sign that this PC can play it.
-            try { Show(info, gpus.Fast, cancel); }
-            catch (Exception e) when (e is not OperationCanceledException) { Show(info, gpus.Slow, cancel); }
+            try { info = Show(info, gpus.Fast, cancel); }
+            catch (Exception e) when (e is not OperationCanceledException) { info = Show(info, gpus.Slow, cancel); }
             return info.HasSound && !Plays(info) ? info with { HasSound = false, Unheard = Sound(info) } : info;
         }
         catch (Exception e) when (e is not OperationCanceledException) { throw Explain(e, file); }
     }
 
-    private static void Show(MediaInfo info, Gpu gpu, CancellationToken cancel)
+    private static MediaInfo Show(MediaInfo info, Gpu gpu, CancellationToken cancel)
     {
         using var pictures = new PictureReader(info, gpu);
-        if (pictures.At(0, cancel: cancel) is null) throw EditorException.NoVideo(new ClipName(info.File).Title);
+        var first = pictures.At(0, cancel: cancel) ?? throw EditorException.NoVideo(new ClipName(info.File).Title);
+        return info with { Hdr = first.Format.Colours.Hdr };
     }
 
     private static bool Plays(MediaInfo info)
     {
-        try { using var sound = new SoundReader(info); return true; }
+        try { using var sound = Sounds.Open(info); return true; }
         catch (Exception) { return false; }
     }
 

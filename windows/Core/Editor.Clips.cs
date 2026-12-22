@@ -200,6 +200,15 @@ public sealed partial class Editor
         if (list.Count == 0) return;
         var fresh = new List<Shot>();
         var bad = new List<Exception>();
+        Exception? missed = null;
+        try { await FetchAsync(list); }
+        catch (Exception e)
+        {
+            // Those that are here are added all the same. Nobody has to be told about a download that they stopped.
+            if (e is not OperationCanceledException) missed = e;
+            var away = (await Task.Run(() => Away(list))).Select(f => f.FullName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            list.RemoveAll(f => away.Contains(Path.GetFullPath(f)));
+        }
         foreach (var file in list)
         {
             try
@@ -216,7 +225,8 @@ public sealed partial class Editor
             foreach (var s in fresh) Protect(s.Id);
             Say(fresh.Count == 1 ? $"Added “{fresh[0].Title}”" : $"Added {fresh.Count} clips", undoes: true);
         }
-        if (bad.Count == 1) Fail(bad[0]);
+        if (missed is not null) Fail(missed);
+        else if (bad.Count == 1) Fail(bad[0]);
         else if (bad.Count > 1) Problem = new($"{bad.Count} of the videos can't be played on this PC. {bad[0].Message}", bad.OfType<MissingCodecException>().FirstOrDefault()?.Store);
     }
 
@@ -285,12 +295,15 @@ public sealed partial class Editor
         bool Family(Shot s) => string.Equals(s.Path, lost.Path, StringComparison.OrdinalIgnoreCase) && s.SourceSize == lost.SourceSize;
         try
         {
+            await FetchAsync([file]);
             var video = await media.OpenAsync(file);
             var apart = Math.Abs(video.Duration - lost.SourceDuration);
             if (apart > 1) throw new EditorException($"That video is {Clock.Text(video.Duration)} long, but this clip came from one of {Clock.Text(lost.SourceDuration)}, so it can't be the same one.");
             var family = Shots.Where(Family).ToList();
             var found = (await Task.Run(() => store.Locate(family))).Found;
             var same = video.Bytes == lost.SourceSize;
+            if (!same && family.Exists(s => !found.ContainsKey(s.Id) && s.Start > video.Duration - 0.1))
+                throw new EditorException($"“{Path.GetFileName(file)}” ends before one of the clips begins, so it can't be used.");
             if (!same && await Doubt(video, apart, family.Where(s => found.ContainsKey(s.Id)).Select(s => found[s.Id].File)) is { } doubt && sure is not null && !await sure(doubt)) return;
 
             // The same file fits all of its clips. Another version is only for those that have nothing else, and they become
@@ -301,8 +314,7 @@ public sealed partial class Editor
                 if (!Family(s)) return s;
                 if (same) return s with { Path = file };
                 if (found.ContainsKey(s.Id)) return s;
-                var end = Math.Min(s.End, video.Duration);
-                return s with { Id = fresh[s.Id] = Guid.NewGuid(), Path = file, SourceSize = video.Bytes, SourceDuration = video.Duration, Start = Math.Min(s.Start, Math.Max(0, end - 0.1)), End = end, Copy = null };
+                return s with { Id = fresh[s.Id] = Guid.NewGuid(), Path = file, SourceSize = video.Bytes, SourceDuration = video.Duration, End = Math.Min(s.End, video.Duration), Copy = null };
             }).ToList();
             var count = list.Zip(Shots).Count(p => p.First != p.Second);
             if (count == 0)
@@ -316,6 +328,7 @@ public sealed partial class Editor
             if (Showing.Screen == Screen.Clip && fresh.TryGetValue(Showing.Clip, out var now)) Show(Showing.Trim(now));
             Say(count == 1 ? "Footage found" : $"Footage found for {count} clips", undoes: true);
         }
+        catch (OperationCanceledException) { }      // the person stopped the download
         catch (Exception e) { Fail(e); }
     }
 
@@ -358,6 +371,7 @@ public sealed partial class Editor
             plan = await PlanAsync(CancellationToken.None);
             Export = new ExportStage.Options(new(plan, media.MakesSmaller));
         }
+        catch (OperationCanceledException) { }      // the person stopped a download
         catch (Exception e)
         {
             Fail(e);

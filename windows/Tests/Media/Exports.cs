@@ -6,7 +6,7 @@ namespace SimpleVideoEditor.Media.Tests;
 /// <summary>Exports highlights in many ways and checks every picture and beep of the finished video.</summary>
 internal static class Exports
 {
-    private readonly record struct Clip(string File, double Start, double End, double Pace = 1, double Volume = 1);
+    internal readonly record struct Clip(string File, double Start, double End, double Pace = 1, double Volume = 1);
 
     private static readonly string Folder = Directory.CreateTempSubdirectory("sve exports ").FullName;
     private static readonly Clip[] Usual = [new("x264.mp4", 3.5, 5), new("x264.mp4", 10.2, 12.2), new("x264.mp4", 7.1, 8)];
@@ -194,7 +194,7 @@ internal static class Exports
     private sealed class Direct(Action<double> report) : IProgress<double> { public void Report(double value) => report(value); }
 
     /// <param name="tidy">Clips begin and end where a picture does, because the editor sees to that. Lists from other systems can be a little off.</param>
-    private static async Task<Reel> Plan(Engine engine, Clip[] clips, bool tidy = true)
+    internal static async Task<Reel> Plan(Engine engine, Clip[] clips, bool tidy = true, Finish? finish = null)
     {
         var files = new Dictionary<string, MediaInfo>();
         foreach (var file in clips.Select(c => Films.At(c.File)).Distinct()) files[file] = await engine.OpenAsync(file);
@@ -203,7 +203,7 @@ internal static class Exports
             Path = Films.At(c.Clip.File), Title = c.Clip.File, Start = tidy ? c.Frames.Snap(c.Clip.Start) : c.Clip.Start, End = tidy ? c.Frames.Snap(c.Clip.End) : c.Clip.End,
             Speed = c.Clip.Pace == 1 ? null : c.Clip.Pace, Volume = c.Clip.Volume == 1 ? null : c.Clip.Volume,
         }).ToList();
-        return new(shots, shots.ToDictionary(s => s.Id, s => new Footage(s.Path, 0)), files);
+        return new(shots, shots.ToDictionary(s => s.Id, s => new Footage(s.Path, 0)), files, finish);
     }
 
     private static void Verify(Reel reel, ExportSettings settings, string file, double took)
@@ -228,7 +228,7 @@ internal static class Exports
             Check.That((seen.Width, seen.Height) == reel.Size(settings), $"it is {seen.Width}x{seen.Height} instead of {reel.Size(settings)}, and its index says {movie.Video!.Stored}");
         }
         var shown = seen.Lasting(movie.Duration);
-        Check.Note($"{reel.Duration:0.00} s in {took:0.00} s, {shown.Count} pictures ({seen.Pictures.Count - shown.Count} hidden), {new FileInfo(file).Length / 1000} kB, {movie.Video!.Codec}, beeps {string.Join(" ", seen.Beeps.Select(b => $"{b.At:0.000}/{b.Pitch:0}Hz/{b.Level:0.00}"))}");
+        Check.Note($"{reel.Duration:0.00} s in {took:0.00} s, {shown.Count} pictures ({seen.Pictures.Count - shown.Count} hidden), {new FileInfo(file).Length / 1000} kB{(original ? $" (the window says {reel.Bytes / 1000})" : "")}, {movie.Video!.Codec}, beeps {string.Join(" ", seen.Beeps.Select(b => $"{b.At:0.000}/{b.Pitch:0}Hz/{b.Level:0.00}"))}");
         Check.That(Boxes.IndexFirst(file), "the index isn't in front");
         // Pictures with ten bits per colour can't be made again everywhere.
         if (original && Path.GetFileName(first.File) != "hdr.mp4") Check.That(shown.Count == seen.Pictures.Count, "the pictures at the cuts weren't made again");

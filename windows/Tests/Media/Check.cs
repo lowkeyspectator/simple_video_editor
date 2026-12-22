@@ -8,7 +8,7 @@ internal sealed class NotHere(string why) : Exception(why);
 /// <summary>Runs checks one after another and prints how each went.</summary>
 internal static class Check
 {
-    /// <summary>Run only the checks whose name contains this.</summary>
+    /// <summary>Run only the checks whose name contains one of these words, with | between them.</summary>
     public static string? Only;
 
     private static readonly List<string> problems = [], failed = [];
@@ -16,7 +16,7 @@ internal static class Check
 
     public static async Task Run(string name, Func<Task> check)
     {
-        if (Only is not null && !name.Contains(Only, StringComparison.OrdinalIgnoreCase)) return;
+        if (Only is not null && !Only.Split('|').Any(word => name.Contains(word, StringComparison.OrdinalIgnoreCase))) return;
         problems.Clear();
         var watch = Stopwatch.StartNew();
         var result = "PASS";

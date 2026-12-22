@@ -82,6 +82,43 @@ public class JoinTests(ITestOutputHelper log) : Joining(log)
         return (track, pictures.ConvertAll(p => p.ConvertAll(x => track.Codec.StartsWith('h') ? x[0] >> 1 & 63 : x[0] & 31)));
     }
 
+    // MARK: What the export window says about the size
+
+    /// <summary>What the app says. It only has the light index of a recording by then.</summary>
+    private static double Said(IReadOnlyList<Cut> cuts) => Splicer.Size(cuts, f => MediaInfo.From(Movie.Read(f))!.Movie);
+
+    /// <summary>These sizes come from Tests/Media, where Windows' own encoders made the pictures for the same clips. They need far more than ffmpeg.</summary>
+    [Theory, InlineData("x264.mp4", 222_000), InlineData("long.mp4", 270_000), InlineData("uneven.mp4", 184_000), InlineData("big.mp4", 5_768_000), InlineData("hevc.mp4", 370_000)]
+    public void KnowsAboutHowMuchWindowsMakes(string name, double bytes) => Assert.InRange(Said(Usual(name)) / bytes, 0.65, 1.35);
+
+    [Fact]
+    public void KnowsWhatHiddenPicturesTake()
+    {
+        var cuts = Usual("av1.mp4");
+        var output = Samples.Output("along.mp4");
+        Splicer.Join(cuts, output);
+        Assert.InRange(Said(cuts) / new FileInfo(output).Length, 0.75, 1.25);
+    }
+
+    /// <summary>As full of detail as real footage, and all of it moves.</summary>
+    [Fact]
+    public void KnowsAboutHowMuchRichFootageTakes()
+    {
+        int[] losses = [18, 23, 28];
+        var files = losses.Select(l => Path.Combine(Path.GetTempPath(), $"rich-{l}.mp4")).ToList();
+        Samples.Run("ffmpeg", ["-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "mandelbrot=size=640x360:rate=30:maxiter=1000:start_scale=0.02:end_scale=0.0002:end_pts=300", "-i", Samples.Get("count30.mp4"),
+            .. losses.SelectMany((l, i) => (string[])["-map", "0:v", "-map", "1:a", "-t", "8", "-c:a", "copy", "-c:v", "libx264", "-preset", "veryfast", "-crf", $"{l}", "-g", "90", "-pix_fmt", "yuv420p", files[i]])]);
+        foreach (var file in files)
+        {
+            Cut[] cuts = [new(file, 1, 3.5), new(file, 4, 7), new(file, 0.5, 2)];
+            var output = file + ".joined.mp4";
+            Splicer.Join(cuts, output, remake: Samples.Remake);
+            Assert.InRange(Said(cuts) / new FileInfo(output).Length, 0.8, 1.2);
+            File.Delete(file);
+            File.Delete(output);
+        }
+    }
+
     [Fact]
     public void StartsAndEndsOnTheRightPicture()
     {
@@ -164,7 +201,6 @@ public class JoinTests(ITestOutputHelper log) : Joining(log)
 public abstract class Joining(ITestOutputHelper log)
 {
     protected ITestOutputHelper Log { get; } = log;
-
     /// <summary>Three ranges out of order, cut between key pictures, and never inside a beep.</summary>
     protected static (double Start, double End)[] Ranges(string name) => name switch
     {

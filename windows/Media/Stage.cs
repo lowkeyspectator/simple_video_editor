@@ -13,15 +13,21 @@ internal sealed unsafe class Stage(Gpu gpu) : IDisposable
     private readonly Painter painter = new(gpu);
     private Com<IDXGISwapChain1>? chain;
     private Canvas? canvas;
-    private int turn;
+    private Programme? show;
+    private IReadOnlyList<Slide> latest = [];       // stays when everything goes black
 
-    // How long the graphics chip takes to enlarge pictures: for one point of each of the last few, and what counts.
+    // Some colours are much more work than others, HDR above all.
+    private readonly Dictionary<(bool Deep, Colours), Speed> speeds = [];
     private readonly Meter meter = new(gpu);
-    private readonly Queue<(double Each, double Points)> lately = new();
-    private (double Each, double Points)? speed;
-    private (bool, Colours) look;
-    private double measured;
+    private (Speed Of, double Points, double Interval)? measured;
     private int unanswered;
+
+    /// <summary>How long the graphics chip takes to enlarge one kind of pictures: for one point of each of the last few, and what counts.</summary>
+    private sealed class Speed
+    {
+        public readonly Queue<(double Each, double Points)> Lately = new();
+        public (double Each, double Points)? Known;
+    }
 
     public Gpu Gpu => gpu;
     /// <summary>Of the element that shows it, in real pixels, and how many of them make one of XAML's.</summary>
@@ -29,21 +35,20 @@ internal sealed unsafe class Stage(Gpu gpu) : IDisposable
     /// <summary>Of what is painted. Windows stretches that to the size of the element.</summary>
     public (int Width, int Height) Drawn { get; private set; }
     public nint Chain => chain is null ? 0 : (nint)chain.Ptr;
-    /// <summary>What was painted last. Null when everything is black.</summary>
-    public Decoded? Picture { get; private set; }
-    public MediaInfo? Video { get; private set; }
-    /// <summary>When it is due, in the time of what is open.</summary>
+    /// <summary>What was painted last. None when everything is black.</summary>
+    public IReadOnlyList<Slide> Slides { get; private set; } = [];
+    /// <summary>When that is due, in the time of what is open.</summary>
     public double Time { get; private set; }
     /// <summary>For tests: called right before something goes to the screen.</summary>
     public Action<Stage>? Presenting { get; init; }
 
-    /// <summary>Takes on another size, with the same picture. The first one makes the chain.</summary>
+    /// <summary>Takes on another size, with the same pictures. The first one makes the chain.</summary>
     public void Fit((int Width, int Height, double Scale) size)
     {
         Size = size;
         Learn();
         Stretch();
-        if (Picture is null) Black(); else Paint(Picture);
+        if (Slides.Count == 0) Black(); else Paint();
         Present();
     }
 
@@ -51,40 +56,54 @@ internal sealed unsafe class Stage(Gpu gpu) : IDisposable
     /// How large the images have to be. As large as the element, because enlarging pictures here makes them crisper than
     /// Windows does. But that can be too much for a small graphics chip with a large screen. And without a chip it takes
     /// the processor several times longer than everything else together. Then they only get as large as the video needs,
-    /// and Windows stretches them while it draws the window.
+    /// and Windows stretches them while it draws the window. While one video gives way to another, that is what the larger
+    /// one needs, because a picture that suddenly gets blurred would catch the eye.
     /// </summary>
     private (int Width, int Height) Suits()
     {
-        if (Video is null) return (Size.Width, Size.Height);
-        var place = Reel.Place(Video, (Size.Width, Size.Height), fill: false);
-        var part = Math.Min(1, Video.Width / place.Width);
-        if (part == 1 || Quick(place.Width * place.Height)) return (Size.Width, Size.Height);
+        double part = 0;
+        var quick = true;
+        foreach (var slide in latest)
+        {
+            var place = Reel.Place(slide.Video, (Size.Width, Size.Height), fill: false);
+            var own = Math.Min(1, slide.Video.Width / place.Width);
+            part = Math.Max(part, own);
+            quick &= own == 1 || Quick(slide, place.Width * place.Height);
+        }
+        if (part is 0 or 1 || quick) return (Size.Width, Size.Height);
         return (Math.Max(1, (int)Math.Round(Size.Width * part)), Math.Max(1, (int)Math.Round(Size.Height * part)));
     }
 
     /// <summary>How long a picture is up, in seconds. Hardly any screen shows more than 120 of them.</summary>
-    private double Interval => 1 / Math.Min(120, Video!.Frames.Rate);
+    private static double Interval(Slide slide) => 1 / Math.Min(120, slide.Video.Frames.Rate);
+
+    private Speed Of(Slide slide)
+    {
+        var look = (slide.Picture.Format.Deep, slide.Picture.Format.Colours);
+        return speeds.TryGetValue(look, out var speed) ? speed : speeds[look] = new();
+    }
 
     /// <summary>Whether the chip enlarges a picture to that many points quickly enough, as far as it is known.</summary>
-    private bool Quick(double points)
+    private bool Quick(Slide slide, double points)
     {
         // A chip that can't even tell how long it takes is better left alone.
         if (unanswered > 30) return false;
-        if (speed is not { } known) return gpu.Real;
+        if (Of(slide).Known is not { } known) return gpu.Real;
         // Some of the time doesn't depend on the size, so small pictures make the chip seem slower than it is. If that was
         // quick enough, it may try a much larger one.
-        return known.Each * (points > 2 * known.Points ? known.Points : points) < gpu.Patience * Interval;
+        return known.Each * (points > 2 * known.Points ? known.Points : points) < gpu.Patience * Interval(slide);
     }
 
     /// <summary>Takes in how long the chip needed for the picture that was measured last, if that is known by now.</summary>
     private void Learn()
     {
-        if (meter.Read() is not { } time || Video is null) return;
+        if (meter.Read() is not { } time || measured is not var (speed, points, interval)) return;
         unanswered = 0;
-        lately.Enqueue((time / measured, measured));
+        var lately = speed.Lately;
+        lately.Enqueue((time / points, points));
         if (lately.Count > 5) lately.Dequeue();
         // It may have been asleep or busy with something else, so the second best counts. If it can't keep up at all, two are enough.
-        if (lately.Count == 5 || lately.Count > 1 && lately.All(t => t.Each * t.Points > Interval)) speed = lately.OrderBy(t => t.Each).ElementAt(1);
+        if (lately.Count == 5 || lately.Count > 1 && lately.All(t => t.Each * t.Points > interval)) speed.Known = lately.OrderBy(t => t.Each).ElementAt(1);
     }
 
     /// <summary>Makes the images as large as they have to be, and tells Windows how to stretch them.</summary>
@@ -143,54 +162,70 @@ internal sealed unsafe class Stage(Gpu gpu) : IDisposable
         return new((ID3D11Texture2D*)texture);
     }
 
-    /// <summary>Paints a picture as big as it fits, with black around it. Present puts it on the screen.</summary>
-    /// <param name="turn">Clockwise, in degrees, to make it upright.</param>
-    public void Paint(Decoded picture, int turn, MediaInfo video, double time)
+    /// <summary>Paints the pictures of a moment as big as they fit, with black around them. Present puts them on the screen.</summary>
+    /// <param name="slides">The one that is on. While it gives way to another, both of them.</param>
+    public void Paint(Programme show, IReadOnlyList<Slide> slides, double time)
     {
         // Until somebody says how big it should be, there is nothing to paint on.
         if (canvas is null) return;
-        Picture = null;
+        Slides = [];
         Learn();
-        (this.turn, Video, Time) = (turn, video, time);
-        // Some colours are much more work than others, HDR above all.
-        var colours = (picture.Format.Deep, picture.Format.Colours);
-        if (look != colours)
-        {
-            look = colours;
-            lately.Clear();
-            speed = null;
-        }
+        (this.show, latest, Time) = (show, slides, time);
         if (Drawn != Suits()) Stretch();
-        Paint(picture);
-        Picture = picture;
+        Paint();
+        Slides = slides;
     }
 
-    // The painter keeps what it painted last, so it can do that again after the picture itself was let go.
-    private void Paint(Decoded picture)
+    // The painter keeps what it painted last, so it can do that again after the pictures themselves were let go.
+    private void Paint()
     {
-        var place = Reel.Place(Video!, Drawn, fill: false);
-        var enlarges = place.Width > Video!.Width * 1.01;
+        var alone = latest.Count == 1;
+        var enlarged = false;
         // Nothing of what Windows' decoders do with the chip meanwhile may be measured, too. After a jump the chip may still
         // be busy with decoding this very picture, so it is fetched first.
         gpu.Enter();
         try
         {
-            painter.Load(picture);
-            var measures = enlarges && meter.Begin();
-            painter.Paint(picture, turn, place, canvas!);
-            if (measures)
+            foreach (var slide in latest) painter.Load(slide.Picture, Side(slide));
+            var over = false;
+            foreach (var (slide, shown) in Layers())
             {
-                meter.End();
-                measured = place.Width * place.Height;
+                var place = Place(slide.Video);
+                var enlarges = place.Width > slide.Video.Width * 1.01;
+                var measures = alone && enlarges && meter.Begin();
+                painter.Paint(slide.Picture, slide.Turn, place, canvas!, shown, over, Side(slide), soft: !alone && enlarges && !Quick(slide, place.Width * place.Height));
+                if (measures)
+                {
+                    meter.End();
+                    measured = (Of(slide), place.Width * place.Height, Interval(slide));
+                }
+                enlarged |= alone && enlarges;
+                over = true;
             }
         }
         finally { gpu.Leave(); }
-        if (enlarges) unanswered++;
+        if (enlarged) unanswered++;
     }
+
+    private (double X, double Y, double Width, double Height) Place(MediaInfo video) => Reel.Place(video, Drawn, fill: false);
+    /// <summary>Two that are on at once are always neighbours.</summary>
+    private int Side(Slide slide) => show!.Arrangement.Fade == Fade.Crossfade ? slide.Part % 2 : 0;
+
+    /// <summary>The pictures from the lowest to the highest, and how much there is of each. Black is below all of them.</summary>
+    private IEnumerable<(Slide Slide, double Shown)> Layers()
+    {
+        if (!show!.Fades(Time)) return [(latest[^1], 1)];
+        var layers = show.Arrangement.Layers(Time, Drawn, part => Place(show.Video(part)));
+        // If only one of two is there so far, all of it is.
+        return layers.Count > latest.Count ? [(latest[^1], 1)] : layers.Select(l => (latest.First(s => s.Part == l.Part), l.Shown));
+    }
+
+    /// <summary>Gets a bit of what it takes to draw ready, for when there is nothing else to do. False when nothing is missing.</summary>
+    public bool Warm() => painter.Warm();
 
     public void Clear()
     {
-        Picture = null;
+        Slides = [];
         Black();
         Present();
     }

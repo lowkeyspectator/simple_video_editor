@@ -15,10 +15,16 @@
       "IMFAttributes.GetBlob",
       "IMFAttributes.GetAllocatedString",
       "IMFVideoSampleAllocatorEx.AllocateSample",
+      "IMFTransform.GetOutputAvailableType",
+      "IMFTransform.ProcessInput",
+      "IMFTransform.ProcessOutput",
       "ID3D11Device.CheckFormatSupport",
       "ID3D11Device.GetDeviceRemovedReason",
       "ID3D11DeviceContext.GetData",
-      "IDXGIAdapter.CheckInterfaceSupport"
+      "IDXGIAdapter.CheckInterfaceSupport",
+      "IShellItem2.GetPropertyStore",
+      "IShellItemImageFactory.GetImage",
+      "IPropertyStore.GetValue"
     ]
   }
 }

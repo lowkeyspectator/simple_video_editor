@@ -27,6 +27,7 @@ public sealed partial class ClipRow : UserControl
         var active = editor.Showing.Screen == Screen.Reel && editor.PlayingShot == Index;
         var found = editor.Located.TryGetValue(id, out var footage);
         var missing = !found && !editor.Looking;
+        var away = found && editor.Videos.Any(v => v.Away && v.File == footage.File);
 
         Heading.Text = $"Clip {Index + 1}{(missing ? "  ·  Missing" : "")}";
         var parts = new List<string> { missing ? "Missing" : $"{shot.Duration:0.0} s" };
@@ -35,9 +36,10 @@ public sealed partial class ClipRow : UserControl
         // The name tells which video to look for.
         Details.Text = missing ? shot.Title : string.Join("  ·  ", parts);
 
+        Cloud.Visibility = Look.When(away);
         Art.Visibility = Look.Unless(missing);
         Lost.Visibility = Search.Visibility = Look.When(missing);
-        if (found) Art.Show(new(footage.File, Math.Max(0, shot.Start - footage.Offset + Math.Min(4, shot.Length / 2)), 240, Math.Min(1, shot.Length / 3)));
+        if (found) Art.Show(new(footage.File, Math.Max(0, shot.Start - footage.Offset + Math.Min(4, shot.Length / 2)), 240, Math.Min(1, shot.Length / 3)), away: away);
 
         Mark.Glyph = active ? "\uE767" : "\uE76F";
         Mark.Visibility = Look.When(!missing && (active || near));
@@ -46,8 +48,8 @@ public sealed partial class ClipRow : UserControl
         foreach (var words in (TextBlock[])[Heading, Details]) words.Style = (Style)Resources[(words == Heading ? "Heading" : "Details") + (active ? "Playing" : "Resting")];
         Mark.Style = (Style)Resources[active ? "MarkPlaying" : "MarkResting"];
 
-        Description = $"Clip {Index + 1} of {editor.Shots.Count}, {shot.Title}, {string.Join(", ", parts)}{(active ? ", playing now" : "")}";
-        ToolTipService.SetToolTip(Face, $"{shot.Title}\nClick to {(missing ? "find the video" : "trim")}. Drag to reorder.");
+        Description = $"Clip {Index + 1} of {editor.Shots.Count}, {shot.Title}, {string.Join(", ", parts)}{(away ? ", only in the cloud" : "")}{(active ? ", playing now" : "")}";
+        ToolTipService.SetToolTip(Face, $"{shot.Title}\nClick to {(missing ? "find the video" : away ? "download and trim" : "trim")}. Drag to reorder.");
     }
 
     private void Entered(object sender, PointerRoutedEventArgs e) { near = true; Update(); }
@@ -68,7 +70,7 @@ public sealed partial class ClipRow : UserControl
         else
         {
             items.Add(Menus.Item("Trim clip", "\uE8C6", () => editor.Show(Showing.Trim(id)), "Enter"));
-            items.Add(Menus.Item("Play all from here", "\uE768", () => editor.Show(Showing.Reel, editor.Shots.Take(i).Sum(s => s.Duration), play: true)));
+            items.Add(Menus.Item("Play all from here", "\uE768", () => editor.Show(Showing.Reel, editor.StartOf(i), play: true)));
             items.Add(Menus.Item("Duplicate", "\uE8C8", () => editor.Duplicate(id)));
             items.Add(new MenuFlyoutSeparator());
             Menus.AddClipChoices(items, shot);

@@ -3,7 +3,8 @@ using SimpleVideoEditor.Mp4;
 namespace SimpleVideoEditor;
 
 /// <summary>A video in the library.</summary>
-public sealed record Video(string File, DateTime Modified)
+/// <param name="Away">It is only in the cloud, and has to be downloaded before it can be used.</param>
+public sealed record Video(string File, DateTime Modified, bool Away = false)
 {
     public ClipName Name { get; } = new(File);
 }
@@ -65,11 +66,13 @@ public sealed partial class Editor : Observable, IDisposable
     {
         (this.store, this.settings, this.media, this.player) = (store, settings, media, player);
         Waveform = new(media);
+        store.Away = media.Away;
         player.Changed += PlayerChanged;
         player.Failed += e =>
         {
-            stuck = true;
-            Fail(e);
+            // It stays on screen: another part of it may play, or it may work without a fade.
+            Fail(Unplayable(e));
+            Locate();       // so the list of clips shows what is missing
         };
         var saved = settings.Current;
         Jump = Array.IndexOf(Jumps, saved.Jump) >= 0 ? saved.Jump : 0.25;
@@ -112,6 +115,7 @@ public sealed partial class Editor : Observable, IDisposable
         watcher?.Dispose();
         loading?.Cancel();
         moments?.Cancel();
+        fetching?.Cancel();
         exporting?.Cancel();
         waiting.Clear();
         copying?.Cancel.Cancel();
@@ -122,19 +126,26 @@ public sealed partial class Editor : Observable, IDisposable
 
     public Problem? Problem { get; private set => Set(ref field, value); }
 
-    // What is on screen couldn't be opened, or stopped working for good.
+    // What is on screen couldn't be opened.
     private bool stuck;
 
     /// <summary>The person has read about the problem. Leaves a screen that has nothing to show.</summary>
     public void Dismiss()
     {
         Problem = null;
-        if (!stuck || Showing.Screen == Screen.Library) return;
-        if (IsLibraryVideo) GoHome(); else Close();
+        if (stuck && Showing.Screen != Screen.Library) Leave();
     }
     public Toast? Toast { get; private set => Set(ref field, value); }
 
     private void Fail(Exception e) => Problem = Problem.From(e);
+
+    /// <summary>For what was found, but can't be played. Words that say what to do about it, or what is missing, are kept.</summary>
+    private EditorException Unplayable(Exception e) => e is EditorException { Plain: false, InnerException: null } told ? told : new(Showing.Screen switch
+    {
+        Screen.Reel => "Your highlights can't be played here. You can still try to export them.",
+        Screen.Clip => "This clip can't be played here.",
+        _ => "This video can't be played here.",
+    }, e);
 
     /// <summary>Why a file couldn't be written, and what may help. Windows can guard folders such as Videos, and then says "no" or that the new file wasn't found.</summary>
     internal static string Why(Exception e)
@@ -197,13 +208,13 @@ public sealed partial class Editor : Observable, IDisposable
         if (Shots.Count > 0) Locate();
     }
 
-    private static List<Video> Scan(string folder)
+    private List<Video> Scan(string folder)
     {
         try
         {
             var options = new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = FileAttributes.Hidden | FileAttributes.System };
             return [.. new DirectoryInfo(folder).EnumerateFiles("*", options).Where(f => IsVideo(f.Name) && f.Length > 0)
-                .OrderByDescending(f => f.LastWriteTimeUtc).Select(f => new Video(f.FullName, f.LastWriteTimeUtc))];
+                .OrderByDescending(f => f.LastWriteTimeUtc).Select(f => new Video(f.FullName, f.LastWriteTimeUtc, media.Away(f)))];
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException) { return []; }
     }
@@ -217,7 +228,8 @@ public sealed partial class Editor : Observable, IDisposable
         if (SynchronizationContext.Current is not { } ui) return;
         try
         {
-            var next = new FileSystemWatcher(folder) { NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size };
+            // The attributes tell when a video was downloaded from the cloud, or is only there again.
+            var next = new FileSystemWatcher(folder) { NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.Attributes };
             var quiet = new Timer(_ => ui.Post(_ => { if (watcher == next) Refresh(); }, null));
             var over = false;
             void Touched(object sender, FileSystemEventArgs e)
@@ -334,7 +346,7 @@ public sealed partial class Editor : Observable, IDisposable
         if (places.Found.Count != Located.Count || places.Found.Any(p => !Located.TryGetValue(p.Key, out var old) || old != p.Value)) Located = places.Found;
         Looking = false;
         foreach (var s in list)
-            if (!places.Safe.Contains(s.Id) && places.Found.ContainsKey(s.Id) && !securing.Contains(s.Id) && !refused.Contains(s.Id)) Protect(s.Id);
+            if (!places.Safe.Contains(s.Id) && places.Found.ContainsKey(s.Id) && !places.Away.Contains(s.Id) && !securing.Contains(s.Id) && !refused.Contains(s.Id)) Protect(s.Id);
     }
 
     // Footage waiting to be copied, one at a time and in order, and since when.
@@ -473,7 +485,7 @@ public sealed partial class Editor : Observable, IDisposable
     {
         Remember();
         Replace(new(list, finish));
-        if (Showing.Screen == Screen.Reel) Show(Showing.Library);
+        if (Showing.Screen == Screen.Reel) Replay(undo[^1]);
     }
 
     /// <summary>What is there now can be brought back.</summary>
@@ -504,16 +516,14 @@ public sealed partial class Editor : Observable, IDisposable
         var last = from[^1];
         from.RemoveAt(from.Count - 1);
         to.Add(new(Shots, finish));
-        // Copies made since then don't count. The clips are the same ones.
-        var same = last.Shots.Select(s => s with { Copy = null }).SequenceEqual(Shots.Select(s => s with { Copy = null }));
         // The list may be from before its footage was copied.
         Replace(last with { Shots = [.. last.Shots.Select(s => s.Copy?.Covers(s) != true && made.TryGetValue(s.Id, out var all) && all.FindLast(c => c.Covers(s)) is { } copy ? s with { Copy = copy } : s)] });
         Toast = null;
         foreach (var s in Shots) if (s.Copy?.Covers(s) != true) Protect(s.Id);
-        if (Showing.Screen == Screen.Reel) { if (same) Replay(); else Show(Showing.Library); }
+        if (Showing.Screen == Screen.Reel) Replay(to[^1]);
         else if (Showing.Screen == Screen.Clip)
         {
-            if (Editing is not { } shot) Show(Showing.Library);
+            if (Editing is not { } shot) Close();
             // The footage on screen may still be opening, or be a copy that doesn't reach that far.
             else if (shot.Start - offset < -0.03 || shot.End - offset > Duration + 0.06) Show(Showing);
             else

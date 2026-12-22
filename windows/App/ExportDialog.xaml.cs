@@ -184,8 +184,12 @@ public sealed partial class ExportDialog : ContentDialog
         finally { IsPrimaryButtonEnabled = true; }
     }
 
+    /// <summary>Someone changed their mind, before it began or while it ran.</summary>
+    public bool Cancelled { get; private set; }
+
     private void Stops(ContentDialog sender, ContentDialogButtonClickEventArgs e)
     {
+        Cancelled = editor.Export is not ExportStage.Done;
         if (!editor.Exporting) return;
         e.Cancel = true;        // it closes once the export has really stopped
         editor.CancelExport();

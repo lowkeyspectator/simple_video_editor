@@ -15,11 +15,15 @@ internal static class WriterFacts
         await Check.Run("Facts about writing full HD", () => Make("hd.mp4", "big.mp4", PInvoke.MFVideoFormat_H264, 1920, 1080, 120, 18_000_000, (60, 1)));
         await Check.Run("Facts about writing HEVC", () => Make("hevc.mp4", "x264.mp4", PInvoke.MFVideoFormat_HEVC, 640, 360, 150, 2_000_000, sound: true, details: true));
         await Check.Run("Facts about writing HEVC in full HD", () => Make("hevc-hd.mp4", "big.mp4", PInvoke.MFVideoFormat_HEVC, 1920, 1080, 60, 12_000_000, (60, 1)));
+        // What the pictures next to a cut in 4K footage are asked for.
+        await Check.Run("Facts about writing 4K", () => Make("uhd.mp4", "big.mp4", PInvoke.MFVideoFormat_H264, 3840, 2160, 12, 150_000_000, quality: Patch.Quality));
+        await Check.Run("Facts about writing HEVC in 4K", () => Make("hevc-uhd.mp4", "big.mp4", PInvoke.MFVideoFormat_HEVC, 3840, 2160, 12, 150_000_000, quality: Patch.Quality));
         foreach (var name in new[] { "x264.mp4", "big.mp4", "hevc.mp4", "hdr.mp4" }) await Check.Run($"Facts about making pictures of {name} again", () => Again(name));
+        await Check.Run("Makes pictures again without letting them get far too big", Modest);
         Directory.Delete(Folder, true);
     }
 
-    private static void Make(string name, string from, Guid kind, int width, int height, int count, int bits, (int, int)? timing = null, bool sound = false, bool details = false)
+    private static void Make(string name, string from, Guid kind, int width, int height, int count, int bits, (int, int)? timing = null, bool sound = false, bool details = false, int? quality = null)
     {
         if (!Mf.Has(PInvoke.MFT_CATEGORY_VIDEO_ENCODER, kind, input: false)) throw new NotHere("This PC has no encoder for it.");
         using var gpu = new Gpu();
@@ -28,7 +32,7 @@ internal static class WriterFacts
         var rate = timing ?? (30, 1);
         var watch = Stopwatch.StartNew();
         double drawing = 0, waiting = 0, encoding = 0, decoding = 0;
-        using (var encoder = new Encoder(file, new(kind, width, height, rate, Colours.Usual, false, bits, Sound: sound), null))
+        using (var encoder = new Encoder(file, new(kind, width, height, rate, Colours.Usual, false, bits, quality, sound), null))
         {
             var ready = watch.Elapsed.TotalSeconds;
             using var painter = new Painter(gpu);
@@ -88,6 +92,25 @@ internal static class WriterFacts
         Check.Note($"sound in Windows' own time: starts {blocks[0].Item1:0.0000}, beeps {string.Join(" ", Seen.Listen(blocks, heard.Rate, heard.Channels).Select(b => $"{b.At:0.0000}"))}");
     }
 
+    /// <summary>To some graphics chips the usual quality may be nearly lossless. Here it is the recording that seems to have hardly any bits.</summary>
+    private static void Modest()
+    {
+        MediaInfo lean = Films.Open(Films.At("x264.mp4")), rich = Films.Open(Films.At("big.mp4"));
+        const int from = 105, count = 60;
+        var patch = new Patch([.. Enumerable.Range(from, count).Select(i => (rich.File, rich.Frames.At(i)))]);
+        var sizes = new List<long>();
+        foreach (var known in new[] { rich, rich with { Movie = lean.Movie } })
+        {
+            var made = new Remaker(_ => known, Path.Combine(Folder, $"modest{sizes.Count}")).Make(known.Movie!, [patch], null, default);
+            if (made is not [var file]) { Check.That(false, "nothing was made"); return; }
+            sizes.Add(new FileInfo(file).Length);
+            var numbers = new Seen(file).Pictures.ConvertAll(p => p.Number);
+            Check.That(numbers.SequenceEqual(Enumerable.Range(from, count).Select(i => Films.NumberAt(rich, i))), "wrong pictures: " + Facts.Ranges(numbers));
+        }
+        Check.Note($"{sizes[0] / 1000} kB at the usual quality, {sizes[1] / 1000} kB when that is too much");
+        Check.That(sizes[1] * 3 < sizes[0] * 2, "it is hardly smaller");
+    }
+
     /// <summary>The way pictures next to a cut are made: straight from the decoder into the encoder.</summary>
     private static void Again(string name)
     {
@@ -105,7 +128,7 @@ internal static class WriterFacts
             {
                 var picture = pictures.At(video.Frames.At(from + i))!;
                 var f = picture.Format;
-                try { encoder ??= new(file, new(hevc ? PInvoke.MFVideoFormat_HEVC : PInvoke.MFVideoFormat_H264, f.Shown.Width, f.Shown.Height, (30, 1), f.Colours, f.Deep, 20_000_000, 90), null); }
+                try { encoder ??= new(file, new(hevc ? PInvoke.MFVideoFormat_HEVC : PInvoke.MFVideoFormat_H264, f.Shown.Width, f.Shown.Height, (30, 1), f.Colours, f.Deep, 20_000_000, Patch.Quality), null); }
                 catch (Exception e) when (f.Deep) { throw new NotHere("The encoder doesn't take ten bits per colour. " + e.Message); }
                 using var blank = encoder.Blank(default);
                 Check.That(Remaker.Copy(picture, blank, gpu), "the picture wasn't copied");

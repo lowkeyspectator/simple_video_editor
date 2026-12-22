@@ -32,7 +32,7 @@ public class SoundTests
     }
 
     /// <summary>Loudness of one pitch in the left channel, and of everything else.</summary>
-    private static (double Tone, double Noise) Listen(ReadOnlySpan<float> stereo, double pitch)
+    internal static (double Tone, double Noise) Listen(ReadOnlySpan<float> stereo, double pitch)
     {
         double sin = 0, cos = 0, power = 0;
         var n = stereo.Length / 2;

@@ -46,5 +46,27 @@ from -i count30.mp4 -t 6 -c:v libsvtav1 -preset 12 -g 60 $aac av1.mp4 &
 # Two minutes of quiet noise that gets loud at 0:30 and 1:20.
 from -f lavfi -i "testsrc2=size=320x180:rate=10:duration=120" -f lavfi -i "aevalsrc='(0.01+0.5*between(t,30,32)+0.5*between(t,80,82))*(random(0)*2-1)':s=48000:d=120" \
   -c:v libx264 -preset veryfast -g 50 $aac cheers.mp4 &
+# Music: five seconds that go on into their own beginning without a seam. Each second begins with a chirp and has a hum of
+# its own, and the right side is half as loud. Tests/Media/SongTests.cs knows the same formula. Apple's apps made those
+# in songs/, the second one with half of the sound guessed from the other half (HE-AAC).
+(
+  mkdir -p songs; cd songs; cp "$here"/songs/* .
+  from -f lavfi -i "aevalsrc='0.3*sin(2*PI*(440+110*floor(mod(t,5)))*t)+lt(mod(t,1),0.05)*0.4*sin(2*PI*(1000*mod(t,1)+50000*mod(t,1)*mod(t,1)))':s=44100:d=5" \
+    -af "pan=stereo|c0=c0|c1=0.5*c0" song.wav
+  from -i song.wav -c:a libmp3lame -b:a 128k song.mp3
+  from -i song.wav -f lavfi -i testsrc2=size=300x300:rate=1:duration=1 -map 0:a -map 1:v -c:v mjpeg -disposition:v attached_pic -id3v2_version 3 -c:a libmp3lame -q:a 4 cover.mp3
+  # Without the note that says how long it is.
+  from -i song.wav -c:a libmp3lame -q:a 4 -write_xing 0 bare.mp3
+  from -i song.wav -ar 22050 -ac 1 -c:a libmp3lame -b:a 64k half.mp3
+  # Without noise that every decoder makes up on its own, never the same twice.
+  from -i song.wav -c:a aac -b:a 128k -aac_pns 0 song.m4a
+  from -i song.wav -c:a alac lossless.m4a
+  from -i song.wav -c:a aac -b:a 128k song.aac
+  from -i song.wav -c:a wmav2 -b:a 128k song.wma
+  from -i song.wav song.flac
+  from -i song.wav -ar 96000 -sample_fmt s32 fine.flac
+  from -i song.wav -ar 22050 -ac 1 -c:a pcm_s24le mono.wav
+  from -i song.wav -af "pan=5.1|c0=c0|c1=c1|c2=0*c0|c3=0*c0|c4=0*c0|c5=0*c0" -c:a aac -b:a 320k surround.m4a
+) &
 fail=0; for job in $(jobs -p); do wait "$job" || fail=1; done
-ls -l; exit $fail
+ls -l . songs; exit $fail

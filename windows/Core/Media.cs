@@ -14,6 +14,8 @@ public sealed record MediaInfo
     public bool HasSound { get; init; }
     /// <summary>The kind of sound in the file that this PC can't play, such as Dolby Digital. Null when it can, or when there is none.</summary>
     public string? Unheard { get; init; }
+    /// <summary>Its colours are brighter and richer than usual. Only an untouched copy keeps them; every other export makes them ordinary.</summary>
+    public bool Hdr { get; init; }
     public long Bytes { get; init; }
     /// <summary>
     /// The file to hand to Windows. The same as File, except for videos whose timeline Windows can't follow: those get
@@ -163,8 +165,15 @@ public readonly record struct Part(string File, double Start, double End, double
 /// <summary>Reads and writes video files. Windows does the work; tests stand in for it.</summary>
 public interface IMedia
 {
-    /// <summary>Throws an <see cref="EditorException"/> when the file can't be played here.</summary>
+    /// <summary>Throws an <see cref="EditorException"/> when the file can't be played here, or is still in the cloud.</summary>
     Task<MediaInfo> OpenAsync(string file, CancellationToken cancel = default);
+
+    /// <summary>Whether a file, or a part of it, is only in the cloud: OneDrive and others show such files in a folder, and download them when somebody reads them.</summary>
+    bool Away(FileInfo file) => false;
+
+    /// <summary>Downloads such a file, and comes back when all of it is here.</summary>
+    /// <param name="progress">From 0 to 1. Some clouds don't say anything until the end.</param>
+    Task FetchAsync(string file, IProgress<double>? progress = null, CancellationToken cancel = default) => Task.CompletedTask;
 
     /// <summary>Loud moments in the sound, in seconds.</summary>
     Task<IReadOnlyList<double>> MomentsAsync(string file, CancellationToken cancel = default);

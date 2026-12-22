@@ -64,6 +64,7 @@ public sealed partial class Timeline : UserControl
 
     private void Measure()
     {
+        if (Look.Laying) return;
         line.Cover(0, editor.Duration);
         Whole.Text = Clock.Text(editor.Duration);
         // Room for the longest time it will show, so nothing around it moves while it counts.
@@ -77,6 +78,7 @@ public sealed partial class Timeline : UserControl
     /// <summary>Whole seconds while it plays, and hundredths for finding an exact picture.</summary>
     private void Tell()
     {
+        if (Look.Laying) return;
         var time = editor.Head.Time;
         var number = editor.Head.Playing ? -(int)time - 1 : (int)Math.Round(time * 100);
         if (number == told) return;

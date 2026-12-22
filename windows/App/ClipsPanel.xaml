@@ -57,23 +57,25 @@
             </ListView.Footer>
         </ListView>
 
-        <Grid Grid.Row="2" Padding="12" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" ColumnSpacing="8">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-            <Button MinHeight="40" HorizontalAlignment="Stretch" AutomationProperties.Name="Play all" Click="Plays" CornerRadius="6">
-                <StackPanel Style="{StaticResource IconWordsStyle}">
-                    <FontIcon FontSize="{StaticResource IconTiny}" Glyph="&#xF5B0;" />
-                    <TextBlock FontWeight="SemiBold" Text="Play all" />
-                </StackPanel>
-            </Button>
-            <Button Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="Export…" Click="Exports" Style="{StaticResource ActionButtonStyle}">
-                <StackPanel Style="{StaticResource IconWordsStyle}">
-                    <FontIcon FontSize="{StaticResource IconNormal}" Glyph="&#xEDE1;" />
-                    <TextBlock Text="Export…" />
-                </StackPanel>
-            </Button>
-        </Grid>
+        <StackPanel x:Name="Foot" Grid.Row="2" Padding="12" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" Spacing="8">
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Button MinHeight="40" HorizontalAlignment="Stretch" AutomationProperties.Name="Play all" Click="Plays" CornerRadius="6">
+                    <StackPanel Style="{StaticResource IconWordsStyle}">
+                        <FontIcon FontSize="{StaticResource IconTiny}" Glyph="&#xF5B0;" />
+                        <TextBlock FontWeight="SemiBold" Text="Play all" />
+                    </StackPanel>
+                </Button>
+                <Button Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="Export…" Click="Exports" Style="{StaticResource ActionButtonStyle}">
+                    <StackPanel Style="{StaticResource IconWordsStyle}">
+                        <FontIcon FontSize="{StaticResource IconNormal}" Glyph="&#xEDE1;" />
+                        <TextBlock Text="Export…" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+        </StackPanel>
     </Grid>
 </UserControl>

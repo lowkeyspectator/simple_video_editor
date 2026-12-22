@@ -78,7 +78,7 @@
                 </RepeatButton>
             </Grid>
 
-            <views:Dock x:Name="Dock" MaxWidth="1040" Margin="24,0,24,24" VerticalAlignment="Bottom" PointerEntered="Holds" PointerExited="LetsGo" />
+            <views:Dock x:Name="Dock" MaxWidth="1040" Margin="24,0,24,24" VerticalAlignment="Bottom" PointerEntered="Holds" PointerExited="LetsGo" Visibility="Collapsed" />
         </Grid>
     </Grid>
 </UserControl>

@@ -19,6 +19,7 @@ public sealed partial class MainView : UserControl
     {
         this.window = window;
         InitializeComponent();
+        AppName.Text = App.Called;
         dialogs = new(this);
         Motion.Appear(Stage, scale: 0.97f, seconds: 0.28);
         Motion.Appear(Clips, x: 40);
@@ -69,6 +70,7 @@ public sealed partial class MainView : UserControl
             case nameof(Editor.Showing): Switch(); break;
             case nameof(Editor.Toast): Tell(); break;
             case nameof(Editor.Problem) when editor.Problem is not null: _ = ExplainAsync(); break;
+            case nameof(Editor.Fetching) when Messages.Children.Count == 1: Messages.Children.Insert(0, new DownloadCard()); break;
             case nameof(Editor.Export): _ = ShowExportAsync(); break;
             case nameof(Editor.Progress) when editor.Exporting:
                 Native.Progress(window.Handle, editor.Progress);
@@ -85,7 +87,7 @@ public sealed partial class MainView : UserControl
     {
         Browsing = false;
         var watching = editor.Showing.Screen != Screen.Library;
-        window.Title = editor.Showing is { Screen: Screen.Video, File: { } file } ? $"{new ClipName(file).Title} – simple_video_editor" : "simple_video_editor";
+        window.Title = editor.Showing is { Screen: Screen.Video, File: { } file } ? $"{new ClipName(file).Title} – {App.Called}" : App.Called;
         if (watching == (Stage.Visibility == Visibility.Visible)) return;
         var player = Cinema();
         Stage.Visibility = Look.When(watching);
@@ -101,11 +103,11 @@ public sealed partial class MainView : UserControl
             window.DressButtons(overVideo: false, faded: false);
             if (window.Full) window.ToggleFull();
             // Back to the video that was open, so the next one is one key away.
-            if (opened is not { Video: not null } card || !card.Focus(FocusState.Programmatic)) Focus(FocusState.Programmatic);
+            if (opened is null || !Library.GoTo(opened)) Focus(FocusState.Programmatic);
         }
     }
 
-    private VideoCard? opened;
+    private string? opened;
 
     /// <summary>Only made when the first video opens, which lets the window appear sooner.</summary>
     private CinemaView Cinema()
@@ -121,7 +123,7 @@ public sealed partial class MainView : UserControl
     /// <summary>The picture that was clicked grows into the video, so it is clear where it went.</summary>
     public void FlyFrom(VideoCard card)
     {
-        opened = card;
+        opened = card.Video?.File;
         Cinema().Cover(card.Picture.Source);
         if (Motion.On && card.Picture.Source is not null) ConnectedAnimationService.GetForCurrentView().PrepareToAnimate("video", card.Picture);
     }
@@ -208,15 +210,17 @@ public sealed partial class MainView : UserControl
         var roomy = width / Look.TextScale;
         LibraryCommands.Margin = new(0, 0, right + 8, 0);
         LibraryCommands.Brief = roomy < 720;
-        AppName.Visibility = Look.When(roomy > 860);
-        // In the middle of the window, or as near to it as the buttons leave room.
-        double from = AppName.ActualWidth + 60, to = width - right - LibraryCommands.ActualWidth - 20;
+        var named = roomy > 860;
+        AppName.Visibility = Look.When(named);
+        // In the middle of the window, or as near to it as the buttons leave room. What is hidden still says how wide it was.
+        double from = (named ? AppName.ActualWidth : 0) + 60, to = width - right - LibraryCommands.ActualWidth - 20;
         SearchBox.Width = Math.Clamp(to - from, 120, 360);
         SearchBox.Margin = new(Math.Clamp((width - SearchBox.Width) / 2, from, Math.Max(from, to - SearchBox.Width)), 0, 0, 0);
         Clips.Width = Math.Min(340 * (1 + (Look.TextScale - 1) / 2), Math.Max(280, width - 24));
         // The list of clips lies over the right side. What belongs in the middle moves over for it, if there is room.
         var covered = Browsing && width - Clips.Width >= 572 ? Clips.Width + 12 : 0;
-        Message.Margin = new(16, 64, 16 + covered, 0);
+        Clips.OverButtons = covered == 0;
+        Messages.Margin = new(16, 64, 16 + covered, 0);
         cinema?.Fit(width, right, covered);
     }
 

@@ -6,6 +6,7 @@
 using System.Diagnostics;
 using SimpleVideoEditor.Tour;
 using static SimpleVideoEditor.Tour.Session;
+using CloudFolder = SimpleVideoEditor.Media.Tests.CloudFolder;
 
 if (args[0] == "offer") { Desktop.Offer(args[1], args[2] == "names", args[3..]); return 0; }        // see Desktop.DropFiles
 
@@ -87,6 +88,66 @@ void Round(string name)
     app.Shot($"{name}-shortcuts");
     app.Keys(Esc);
     app.Close();
+}
+
+/// <summary>The same for music and fades.</summary>
+void Tune(string name)
+{
+    var home = Home($"tune-{name}", videos);
+    Highlights(home, "Sunny afternoon");
+    using var app = new Session(exe, home);
+    app.Size(1280, 860);
+    app.Click("Show all 5 clips");
+    app.Settle();
+    app.Shot($"{name}-music");
+    app.Click("Music, Sunny afternoon*");
+    Rest(0.6);
+    app.Shot($"{name}-music-volume");
+    app.Keys(Esc);
+    app.Hover("Fades between clips*");
+    app.Shot($"{name}-music-hover");
+    app.Click("Fades between clips*");
+    app.Shot($"{name}-music-fades");
+    app.Keys(Esc);
+    app.Size(560, 440);
+    app.Click("Music, Sunny afternoon*");
+    Rest(0.6);
+    app.Shot($"{name}-music-smallest");
+    app.Keys(Esc);
+    app.Close();
+}
+
+/// <summary>A list of five clips, 37 seconds together. With a song, it also has that under them, and crossfades between them.</summary>
+void Highlights(string home, string? song = null)
+{
+    var clips = new[] { ("City", 2, 9, 16), ("Riding", 4, 12, 24), ("Final", 3, 11, 22), ("Beach", 3, 9, 18), ("Riding", 14, 22, 24) };
+    var list = new Dictionary<string, object> { ["shots"] = clips.Select(c => Saved(Directory.GetFiles(videos, $"{c.Item1}*")[0], c.Item2, c.Item3, c.Item4)) };
+    if (song is not null)
+    {
+        var file = $"music-{Guid.NewGuid()}.wav";
+        Compose(Path.Combine(home, "Shots", file), 12);
+        list["music"] = new { file, title = song, volume = 0.5 };
+        list["fade"] = "crossfade";
+    }
+    File.WriteAllText(Path.Combine(home, "highlights.json"), System.Text.Json.JsonSerializer.Serialize(list));
+}
+
+/// <summary>A song of our own: a few quiet chords.</summary>
+string Compose(string file, int seconds)
+{
+    Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+    const int rate = 44100;
+    using var to = new BinaryWriter(File.Create(file));
+    var bytes = seconds * rate * 2;
+    to.Write("RIFF"u8); to.Write(36 + bytes); to.Write("WAVEfmt "u8); to.Write(16); to.Write((short)1); to.Write((short)1);
+    to.Write(rate); to.Write(rate * 2); to.Write((short)2); to.Write((short)16); to.Write("data"u8); to.Write(bytes);
+    double[] roots = [220, 174.6, 261.6, 196];
+    for (var i = 0; i < seconds * rate; i++)
+    {
+        var (time, root) = (Math.Tau * i / rate, roots[i / rate % roots.Length]);
+        to.Write((short)(2500 * (Math.Sin(time * root) + Math.Sin(time * root * 1.25) + Math.Sin(time * root * 1.5))));
+    }
+    return file;
 }
 
 /// <summary>Fills the screen and goes back. The film has to reach every edge, and the window has to look as before.</summary>
@@ -492,6 +553,11 @@ Part("clips", () =>
     app.Click("Show all 5 clips");
     Rest(1);
     app.Shot("clips-dark");
+    app.Get("Clip 5 of 5*", ControlType.ListItem).SetFocus();
+    app.Keys(0x2E);
+    Check(app.Has("Clip 4 of 4*") && app.Has("Go back, Highlights*", 0), "a clip can be removed while the highlights play, and its list stays open");
+    app.Keys(Ctrl, 'Z');
+    Check(app.Has("Clip 5 of 5*") && app.Has("Go back, Highlights*", 0), "and Ctrl+Z brings it back there");
     app.Keys(Esc);
     app.Close();
 });
@@ -508,6 +574,10 @@ Part("editing", () =>
     app.Click("Clip speed");
     app.Click("0.5×");
     Check(app.Has("Clip 1 of 2, City at night, 14.0 s, 0.5×"), "a clip can play in slow motion");
+    app.Click("Clip 1 of 2*");
+    Check(app.Has("Preview, 14.0 s"), "and while it is trimmed, it says how long it takes to watch");
+    app.Keys(Alt, Left);
+    if (!app.Has("Clip 2 of 2*", 3)) app.Click("Show all 2 clips");
     app.RightClick("Clip 2 of 2*");
     app.Click("Clip volume");
     app.Shot("volume-menu");
@@ -542,6 +612,21 @@ Part("export", () =>
     Desktop.Dark(true);
     using var app = new Session(exe, Home("main", videos));
     app.Size(1280, 860);
+    app.Click("Show all 5 clips");
+    app.Click("Export…", ControlType.Button);
+    app.Get("Export highlights");
+    app.Keys(Esc);
+    Check(app.Has("Play all"), "whoever cancels an export that was asked for in the list of clips is back there");
+    app.Click("Export…", ControlType.Button);
+    app.Click("1080p, Best for sharing");
+    app.Click("Export…", ControlType.Button);
+    var never = Path.Combine(root, "Cancelled.mp4");
+    Name(app, never);
+    app.Get("Exporting highlights");
+    Rest(1);
+    app.Click("Cancel");
+    Check(app.Has("Play all", 20) && !File.Exists(never), "also while it runs, and nothing of it is left");
+    app.Keys(Esc);
     app.Keys(Ctrl, 'E');
     Check(app.Has("Export highlights"), "Ctrl+E opens the export window");
     Rest(0.6);
@@ -798,6 +883,7 @@ Part("trouble", () =>
     Rest(0.8);
     app.Shot("missing");
     app.Click("Find…");
+    Check(app.Has("Find “Summer party.mp4”", 15), "Windows' own window says which video to look for");
     Name(app, beach, "missing-find");
     Rest(1.5);
     app.Shot("missing-found");
@@ -823,6 +909,249 @@ Part("mistakes", () =>
         }
         finally { Environment.SetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_STUMBLE", null); }
     }
+});
+
+// Our own cloud notices when the app downloads something that nobody asked for.
+Part("cloud", () =>
+{
+    Desktop.Dark(false);
+    using var cloud = new CloudFolder { Piece = 1 << 14 };
+    foreach (var file in Directory.GetFiles(videos, "*.mp4"))
+        if (Path.GetFileName(file).StartsWith("Sunset")) File.Copy(file, Path.Combine(cloud.Folder, Path.GetFileName(file))); else cloud.Add(Path.GetFileName(file), file);
+    string There(string start) => Directory.GetFiles(cloud.Folder, $"{start}*")[0];
+    var home = Home("cloud", cloud.Folder);
+    File.WriteAllText(Path.Combine(home, "highlights.json"), System.Text.Json.JsonSerializer.Serialize(new { shots = new[] { Saved(There("Cooking"), 1, 5, 6) } }));
+    using var app = new Session(exe, home);
+    IEnumerable<string> Said() => app.Names().Select(n => n[(n.IndexOf('“') + 1)..^1]);
+    // Whether a video says how long it is depends on what Windows knows about it.
+    string Card(string title) => Said().FirstOrDefault(n => n.Contains($" video, {title}")) ?? $"… video, {title}";
+    bool Away(string name) => name.EndsWith("only in the cloud");
+    bool Touched() => cloud.Take().Where(r => r.Who.Contains("simple_video_editor")).Select(r => $"\n            {r}").ToList() is { Count: > 0 } list && Print(list);
+    static bool Print(List<string> list) { Console.WriteLine($"        {string.Concat(list)}"); return true; }
+
+    app.Size(1280, 860);
+    app.Get("Watch video, Sunset on the lake*");
+    app.Settle();
+    app.Shot("cloud-library");
+    Check(Away(Card("City at night")) && !Away(Card("Sunset on the lake")), $"a video that is only in the cloud says so ({Card("City at night")})");
+    app.Click("Show your clip");
+    app.Settle();
+    app.Shot("cloud-clip");
+    Check(Said().Any(n => n.StartsWith("Clip 1 of 1") && Away(n)), "and so does a clip of one");
+    app.Keys(Esc);
+    app.Hover(Card("Riding over the pass"));
+    Rest(1);
+    app.Shot("cloud-hover");
+    Check(!Touched(), "looking around downloads nothing");
+
+    cloud.Wait = 90;
+    app.Click(Card("City at night"));
+    Check(app.Has("Downloading “City at night”"), "a video is downloaded once somebody opens it");
+    Rest(1);
+    app.Shot("cloud-opening");
+    app.CheckNames("a download");
+    Check(app.Has("Start of the clip", 30), "and opens when it is here");
+    app.Settle();
+    app.Shot("cloud-opened");
+    app.Keys(Alt, Left);
+    app.Keys(Alt, Left);
+    Check(app.Has("Trim video, City at night, 8 July 2026,  0:16"), $"then it is a video like any other ({Card("City at night")})");
+    Check(Focused.Contains("City at night"), $"and has the keyboard ({Focused})");
+    app.Click(Card("Beach day"));
+    app.Get("Downloading “Beach day”");
+    app.Click("Cancel the download");
+    Check(app.Has("Sort videos", 3) && Away(Card("Beach day")), "a download can be stopped, which leads back to the library");
+    app.RightClick(Card("Beach day"));
+    app.Click("Add whole video to highlights");
+    app.Get("Downloading “Beach day”");
+    Rest(0.6);
+    app.Shot("cloud-adding");
+    Check(app.Has("Show all 2 clips", 30), "a whole video can be added from the cloud");
+    app.Click("Show all 2 clips");
+    app.Click("Play all");
+    app.Get("Downloading “Cooking*");
+    Rest(0.6);
+    app.Shot("cloud-highlights");
+    app.Keys(Esc);
+    Check(app.Has("Sort videos", 3), "Esc leaves highlights that have to be downloaded first");
+    app.Keys(Ctrl, 'O');
+    Name(app, "\"Riding over the pass.mp4\" \"First snow.mp4\"");
+    Check(app.Has("1 of 2*", 20) && app.Has("2 of 2*", 30), "of several videos, one after the other is downloaded");
+    Check(app.Has("Show all 4 clips", 60), "and all of them are added");
+    cloud.Offline = true;
+    app.Click(Card("Dancing in the hall"));
+    Check(app.Has("Something went wrong", 20), "without a connection, the app says what may help");
+    app.Shot("cloud-offline");
+    app.Click("OK");
+    app.Has("Sort videos", 3);
+    Desktop.Dark(true);
+    app.Settle();
+    app.Shot("cloud-dark");
+    app.Close();
+});
+
+Part("music", () =>
+{
+    Desktop.Dark(false);
+    var home = Home("music", videos);
+    Highlights(home);
+    var songs = Path.Combine(root, "Songs");
+    var (sunny, river) = (Compose(Path.Combine(songs, "Sunny afternoon.wav"), 12), Compose(Path.Combine(songs, "Walking home along the river in the evening.wav"), 9));
+    var broken = Path.Combine(songs, "Broken song.mp3");
+    File.WriteAllText(broken, new string('x', 5000));
+    static string Percent(double part) => part.ToString("P0", System.Globalization.CultureInfo.CurrentCulture);
+    // What the list on the disk says about something. It is written a moment after a change.
+    bool Says(string name, Func<System.Text.Json.JsonElement?, bool> fits)
+    {
+        for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalSeconds < 5; Rest(0.1))
+        {
+            try { if (fits(System.Text.Json.JsonDocument.Parse(Notes(home, "highlights.json")).RootElement.TryGetProperty(name, out var said) ? said : null)) return true; }
+            catch (System.Text.Json.JsonException) { }
+        }
+        return false;
+    }
+    bool Loud(double level) => Says("music", m => m is { } music && music.TryGetProperty("volume", out var v) && Math.Abs(v.GetDouble() - level) < 0.001);
+
+    {
+        using var app = new Session(exe, home);
+        AutomationElement Knob() => app.Get("Music volume", ControlType.Slider);
+        app.Size(1280, 860);
+        app.Click("Show all 5 clips");
+        app.Settle();
+        app.Shot("music-none");
+        app.CheckNames("the clips, with music and fades");
+        Check(app.Has("5 clips  ·  0:37", 2), "the clips take 37 seconds");
+        app.Click("Fades between clips, None");
+        app.Shot("music-fades");
+        app.Click("Crossfade");
+        Check(app.Has("Fades between clips, Crossfade") && app.Has("5 clips  ·  0:35", 2) && Says("fade", f => f?.GetString() == "crossfade"), "crossfades are saved, and each of the four makes the highlights half a second shorter");
+        app.Keys(Ctrl, 'Z');
+        Check(app.Has("Fades between clips, None") && app.Has("5 clips  ·  0:37", 2) && Says("fade", f => f is null), "Ctrl+Z takes them back");
+        app.Keys(Ctrl, 'Y');
+        Check(app.Has("Fades between clips, Crossfade"), "and Ctrl+Y brings them again");
+
+        // All of it with the keyboard.
+        app.Get("Add music").SetFocus();
+        app.Keys(Enter);
+        Name(app, sunny, "music-picker");
+        Check(app.Has($"Music, Sunny afternoon, volume {Percent(0.5)}", 15) && Loud(0.5), "a song can be added, half as loud as it was recorded");
+        app.Settle();
+        app.Shot("music-added");
+        Check(Focused.Contains("Music, Sunny afternoon"), $"and its button has the keyboard ({Focused})");
+        app.Keys(Space);
+        Knob();
+        Rest(0.6);
+        app.Shot("music-volume");
+        app.CheckNames("the volume of the music");
+        Check(Focused.Contains("Music volume"), $"the space bar opens its volume, which has the keyboard now ({Focused})");
+        app.Keys(Right, Right);
+        Check(Loud(0.6), $"the arrow keys change it (it is at {app.Value(Knob())})");
+        app.Keys(Esc);
+        Check(app.Gone("Music volume") && app.Has("Play all", 0) && Focused.Contains("Music, Sunny afternoon"), $"Esc closes only that, and the keyboard is where it was ({Focused})");
+        app.Keys(Ctrl, 'Z');
+        Check(app.Has($"Music, Sunny afternoon, volume {Percent(0.5)}"), "one Ctrl+Z takes back all of its way");
+
+        app.Click("Music, Sunny afternoon*");
+        Rest(0.5);
+        var bar = Knob().Current.BoundingRectangle;
+        double At(double part) => bar.X + bar.Height / 3 + (bar.Width - bar.Height * 2 / 3) * part;
+        var middle = bar.Y + bar.Height / 2;
+        Desktop.Drag(At(0.5), middle, At(0.25), middle);
+        Check(Loud(0.25), $"the mouse drags the knob (it is at {app.Value(Knob())})");
+        Desktop.Touch(Desktop.Line(At(0.25), middle, At(0) - 6, middle));
+        Check(Loud(0) && app.Has("Muted", 1), $"and a finger, down to nothing (it is at {app.Value(Knob())})");
+        app.Shot("music-muted");
+        app.Click("Replace music…");
+        Name(app, river);
+        Check(app.Has("Music, Walking home along the river in the evening, muted", 15), "another song takes its place, and is as loud as the last one");
+        app.Click("Music, Walking*");
+        ((RangeValuePattern)Knob().GetCurrentPattern(RangeValuePattern.Pattern)).SetValue(75);
+        Check(Loud(0.75), "the volume can be set without a mouse or keys");
+        Rest(0.3);
+        app.Shot("music-long-name");
+        app.Click("Replace music…");
+        Name(app, broken);
+        Check(app.Has("Something went wrong", 15), "a file that can't be played as music is explained");
+        app.Shot("music-broken");
+        app.Click("OK");
+        app.Click("Music, Walking*");
+        app.Click("Remove music");
+        Check(app.Has("Music removed") && app.Has("Add music") && Says("music", m => m is null), "the music can be removed");
+        app.Shot("music-removed");
+        app.Click("Undo", ControlType.Button);
+        Check(app.Has($"Music, Walking home along the river in the evening, volume {Percent(0.75)}"), "and one click brings it back");
+
+        app.RightClick("Clip 3 of 5*");
+        app.Click("Play all from here");
+        Check(app.Has("Go back, Highlights  ·  3 of 5"), "a clip in the middle can be played from, though the crossfades before it move it");
+        app.Get("Pause");
+        app.Keys(Space);
+        // The third clip lasts from 14 to 22, and the fourth begins half a second before its end.
+        void To(double second)
+        {
+            ((RangeValuePattern)app.Get("Position in video").GetCurrentPattern(RangeValuePattern.Pattern)).SetValue(second);
+            Rest(0.6);
+        }
+        To(21.75);
+        app.Shot("music-crossfade");
+        To(20.6);
+        app.Keys(Space);
+        Rest(2.6);
+        app.Keys(Space);
+        var after = app.Value(app.Get("Position in video"));
+        Check(app.Has("Go back, Highlights  ·  4 of 5", 1) && after is > 22 and < 26, $"the highlights play on through a crossfade, with music (they are at {after:0.0})");
+        To(17);
+        app.Click("Show all 5 clips");
+        app.Settle();
+        app.Shot("music-dark");
+        app.Click("Fades between clips, Crossfade");
+        app.Shot("music-fades-dark");
+        app.FilmClick("music-change", "Fade through black", 1.5);
+        var moved = app.Value(app.Get("Position in video"));
+        Check(app.Has("Go back, Highlights  ·  3 of 5", 2) && Math.Abs(moved - 18) < 0.2, $"another fade leaves the same moment of the same clip on screen (it is at {moved:0.0} now)");
+        Check(app.Has("Fades between clips, Fade through black") && app.Has("5 clips  ·  0:37", 2) && app.Has("Play all", 0), "through black nothing gets shorter, and the list stays open while the highlights open again");
+        To(22.9);
+        app.Shot("music-black");
+        To(17);
+        app.Get("Music, Walking*").SetFocus();
+        app.Keys(Tab);
+        app.Keys(Shift, Tab);
+        app.Keys(Space);
+        Check(app.Has("Music volume", 2), $"over a video, the space bar still presses the button ({Focused})");
+        Rest(0.5);
+        app.Shot("music-volume-dark");
+        app.Keys(Esc);
+        app.Keys(Space);
+        Check(app.Has("Music volume", 2), $"also right after that was closed ({Focused})");
+        app.Keys(Esc);
+        app.Size(600, 760);
+        app.Click("Music, Walking*");
+        Rest(0.5);
+        app.Shot("music-narrow");
+        app.Keys(Esc);
+        app.Keys(Ctrl, 'E');
+        app.Get("Export highlights");
+        Check(app.Names().Any(n => n.Contains("an untouched copy can't hold music and fades")), "the export window says why there is no original");
+        Rest(0.6);
+        app.Shot("music-export");
+        app.Click("480p, Smallest file");
+        app.Click("Export…", ControlType.Button);
+        Name(app, Path.Combine(root, "With music.mp4"));
+        Check(app.Has("Your highlights are ready", 180), "highlights with music and fades can be exported");
+        app.Click("Done");
+        app.Close();
+    }
+    // Once more, big enough to judge every line.
+    Desktop.Scale(175);
+    try
+    {
+        foreach (var dark in (bool[])[false, true])
+        {
+            Desktop.Dark(dark);
+            Tune(dark ? "fine-dark" : "fine-light");
+        }
+    }
+    finally { Desktop.Scale(100); }
 });
 
 // Something is always still on its way when the app is closed. It used to crash the app then.
@@ -944,10 +1273,14 @@ void Album(string name, bool dark, System.Drawing.Rectangle place)
     app.Click("Original*");
     Desktop.Point(2, 2);
     Take("5-export");
+    var size = System.Text.RegularExpressions.Regex.Match(string.Join('\n', app.Names()), @"About ([\d.]+) MB");
     app.Press("Export…");
-    Name(app, Path.Combine(root, $"Summer highlights {name}", "Summer highlights.mp4"));
+    var film = Path.Combine(root, $"Summer highlights {name}", "Summer highlights.mp4");
+    Name(app, film);
     app.Get("Your highlights are ready", null, 120);
     Take("6-finished");
+    double real = new FileInfo(film).Length / 1048576.0, told = size.Success ? double.Parse(size.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : 0;
+    Check(told > real * 0.7 && told < real * 1.5, $"the size it says for an untouched copy is about right ({told:0.00} MB, and it is {real:0.00})");
     app.Press("Done");
     app.Close();
 }
@@ -1012,14 +1345,14 @@ Part("contrast", () =>
 {
     Desktop.Dark(true);
     Desktop.HighContrast(true);
-    try { Round("contrast"); } finally { Desktop.HighContrast(false); }
+    try { Round("contrast"); Tune("contrast"); } finally { Desktop.HighContrast(false); }
 });
 
 Part("text", () =>
 {
     Desktop.Dark(false);
     Desktop.TextSize(200);
-    try { Round("text"); } finally { Desktop.TextSize(100); }
+    try { Round("text"); Tune("text"); } finally { Desktop.TextSize(100); }
 });
 
 // Only when it is asked for by name: the same few things over and over, to find what goes wrong once in a hundred times.

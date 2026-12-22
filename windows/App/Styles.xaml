@@ -18,6 +18,7 @@
             <!-- Dark enough for white text over snow or a bright sky. Not acrylic: its blur would have to be worked out
                  again for every picture of the video behind it. -->
             <SolidColorBrush x:Key="FloatingBrush" Color="#E61A1A1D" />
+            <SolidColorBrush x:Key="FloatingSolidBrush" Color="#1A1A1D" />
             <SolidColorBrush x:Key="FloatingEdgeBrush" Color="#24FFFFFF" />
             <StaticResource x:Key="FlatHoverBrush" ResourceKey="SubtleFillColorSecondaryBrush" />
             <StaticResource x:Key="FlatPressedBrush" ResourceKey="SubtleFillColorTertiaryBrush" />
@@ -50,6 +51,7 @@
             <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#1F000000" />
             <!-- Only ever used in parts that are always dark. -->
             <SolidColorBrush x:Key="FloatingBrush" Color="#E61A1A1D" />
+            <SolidColorBrush x:Key="FloatingSolidBrush" Color="#1A1A1D" />
             <SolidColorBrush x:Key="FloatingEdgeBrush" Color="#24FFFFFF" />
             <StaticResource x:Key="FlatHoverBrush" ResourceKey="SubtleFillColorSecondaryBrush" />
             <StaticResource x:Key="FlatPressedBrush" ResourceKey="SubtleFillColorTertiaryBrush" />
@@ -83,6 +85,7 @@
             <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="FloatingBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="FloatingSolidBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="FloatingEdgeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
             <SolidColorBrush x:Key="FlatHoverBrush" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="FlatPressedBrush" Color="{ThemeResource SystemColorHighlightColor}" />
@@ -119,6 +122,8 @@
     <x:Double x:Key="IconLarge">22</x:Double>
     <!-- A sound wave, 16 by 16. Windows' own icon for it looks like settings. -->
     <x:String x:Key="SoundShape">M0.8,6.7 A0.7,0.7 0 0 1 2.2,6.7 V9.3 A0.7,0.7 0 0 1 0.8,9.3 Z M4.05,3.7 A0.7,0.7 0 0 1 5.45,3.7 V12.3 A0.7,0.7 0 0 1 4.05,12.3 Z M7.3,1.7 A0.7,0.7 0 0 1 8.7,1.7 V14.3 A0.7,0.7 0 0 1 7.3,14.3 Z M10.55,4.7 A0.7,0.7 0 0 1 11.95,4.7 V11.3 A0.7,0.7 0 0 1 10.55,11.3 Z M13.8,6.7 A0.7,0.7 0 0 1 15.2,6.7 V9.3 A0.7,0.7 0 0 1 13.8,9.3 Z</x:String>
+    <!-- Two pictures that overlap, for fades. -->
+    <x:String x:Key="FadeShape">F1 M3,0.9 H8.4 A2.1,2.1 0 0 1 10.5,3 V8.4 A2.1,2.1 0 0 1 8.4,10.5 H3 A2.1,2.1 0 0 1 0.9,8.4 V3 A2.1,2.1 0 0 1 3,0.9 Z M3.25,2.15 A1.1,1.1 0 0 0 2.15,3.25 V8.15 A1.1,1.1 0 0 0 3.25,9.25 H8.15 A1.1,1.1 0 0 0 9.25,8.15 V3.25 A1.1,1.1 0 0 0 8.15,2.15 Z M7.6,5.5 H13 A2.1,2.1 0 0 1 15.1,7.6 V13 A2.1,2.1 0 0 1 13,15.1 H7.6 A2.1,2.1 0 0 1 5.5,13 V7.6 A2.1,2.1 0 0 1 7.6,5.5 Z M7.85,6.75 A1.1,1.1 0 0 0 6.75,7.85 V12.75 A1.1,1.1 0 0 0 7.85,13.85 H12.75 A1.1,1.1 0 0 0 13.85,12.75 V7.85 A1.1,1.1 0 0 0 12.75,6.75 Z M7.6,5.5 H10.5 V8.4 A2.1,2.1 0 0 1 8.4,10.5 H5.5 V7.6 A2.1,2.1 0 0 1 7.6,5.5 Z</x:String>
 
     <!-- A dark surface that floats over the picture. The thin line sets it off, because a shadow costs too much over a video. -->
     <Style x:Key="FloatingStyle" TargetType="Grid">
@@ -138,6 +143,11 @@
 
     <Style x:Key="PanelOverVideoStyle" TargetType="Grid" BasedOn="{StaticResource PanelStyle}">
         <Setter Property="Background" Value="{ThemeResource FloatingBrush}" />
+    </Style>
+
+    <!-- In a narrow window it lies on the player's buttons as well, and their words would shine through. -->
+    <Style x:Key="PanelOverButtonsStyle" TargetType="Grid" BasedOn="{StaticResource PanelStyle}">
+        <Setter Property="Background" Value="{ThemeResource FloatingSolidBrush}" />
     </Style>
 
     <Style x:Key="ActionButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">

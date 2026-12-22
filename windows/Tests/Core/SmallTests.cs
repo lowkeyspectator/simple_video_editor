@@ -232,6 +232,24 @@ public class ReelTests
     }
 
     [Fact]
+    public void SaysWhatBecomesOfHdr()
+    {
+        const string said = "HDR footage gets normal colours, so it looks right on every screen.";
+        var bright = MediaInfo.From(Movie.Read(Samples.Get("hdr.mp4")))! with { Hdr = true };
+        var choice = new ExportChoice(Make((bright, 1, 3, 1)), canBeSmaller: true);
+        Assert.True(choice.AllowsOriginal);
+        Assert.DoesNotContain("HDR", choice.Note);      // it is copied as it is
+        foreach (var height in choice.Heights)
+        {
+            choice.Height = height;
+            Assert.Equal(said, choice.Note);
+        }
+        // One clip among others is enough. Without any, there is nothing to say.
+        Assert.EndsWith(said, new ExportChoice(Make((Video("a"), 0, 5, 1), (bright, 1, 3, 1)), canBeSmaller: true).Note);
+        Assert.DoesNotContain("HDR", new ExportChoice(Make((Video("a"), 0, 5, 1)), canBeSmaller: true).Note);
+    }
+
+    [Fact]
     public void KnowsWhichPictureEveryMomentNeeds()
     {
         var reel = Make((Video("a"), 10, 11, 1), (Video("b"), 20, 21, 0.5), (Video("c"), 30, 32, 2));

@@ -26,11 +26,12 @@ public sealed partial class Dock : UserControl
     private void Changed(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(Editor.Selection) or nameof(Editor.Showing) or nameof(Editor.Rate) or nameof(Editor.Quick)
-            or nameof(Editor.Moments) or nameof(Editor.FindingMoments) or nameof(Editor.Duration)) Update();
+            or nameof(Editor.Moments) or nameof(Editor.FindingMoments) or nameof(Editor.Duration) or nameof(Editor.Shots)) Update();
     }
 
     private void Update()
     {
+        if (Look.Laying) return;
         var playing = editor.Head.Playing;
         PlayIcon.Glyph = Look.PlayIcon(playing);
         AutomationProperties.SetName(Play, Look.PlayName(playing));
@@ -80,7 +81,8 @@ public sealed partial class Dock : UserControl
     private void Measure()
     {
         if (editor.Draft is not { } range) return;
-        var tenths = (int)Math.Round(range.Length * 10);
+        // How long it takes to watch: at half the speed, four seconds of the video are eight.
+        var tenths = (int)Math.Round(range.Length / (editor.Editing?.Pace ?? 1) * 10);
         if (tenths == measured) return;
         measured = tenths;
         Length.Text = $"{tenths / 10.0:0.0} s";

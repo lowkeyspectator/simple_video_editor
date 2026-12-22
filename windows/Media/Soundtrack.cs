@@ -16,6 +16,7 @@ internal sealed class Soundtrack : IDisposable
 
     private readonly Func<ISpeaker?> find;
     private readonly Func<MediaInfo, ISoundSource> listen;
+    private readonly Func<string, ISoundSource> sing;
     private readonly SoundClock clock = new();
     private readonly object gate = new();
     private readonly AutoResetEvent wake = new(false);
@@ -25,13 +26,13 @@ internal sealed class Soundtrack : IDisposable
     private bool leaving, closing;
     private double volume = 1;
 
-    public Soundtrack() : this(Speaker.Open, video => new SoundReader(video)) { }
+    public Soundtrack() : this(Speaker.Open, Sounds.Open, Songs.Open) { }
 
-    /// <summary>Tests bring a device and recordings of their own.</summary>
+    /// <summary>Tests bring a device, recordings and songs of their own.</summary>
     /// <param name="find">Finds the device to play on. Null when there is none.</param>
-    internal Soundtrack(Func<ISpeaker?> find, Func<MediaInfo, ISoundSource> listen)
+    internal Soundtrack(Func<ISpeaker?> find, Func<MediaInfo, ISoundSource> listen, Func<string, ISoundSource> sing)
     {
-        (this.find, this.listen) = (find, listen);
+        (this.find, this.listen, this.sing) = (find, listen, sing);
         mixer = new(Mixing) { Name = "Mixing sound", IsBackground = true, Priority = ThreadPriority.AboveNormal };
         feeder = new(Playing) { Name = "Playing sound", IsBackground = true, Priority = ThreadPriority.Highest };
         mixer.Start();
@@ -49,19 +50,22 @@ internal sealed class Soundtrack : IDisposable
     /// doesn't wait when there is nothing to hear.
     /// </summary>
     /// <param name="find">Called on another thread too.</param>
-    /// <param name="from">In seconds of the programme, which is every part at its own pace.</param>
+    /// <param name="from">In seconds of the programme, which is every part at its own pace, with music and fades.</param>
     /// <param name="rate">How fast to play all of it.</param>
-    public void Play(IReadOnlyList<Part> parts, Func<string, MediaInfo> find, double from, double rate)
+    public void Play(Arrangement all, Func<string, MediaInfo> find, double from, double rate)
     {
-        var heard = parts.Any(p => p.Volume > 0 && find(p.File).HasSound);
+        var heard = all.Song is { Volume: > 0 } || all.Parts.Any(p => p.Volume > 0 && find(p.File).HasSound);
         lock (gate)
         {
-            mix = heard ? new(parts, find, from, rate) : null;
-            clock.Start(from, parts.Sum(p => p.Duration), rate, heard, Stopwatch.GetTimestamp());
+            mix = heard ? new(all, find, from, rate) : null;
+            clock.Start(from, all.Duration, rate, heard, Stopwatch.GetTimestamp());
             Monitor.PulseAll(gate);
         }
         wake.Set();
     }
+
+    /// <summary>The same for parts that are just laid end to end.</summary>
+    public void Play(IReadOnlyList<Part> parts, Func<string, MediaInfo> find, double from, double rate) => Play(new Arrangement(parts), find, from, rate);
 
     /// <summary>Silent as soon as the sound has died away. The files stay open for a few seconds, so that playing on begins at once.</summary>
     public void Stop() => Stop(leave: false, close: false);
@@ -95,9 +99,9 @@ internal sealed class Soundtrack : IDisposable
     }
 
     /// <summary>Something to play, and what of it is mixed already.</summary>
-    private sealed class Mix(IReadOnlyList<Part> parts, Func<string, MediaInfo> find, double from, double rate)
+    private sealed class Mix(Arrangement all, Func<string, MediaInfo> find, double from, double rate)
     {
-        public readonly IReadOnlyList<Part> Parts = parts;
+        public readonly Arrangement All = all;
         public readonly Func<string, MediaInfo> Find = find;
         public readonly double From = from, Rate = rate;
         public readonly Queue<ReadOnlyMemory<float>> Blocks = [];
@@ -112,8 +116,9 @@ internal sealed class Soundtrack : IDisposable
 
     // MARK: Mixing
 
-    // The files that were heard last. Only the mixing thread uses them.
-    private readonly List<(MediaInfo Video, ISoundSource Sound)> files = [];
+    // Files that nobody reads at the moment, the one that was heard last at the end. What is known about a video names
+    // it, and a song's own path does. Only the mixing thread uses them.
+    private readonly List<(object Name, ISoundSource Sound)> files = [];
 
     private void Mixing()
     {
@@ -124,7 +129,7 @@ internal sealed class Soundtrack : IDisposable
             last = next;
             try
             {
-                foreach (var block in Mixdown.Render(next.Parts, file => Open(next, file), next.From, next.Rate))
+                foreach (var block in Mixdown.Render(next.All, file => Open(next, file), next.From, next.Rate))
                     if (!Add(next, block)) break;
             }
             catch (Exception) { }       // the rest is silent
@@ -164,21 +169,21 @@ internal sealed class Soundtrack : IDisposable
         }
     }
 
-    /// <summary>The sound of a file. Null when it has none, or can't be read.</summary>
+    /// <summary>The sound of a file, for one reader at a time. Null when it has none, or can't be read.</summary>
     private ISoundSource? Open(Mix wanted, string file)
     {
         try
         {
-            var video = wanted.Find(file);
-            if (!video.HasSound) return null;
-            var i = files.FindIndex(f => ReferenceEquals(f.Video, video));
-            var found = i >= 0 ? files[i] : (Video: video, Sound: listen(video));
+            object name = file == wanted.All.Song?.File ? file : wanted.Find(file);
+            if (name is MediaInfo { HasSound: false }) return null;
+            var i = files.FindIndex(f => ReferenceEquals(f.Name, name) || f.Name is string song && song == name as string);
+            var sound = i >= 0 ? files[i].Sound : name is MediaInfo video ? listen(video) : sing(file);
             if (i >= 0) files.RemoveAt(i);
-            files.Add(found);
-            if (files.Count > 3) { files[0].Sound.Dispose(); files.RemoveAt(0); }
-            return new Careful(found.Sound, () => Volatile.Read(ref mix) == wanted, () => { files.Remove(found); found.Sound.Dispose(); });
+            return new Careful(sound, () => Volatile.Read(ref mix) == wanted, () => files.Add((name, sound)));
         }
         catch (Exception) { return null; }
+        // One that is needed again takes its place first, so letting go of others comes after that.
+        finally { while (files.Count > 3) { files[0].Sound.Dispose(); files.RemoveAt(0); } }
     }
 
     private void LetGo()
@@ -188,11 +193,13 @@ internal sealed class Soundtrack : IDisposable
     }
 
     /// <summary>A recording that can't get in the way: it is silent as soon as something is wrong with it, or nobody wants it any more.</summary>
-    private sealed class Careful(ISoundSource sound, Func<bool> wanted, Action discard) : ISoundSource
+    /// <param name="keep">Keeps it for the next time.</param>
+    private sealed class Careful(ISoundSource sound, Func<bool> wanted, Action keep) : ISoundSource
     {
-        private bool broken;
+        private bool broken, done;
         public int Rate => sound.Rate;
         public int Channels => sound.Channels;
+        public double? Length => sound.Length;
 
         public void Seek(double time)
         {
@@ -207,8 +214,12 @@ internal sealed class Soundtrack : IDisposable
             catch (Exception) { broken = true; return null; }
         }
 
-        /// <summary>It stays open for the next time, unless it is broken.</summary>
-        public void Dispose() { if (broken) discard(); }
+        public void Dispose()
+        {
+            if (done) return;
+            done = true;
+            if (broken) sound.Dispose(); else keep();
+        }
     }
 
     // MARK: Playing

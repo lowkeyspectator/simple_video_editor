@@ -4,7 +4,22 @@ namespace SimpleVideoEditor.Mp4;
 public readonly record struct Cut(string File, double Start, double End);
 
 /// <summary>Pictures to make again, in the order they are shown: each is what the file shows at that second.</summary>
-public sealed record Patch(IReadOnlyList<(string File, double Time)> Pictures);
+public sealed record Patch(IReadOnlyList<(string File, double Time)> Pictures)
+{
+    /// <summary>What encoders are asked for that can aim for a quality, from 1 to 100. Nobody can tell their pictures from the recording's own then.</summary>
+    public const int Quality = 90;
+
+    /// <summary>
+    /// Roughly how many bits a picture takes at that quality, measured on Windows' own encoders. A lean recording has only
+    /// a small part of that. In HEVC it is smaller still, because that saves bits only where the quality is lower. But
+    /// even the richest pictures don't take more than two or three bits for each of their dots.
+    /// </summary>
+    public static double Bits(Track like)
+    {
+        double lean = like.Weight * (like.Codec.StartsWith('h') ? 15 : 7.5), most = 2.5 * like.Stored.Width * like.Stored.Height;
+        return Math.Max(like.Weight, lean * most / (lean + most));
+    }
+}
 
 /// <summary>
 /// Makes a video for each patch, with exactly its pictures and nothing else, in the codec, size and colours of the
@@ -64,13 +79,7 @@ public static class Splicer
         foreach (var m in movies.Values)
             if (Obstacle(movies[cuts[0].File], m, heard) is { } why) throw new EditorException($"“{new ClipName(m.Path).Title}” has {why}, so it can't be joined untouched.");
 
-        // Clips that follow on from each other in the same video need no cut between them.
-        var joined = new List<Cut>();
-        foreach (var cut in cuts)
-            if (joined.Count > 0 && joined[^1] is var last && last.File == cut.File && Math.Abs(last.End - cut.Start) < 0.0005) joined[^1] = last with { End = cut.End };
-            else joined.Add(cut);
-
-        using var plan = new Plan(joined, movies, heard?.Sound);
+        using var plan = new Plan(Runs(cuts), movies, heard?.Sound);
         var made = 0.0;
         if (remake is not null && plan.Patches() is { Count: > 0 } patches)
         {
@@ -81,6 +90,38 @@ public static class Splicer
         plan.Finish(cancel);
         cancel.ThrowIfCancellationRequested();
         new Output(plan).Write(output, Portion.Of(progress, made, 1 - made), cancel);
+    }
+
+    /// <summary>Clips that follow on from each other in the same video need no cut between them.</summary>
+    private static List<Cut> Runs(IReadOnlyList<Cut> cuts)
+    {
+        var runs = new List<Cut>();
+        foreach (var cut in cuts)
+            if (runs.Count > 0 && runs[^1] is var last && last.File == cut.File && Math.Abs(last.End - cut.Start) < 0.0005) runs[^1] = last with { End = cut.End };
+            else runs.Add(cut);
+        return runs;
+    }
+
+    /// <summary>Whether pictures can be made again that fit in with the recording's own.</summary>
+    internal static bool Remakes(Track like) => Picture.Packing(like.Entries[0]) is not null && like.PixelAspect == 1;
+
+    /// <summary>
+    /// Roughly how big the file will be that Join makes. Ranges take more than their share of a recording: the pictures
+    /// from a cut to the next one that decoding can begin with are made again, or those before the cut come along.
+    /// </summary>
+    /// <param name="read">Gives the index of a file. It may be without most of its samples.</param>
+    public static long Size(IReadOnlyList<Cut> cuts, Func<string, Movie?> read)
+    {
+        double bytes = 0;
+        foreach (var (file, start, end) in Runs(cuts))
+        {
+            if (read(file) is not { Duration: > 0, Video: { } video } movie) continue;
+            var flow = movie.Bytes / movie.Duration;
+            if (!Remakes(video)) { bytes += flow * (end - CleanStart(movie, start)); continue; }
+            var next = Math.Clamp(video.KeyTimes().FirstOrDefault(k => k > start - 0.0005, end), start, end);
+            bytes += flow * (end - start) + (next - start) * video.Rate * (Patch.Bits(video) - video.Weight) / 8;
+        }
+        return (long)bytes;
     }
 }
 

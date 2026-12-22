@@ -34,11 +34,30 @@ internal sealed unsafe class Remaker(Func<string, MediaInfo> find, string folder
     {
         Directory.CreateDirectory(folder);
         double done = 0, total = patches.Sum(p => p.Pictures.Count);
+        var quality = Patch.Quality;
         var made = new List<string>();
         using var readers = new Readers(gpu);
         foreach (var patch in patches)
         {
             var file = Path.Combine(folder, $"{made.Count}.mp4");
+            var usual = patch.Pictures.Select(p => p.File).Distinct().Max(f => Patch.Bits(find(f).Movie?.Video ?? like.Video!));
+            Write(patch, file, usual, progress);
+            // Nobody knows what the quality means to every graphics chip. To some it may be nearly lossless, and a video that
+            // gets several times bigger helps nobody. The first picture always takes as much as many of the others.
+            while (quality > 50 && new FileInfo(file).Length * 8 > usual * 3 * (patch.Pictures.Count + 10))
+            {
+                quality -= 15;
+                File.Delete(file);
+                Write(patch, file, usual, null);
+            }
+            made.Add(file);
+        }
+        return made;
+
+        void Write(Patch patch, string file, double usual, IProgress<double>? told)
+        {
+            // For encoders that don't know how to aim for a quality: more than they would need for it.
+            var bits = (int)Math.Clamp(usual * 2 * 30, 1_000_000, 150_000_000);
             Encoder? encoder = null;
             try
             {
@@ -47,23 +66,17 @@ internal sealed unsafe class Remaker(Func<string, MediaInfo> find, string folder
                     cancel.ThrowIfCancellationRequested();
                     var picture = readers.For(find(source)).At(time, 0, cancel) ?? throw new InvalidOperationException("A picture is missing.");
                     var format = picture.Format;
-                    encoder ??= new(file, new(kind, format.Shown.Width, format.Shown.Height, (30, 1), format.Colours, format.Deep, Bits(like, format), 90), gpu.Manager);
+                    encoder ??= new(file, new(kind, format.Shown.Width, format.Shown.Height, (30, 1), format.Colours, format.Deep, bits, quality), gpu.Manager);
                     using var blank = encoder.Blank(cancel);
                     if (!Copy(picture, blank, gpu)) throw new InvalidOperationException("Only one of the pictures is on the graphics chip.");
                     encoder.Add(blank);
-                    progress?.Report(++done / total);
+                    told?.Report(++done / total);
                 }
                 encoder?.Finish();
             }
             finally { encoder?.Dispose(); }
-            made.Add(file);
         }
-        return made;
     }
-
-    /// <summary>For encoders that don't know how to aim for a quality: far more than the recording itself has.</summary>
-    private static int Bits(Movie like, Format format) =>
-        (int)Math.Clamp(like.Bytes * 8 / Math.Max(1, like.Duration) * 3, format.Shown.Width * format.Shown.Height * 6.0, 150_000_000);
 
     /// <summary>Exactly as it was decoded. Only the padding stays behind. False when only one of the two is on the graphics chip.</summary>
     internal static bool Copy(Decoded picture, Com<IMFSample> to, Gpu gpu)

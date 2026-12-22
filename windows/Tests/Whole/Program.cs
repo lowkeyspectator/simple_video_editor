@@ -33,10 +33,10 @@ var films = new List<Sample>();
 foreach (var film in (Sample[])[new("x264", "First half", 1), new("long", "Second half", 1), new("big", "Extra time", 0.5), new("hevc-open", "Penalties", 1)])
 {
     var from = Path.Combine(made, $"{film.Made}.mp4");
-    var (pictures, _, trouble) = Read(from);
-    if (trouble is not null) { Console.WriteLine($"Windows can't play {film.Made}.mp4 here, so it is left out ({trouble})."); continue; }
+    var found = Read(from);
+    if (found.Trouble is not null) { Console.WriteLine($"Windows can't play {film.Made}.mp4 here, so it is left out ({found.Trouble})."); continue; }
     Put(from, film.Name, films.Count);
-    films.Add(film with { Pictures = [.. pictures.Select(p => (p.Time - pictures[0].Time, p.Number))] });
+    films.Add(film with { Pictures = [.. found.Pictures.Select(p => (p.Time - found.Pictures[0].Time, p.Number))] });
 }
 Put(Path.Combine(made, "cheers.mp4"), "Crowd", 9);
 
@@ -48,15 +48,16 @@ void Put(string from, string name, int days)
 }
 
 /// <summary>What Windows itself finds in a video: a second opinion that shares no code with the app.</summary>
-(List<(double Time, int Number)> Pictures, List<double> Beeps, string? Trouble) Read(string file)
+Found Read(string file)
 {
     using var run = Process.Start(new ProcessStartInfo(watch, ["list", file]) { RedirectStandardOutput = true })!;
     var lines = run.StandardOutput.ReadToEnd().Split('\n', StringSplitOptions.TrimEntries);
     run.WaitForExit();
     static double Number(string s) => double.Parse(s, CultureInfo.InvariantCulture);
-    var pictures = lines.Where(l => l.StartsWith("P ")).Select(l => l.Split(' ')).Select(p => (Number(p[1]), int.Parse(p[2]))).ToList();
+    var pictures = lines.Where(l => l.StartsWith("P ")).Select(l => l.Split(' ')).Select(p => (Number(p[1]), int.Parse(p[2]), Convert.FromHexString(p[3]))).ToList();
+    var notes = lines.Where(l => l.StartsWith("M ")).Select(l => l.Split(' ')).Select(m => (Number(m[1]), m[2..].Select(n => Number(n) / 32768).ToArray())).ToList();
     var beeps = lines.FirstOrDefault(l => l.Contains("beeps at"))?.Split("beeps at")[1].Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Number).ToList() ?? [];
-    return (pictures, beeps, lines.FirstOrDefault(l => l.Contains("FAILED")) ?? (pictures.Count == 0 ? "no pictures" : null));
+    return new(pictures, beeps, notes, lines.FirstOrDefault(l => l.Contains("FAILED")) ?? (pictures.Count == 0 ? "no pictures" : null));
 }
 
 void Part(string name, Action run)
@@ -332,6 +333,43 @@ void Play(Session app, string what, Expected due)
 
 // MARK: Exporting
 
+/// <summary>Types the name of a file into Windows' own window for files.</summary>
+/// <param name="sign">What is only there while that window is.</param>
+/// <returns>Runs since the name was complete.</returns>
+Stopwatch Answer(Session app, string sign, string file)
+{
+    Rest(2);
+    var clock = Stopwatch.StartNew();
+    // A window of another program may come up and take some of what is typed. Then this puts the name in without the keyboard.
+    for (var i = 0; i < 5; i++)
+    {
+        try
+        {
+            if (i > 0)
+            {
+                Desktop.Uncover();
+                // Windows may have complained about half a name.
+                if (app.Find("OK", ControlType.Button, 0) is { } ok) { ((InvokePattern)ok.GetCurrentPattern(InvokePattern.Pattern)).Invoke(); Rest(0.5); }
+                ((ValuePattern)app.Get("File name:", ControlType.Edit, 2).GetCurrentPattern(ValuePattern.Pattern)).SetValue(file);
+                clock.Restart();
+                ((InvokePattern)app.Get(sign == "Save As" ? "Save" : sign, ControlType.Button, 2).GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+                for (var w = 0; w < 10 && app.Has(sign, 0); w++) Rest(0.3);
+                if (!app.Has(sign, 0)) break;
+                continue;
+            }
+            Desktop.Keys(Alt, 'N');
+            Desktop.Keys(Ctrl, 'A');
+            Desktop.Type(file);
+            clock.Restart();
+            Desktop.Keys(Enter);
+        }
+        catch (Exception) when (i < 4) { continue; }
+        for (var w = 0; w < 10 && app.Has(sign, 0); w++) Rest(0.3);
+        if (!app.Has(sign, 0)) break;
+    }
+    return clock;
+}
+
 string? Export(Session app, string choice, bool smaller, string name)
 {
     app.Keys(Ctrl, 'E');
@@ -341,25 +379,8 @@ string? Export(Session app, string choice, bool smaller, string name)
     if (smaller) app.Click("Smaller file", ControlType.Button);
     app.Shot($"choosing-{name}");
     app.Click("Export…", ControlType.Button);
-    Rest(2);
     var file = Path.Combine(finished, $"{name}.mp4");
-    var clock = Stopwatch.StartNew();
-    // A window of another program may come up and take some of what is typed.
-    for (var i = 0; i < 5; i++)
-    {
-        if (i > 0) { Desktop.Uncover(); Desktop.Activate(Numbers.GetLastActivePopup(app.Window)); }
-        try
-        {
-            Desktop.Keys(Alt, 'N');
-            Desktop.Keys(Ctrl, 'A');
-            Desktop.Type(file);
-            clock.Restart();
-            Desktop.Keys(Enter);
-        }
-        catch (Exception) when (i < 4) { continue; }
-        for (var w = 0; w < 10 && app.Has("Save As", 0); w++) Rest(0.3);
-        if (!app.Has("Save As", 0)) break;
-    }
+    var clock = Answer(app, "Save As", file);
     if (app.See(e => e.Current.Name is "Your highlights are ready" or "Something went wrong", 150)?.Current.Name is not "Your highlights are ready")
     {
         var said = string.Join(" ", app.Names().Where(n => n.Contains("“The ")));
@@ -372,27 +393,46 @@ string? Export(Session app, string choice, bool smaller, string name)
     return file;
 }
 
-void Verify(string what, string? file, Expected due)
+/// <param name="fades">Whether the clips give way to one another in fades.</param>
+/// <param name="song">How loud the test song is under them, or 0 when there is none.</param>
+void Verify(string what, string? file, Expected due, bool fades = false, double song = 0)
 {
     if (file is null) return;
-    var (pictures, beeps, trouble) = Read(file);
-    if (trouble is not null) { Console.WriteLine($"        {what}: can't be looked at on this Windows ({trouble})"); return; }
+    var found = Read(file);
+    if (found.Trouble is not null) { Console.WriteLine($"        {what}: can't be looked at on this Windows ({found.Trouble})"); return; }
+    var (pictures, beeps) = (found.Pictures, found.Beeps);
     var wrong = new List<string>();
     var near = 0;
-    foreach (var (time, number) in pictures)
+    if (fades)
     {
-        var right = due.At(time);
-        // On the edge between two pictures either one is right.
-        if (number == right) continue;
-        if (number == due.At(time - 0.004) || number == due.At(time + 0.004)) near++;
-        else wrong.Add($"#{number} instead of #{right} at {time:0.0000} s");
+        // A picture in the middle of a fade has no number, so this compares how bright each of its cells is.
+        var offs = pictures.Select(p => (p.Time, Off: due.Off(p.Time, p.Cells))).ToList();
+        wrong.AddRange(offs.Where(o => o.Off > 16).Select(o => $"{o.Off:0} of 219 too bright or too dark at {o.Time:0.0000} s"));
+        var between = offs.Where(o => due.Fading(o.Time)).ToList();
+        Check(wrong.Count == 0 && between.Count > 0, $"{what}: {pictures.Count} pictures, {between.Count} of them in fades, {wrong.Count} wrong, at most {offs.Max(o => o.Off):0} of 219 off, {(between.Count == 0 ? 0 : between.Average(o => o.Off)):0.0} on average in fades{(wrong.Count == 0 ? "" : $": {string.Join(", ", wrong.Take(6))}")}");
     }
-    Check(wrong.Count == 0, $"{what}: {pictures.Count} pictures, {wrong.Count} wrong, {near} on an edge{(wrong.Count == 0 ? "" : $": {string.Join(", ", wrong.Take(6))}")}");
+    else
+    {
+        foreach (var (time, number, _) in pictures)
+        {
+            var right = due.At(time);
+            // On the edge between two pictures either one is right.
+            if (number == right) continue;
+            if (number == due.At(time - 0.004) || number == due.At(time + 0.004)) near++;
+            else wrong.Add($"#{number} instead of #{right} at {time:0.0000} s");
+        }
+        Check(wrong.Count == 0, $"{what}: {pictures.Count} pictures, {wrong.Count} wrong, {near} on an edge{(wrong.Count == 0 ? "" : $": {string.Join(", ", wrong.Take(6))}")}");
+    }
     if (wrong.Count > 0) File.Copy(file, Path.Combine(Out, Path.GetFileName(file)), true);
     Check(Math.Abs(pictures[^1].Time - due.Pictures[^1].Time) < 0.04 && pictures[0].Time < 0.001, $"{what}: from {pictures[0].Time:0.0000} to {pictures[^1].Time:0.0000} s, as it should be ({due.Pictures[^1].Time:0.0000} s)");
     var silent = due.Beeps.Where(b => b > 0.05 && b < due.Length - 0.1 && !beeps.Any(x => Math.Abs(x - b) < 0.04)).ToList();
     var off = due.Beeps.SelectMany(b => beeps.Where(x => Math.Abs(x - b) < 0.04).Select(x => x - b)).ToList();
-    Check(silent.Count == 0 && beeps.Count <= due.Beeps.Count + 2 * due.Cuts.Count, $"{what}: {beeps.Count} beeps, at most {(off.Count == 0 ? 0 : off.Max(Math.Abs) * 1000):0} ms off{(silent.Count == 0 ? "" : $", but none at {string.Join(", ", silent.Select(b => $"{b:0.00}"))} s")}");
+    Check(silent.Count == 0 && beeps.Count <= due.Heard.Count + 2 * due.Cuts.Count, $"{what}: {beeps.Count} beeps, at most {(off.Count == 0 ? 0 : off.Max(Math.Abs) * 1000):0} ms off{(silent.Count == 0 ? "" : $", but none at {string.Join(", ", silent.Select(b => $"{b:0.00}"))} s")}");
+    if (song > 0)
+    {
+        var trouble = due.Song(found.Notes, song, out var summary);
+        Check(trouble is null, $"{what}: {summary}{(trouble is null ? "" : $". {trouble}")}");
+    }
 }
 
 Part("clips", () =>
@@ -445,6 +485,74 @@ Part("kept", () =>
     Rest(1.5);
     Check(!File.Exists(Path.Combine(finished, "Never.mp4")) && !Directory.EnumerateFiles(finished, ".simple*").Any(), "a cancelled export leaves nothing behind");
     app.Close();
+});
+
+// MARK: Music and fades
+
+/// <summary>Opens the list of clips, if it isn't open yet.</summary>
+void OpenList(Session app)
+{
+    if (!app.Has("Close clips", 0)) app.Click("Show all*", ControlType.Button);
+    app.Get("Close clips");
+    Rest(0.6);
+}
+
+/// <summary>Chooses what happens between the clips.</summary>
+void Join(Session app, string how)
+{
+    OpenList(app);
+    app.Click("Fades between clips*", ControlType.Button);
+    app.Click(how, ControlType.MenuItem);
+    Check(app.Has($"Fades between clips, {how}", 3), $"“{how}” is chosen for all of the clips");
+    app.Keys(Esc);
+}
+
+Part("finish", () =>
+{
+    var clips = Saved(films.Count > 3 ? 5 : 4);
+    var song = Path.Combine(root, "Anthem.mp3");
+    File.Copy(Path.Combine(made, "songs", "song.mp3"), song, true);
+    var both = new Expected(clips, Between.Both);
+    using (var app = Open())
+    {
+        var black = new Expected(clips, Between.Black);
+        Join(app, "Fade through black");
+        Play(app, "fades through black", black);
+        Verify("720p with fades through black", Export(app, "720p", false, "Black"), black, fades: true);
+
+        Join(app, "Crossfade");
+        OpenList(app);
+        app.Click("Add music", ControlType.Button);
+        Answer(app, "Use music", song);
+        app.Get("Music, Anthem, volume 50*", null, 20);
+        app.Shot("music-and-fades");
+        // The beeps in the videos can only be told from a quiet song.
+        app.Click("Music, Anthem*", ControlType.Button);
+        app.Get("Music volume", ControlType.Slider);
+        app.Shot("music-volume");
+        app.Keys(HomeKey);
+        app.Keys(Right);
+        app.Keys(Right);
+        app.Keys(Esc);
+        Check(app.Has("Music, Anthem, volume 10*", 3), "a song is under all of the clips, a tenth as loud as it was recorded");
+        app.Keys(Esc);
+        app.Keys(Ctrl, 'E');
+        app.Get("1080p*", ControlType.RadioButton);
+        Check(app.See(e => e.Current.Name.Contains("untouched copy can't hold music and fades"), 3) is not null && app.Find("Original*", ControlType.RadioButton, 0) is null, "an untouched copy isn't offered, and the window says why");
+        app.Keys(Esc);
+        Play(app, "crossfades with music", both);
+        app.Close();
+    }
+    // The app has a copy of its own.
+    File.Delete(song);
+    using (var app = Open())
+    {
+        OpenList(app);
+        Check(app.Has("Fades between clips, Crossfade", 3) && app.Has("Music, Anthem, volume 10*", 3), "both are still there after a restart");
+        app.Keys(Esc);
+        Verify("1080p with crossfades and music", Export(app, "1080p", false, "Music"), both, fades: true, song: 0.1);
+        app.Close();
+    }
 });
 
 Part("crowd", () =>

@@ -9,7 +9,7 @@ using Windows.Win32.Graphics.Dxgi.Common;
 namespace SimpleVideoEditor.Media.Tests;
 
 /// <summary>Plays videos the way the app does, and looks at every picture that goes to the screen, and at when it does.</summary>
-internal static class PlayerTests
+internal static partial class PlayerTests
 {
     public static async Task All(Engine engine)
     {
@@ -22,6 +22,8 @@ internal static class PlayerTests
         foreach (var (name, rate) in new[] { ("count30.mp4", 1.0), ("count30.mp4", 0.5), ("count30.mp4", 2.0), ("fast60.mp4", 1.0), ("ntsc.mp4", 1.0), ("uneven.mp4", 1.0) })
             await Check.Run($"Player: plays {name} at {rate}x", () => Plays(engine, name, rate));
         await Check.Run("Player: plays from textures", () => Plays(engine, "count30.mp4", 1, software => new(software, share: true)));
+        await Check.Run("Player: keeps the rhythm of any screen", () => Evens(engine));
+        await Check.Run("Player: keeps the rhythm of this screen", () => Fitting(engine));
         await Check.Run("Player: plays what is too much for this machine", () => Struggles(engine));
         await Check.Run("Player: plays parts as one", () => Parts(engine));
         await Check.Run("Player: pauses on the picture on screen", () => Pauses(engine));
@@ -40,6 +42,7 @@ internal static class PlayerTests
         await Check.Run("Player: goes on when the chip's decoder gives up", () => Continues(engine));
         await Check.Run("Player: says what is wrong", () => Refuses(engine));
         await Check.Run("Player: never holds up the window", () => Window(engine));
+        await Finishes(engine);
     }
 
     // MARK: Watching
@@ -48,7 +51,11 @@ internal static class PlayerTests
     /// <param name="At">When, as the Stopwatch counts.</param>
     /// <param name="Time">When it is due, in the time of what is open.</param>
     /// <param name="Clock">What could be heard at that moment.</param>
-    private sealed record Sight(long At, double Time, double Clock, MediaInfo? Video, Tape Tape, int Row, double Left, double Width)
+    /// <param name="Video">Where two overlap, the one that comes. So are Left and Width.</param>
+    /// <param name="On">Which parts are on, and when their pictures appear in their own files.</param>
+    /// <param name="Size">Of what was painted.</param>
+    /// <param name="Y">Where in there the row is that was kept.</param>
+    private sealed record Sight(long At, double Time, double Clock, MediaInfo? Video, Tape Tape, int Row, double Left, double Width, (int Part, double Time)[] On, (int Width, int Height) Size, int Y)
     {
         public int Number
         {
@@ -148,12 +155,13 @@ internal static class PlayerTests
         private void Note(Stage stage)
         {
             var at = Stopwatch.GetTimestamp();
-            var video = stage.Picture is null ? null : stage.Video;
+            var video = stage.Slides.LastOrDefault()?.Video;
             var (x, y, width, height) = video is null ? (0, 0, stage.Drawn.Width, stage.Drawn.Height) : Reel.Place(video, stage.Drawn, fill: false);
+            var row = (int)(y + height / 8);
             lock (sights)
             {
                 if (tapes.LastOrDefault() is not { } tape || !tape.Fits(stage)) tapes.Add(tape = new(stage));
-                sights.Add(new(at, stage.Time, Player.Sound.At(at), video, tape, tape.Record(stage, (int)(y + height / 8)), x, width));
+                sights.Add(new(at, stage.Time, Player.Sound.At(at), video, tape, tape.Record(stage, row), x, width, [.. stage.Slides.Select(s => (s.Part, s.Picture.Time))], stage.Drawn, row));
             }
             if (Whole) Newest = new(at, stage.Time, Copy(stage));
         }
@@ -176,6 +184,7 @@ internal static class PlayerTests
         public int Count { get { lock (sights) return sights.Count; } }
 
         public Task Open(MediaInfo video, double at = 0) => Player.OpenAsync([new(video.File, 0, video.Duration)], at, default);
+        public Task Open(Programme show, double at = 0) => Player.OpenAsync(show.Arrangement, at, default);
 
         /// <summary>Waits until it stops by itself.</summary>
         public async Task Finish(double seconds)
@@ -192,11 +201,13 @@ internal static class PlayerTests
 
     private static async Task<MediaInfo> Film(Engine engine, string name) => await engine.OpenAsync(Films.At(name));
 
-    private static async Task<Programme> Programme(Engine engine, params Part[] parts)
+    private static Task<Programme> Programme(Engine engine, params Part[] parts) => Programme(engine, new Arrangement(parts));
+
+    private static async Task<Programme> Programme(Engine engine, Arrangement all)
     {
         var files = new Dictionary<string, MediaInfo>();
-        foreach (var part in parts) files[part.File] = await engine.OpenAsync(part.File);
-        return new(parts, files);
+        foreach (var part in all.Parts) files[part.File] = await engine.OpenAsync(part.File);
+        return new(all, files);
     }
 
     /// <summary>Every picture that should be seen from a moment on: when it is due, and the number in it.</summary>
@@ -317,6 +328,20 @@ internal static class PlayerTests
         Check.Note($"{gpu.Name} (maker {about.VendorId:x}, kind {about.DeviceId:x}) counts as {(gpu.Real ? "a" : "no")} graphics chip");
         // Its name is the same in every language. In the app, this decides who enlarges the first pictures.
         Check.That(gpu.Real != (gpu.Name == "Microsoft Basic Render Driver"), "Windows' stand-in isn't recognised");
+        // The player does this while nobody is waiting. Otherwise a video would stand still for so long at a clip of another kind.
+        var ready = new[] { "EASY", "EASY BIGGER", "" }.Select(only =>
+        {
+            var start = Stopwatch.GetTimestamp();
+            Painter.Compile("Whole", "ps_4_0", only);
+            return Ms(Stopwatch.GetTimestamp() - start);
+        }).ToList();
+        Check.Note($"to get the shaders ready takes {string.Join(", ", ready.Select(r => $"{r:0}"))} ms");
+        using (var painter = new Painter(gpu))
+        {
+            var steps = 0;
+            while (steps < 9 && painter.Warm()) steps++;
+            Check.That(steps == 3, $"it takes {steps} steps to get ready");
+        }
         foreach (var name in new[] { "x264.mp4", "big.mp4" })
         {
             var video = await Film(engine, name);
@@ -354,15 +379,20 @@ internal static class PlayerTests
             }
             Load(engine, video, "as in the app", software => new(software));
         }
+        // Half of the time, one of these gives way to the next.
+        var parts = Enumerable.Range(1, 6).Select(i => new Part(Films.At("x264.mp4"), 2.5 * i, 2.5 * i + 1.5)).ToList();
+        foreach (var fade in new[] { Fade.None, Fade.Black, Fade.Crossfade })
+            Load(engine, await Film(engine, "x264.mp4"), $"as in the app, six parts with {(fade == Fade.None ? "cuts" : fade == Fade.Black ? "fades through black" : "crossfades")}", software => new(software), new(parts, fade));
     }
 
     /// <summary>What it takes to show a video on the whole screen: for this program, and for the PC, because Windows has work with it as well.</summary>
+    /// <param name="all">Parts of that video, instead of all of it.</param>
     /// <returns>For this program while it plays.</returns>
-    private static double Load(Engine engine, MediaInfo video, string how, Func<bool, Gpu> make)
+    private static double Load(Engine engine, MediaInfo video, string how, Func<bool, Gpu> make, Arrangement? all = null)
     {
         const int width = 1920, height = 1080;
         using var cinema = new Cinema(engine, width, height, make);
-        cinema.Open(video, 2).GetAwaiter().GetResult();
+        cinema.Player.OpenAsync(all ?? new([new(video.File, 0, video.Duration)]), 2, default).GetAwaiter().GetResult();
         using var window = new Display(cinema.Player.SwapChain, width, height);
         window.Rest(500);
         var paused = Measure(1000);
@@ -371,7 +401,8 @@ internal static class PlayerTests
         var playing = Measure(2500);
         Check.Note($"on a screen of {Display.Size.Width}x{Display.Size.Height}, {how}: playing takes {playing.Own:0} % of a core and {playing.All:0} % with all that Windows does, for {playing.Drawn:0.0} pictures a second; a pause takes {paused.Own:0} % and {paused.All:0} %, for {paused.Drawn:0.0}");
         Check.That(paused.Drawn == 0, "it draws while it is paused");
-        Check.That(playing.Drawn < video.Frames.Rate + 1, "it draws more often than there are pictures");
+        // While one part gives way to another, their pictures can come at different times.
+        Check.That(playing.Drawn < video.Frames.Rate * (all is { Plain: false } ? 1.6 : 1) + 1, "it draws more often than there are pictures");
         return playing.Own;
 
         (double Own, double All, double Drawn) Measure(int time)
@@ -553,11 +584,11 @@ internal static class PlayerTests
                 var start = Stopwatch.GetTimestamp();
                 await cinema.Player.SeekAsync(time);
                 var took = Ms(Stopwatch.GetTimestamp() - start);
-                // When it takes long, some pictures on the way are shown. Each has to be nearer than the one before.
+                // When it takes long, some pictures on the way are shown. Each has to be nearer than the one before, and none comes twice.
                 var way = cinema.Sights.Skip(before).ToList();
                 signs.Add(Ms(way[1].At - start));
                 var far = way.Select(s => Math.Abs(s.Time - video.Frames.At(n))).ToList();
-                Check.That(far.Zip(far.Skip(1)).All(f => f.Second <= f.First + 1e-6), $"{name}: on the way to {time:0.000} it was {string.Join(" ", far.Select(f => $"{f:0.000}"))} away");
+                Check.That(far[1] <= far[0] + 1e-6 && far.Skip(1).Zip(far.Skip(2)).All(f => f.Second < f.First - 1e-6), $"{name}: on the way to {time:0.000} it was {string.Join(" ", far.Select(f => $"{f:0.000}"))} away");
                 var number = cinema.Last.Number;
                 Check.That(number == Films.NumberAt(video, n), $"{name}: #{number} instead of #{Films.NumberAt(video, n)} at {time:0.0000}");
                 return took;
@@ -603,6 +634,104 @@ internal static class PlayerTests
         await Task.Delay(60);
         Check.That(time > 1 + 3.4 * rate && time < 1 + 4.3 * rate, $"after four seconds it is at {time:0.00}");
         Judge(cinema.Sights, Wanted(await Programme(engine, new Part(video.File, 0, video.Duration)), 1), rate);
+    }
+
+    /// <summary>
+    /// Trembling clocks must not make a picture come with one refresh too few or too many when it is due right at one of
+    /// them. That can happen on screens that refresh a whole number of times for every picture. The machines that run this
+    /// have no such screen, so the refreshes are made up here.
+    /// </summary>
+    private static async Task Evens(Engine engine)
+    {
+        using var gpu = new Gpu(software: true);
+        foreach (var (name, pace, rate, screen) in new (string, double, double, double)[]
+        {
+            ("count30.mp4", 1, 1, 60), ("count30.mp4", 1, 2, 60), ("count30.mp4", 1, 0.5, 60), ("count30.mp4", 0.5, 1, 60), ("count30.mp4", 1, 1, 120), ("fast60.mp4", 1, 1, 60), ("fast60.mp4", 1, 1, 120),
+            ("uneven.mp4", 1, 1, 60), ("ntsc.mp4", 1, 1, 60), ("count30.mp4", 1, 1, 75), ("count30.mp4", 1, 1, 144),
+        })
+        {
+            var video = await Film(engine, name);
+            var show = await Programme(engine, new Part(video.File, 0, video.Duration, pace));
+            double step = rate / screen, each = Up(0);
+            var fits = Math.Abs(each - Math.Round(each)) < 0.05;
+            var uneven = new List<int>();
+            foreach (var keeps in new[] { false, true })
+            {
+                using var projector = new Projector(gpu, show, plain: true);
+                projector.Find(0, default);
+                projector.Prepare(0, rate, default);
+                var chance = new Random(6);
+                var shown = projector.Slides;
+                // The first refresh comes exactly when the second picture is due.
+                var first = show.TimeAt(0, video.Frames.At(1) - 0.002);
+                int came = -(int)Math.Round(each), count = 0, wrong = 0;
+                double most = 0;
+                for (var k = 0; first + k * step < 8; k++)
+                {
+                    var time = first + (k + 0.2 * chance.NextDouble() - 0.1) * step;
+                    var place = keeps ? projector.Even(time, step, k - came) : time;
+                    most = Math.Max(most, Math.Abs(place - time) / step);
+                    projector.Follow(place, default);
+                    projector.Prepare(place, rate, default);
+                    while (projector.Behind(place)) { projector.Follow(place, default); projector.Prepare(place, rate, default); }
+                    if (projector.Slides == shown) continue;
+                    int before = video.Frames.Index(shown[0].Picture.Time), after = video.Frames.Index(projector.Slides[0].Picture.Time);
+                    if (after != before + 1 || fits && k - came != (int)Math.Round(Up(before))) wrong++;
+                    (shown, came) = (projector.Slides, k);
+                    count++;
+                }
+                uneven.Add(wrong);
+                Check.That(count > 100, $"{name} at {rate}x on {screen} Hz: only {count} pictures");
+                Check.That(fits ? most < 0.22 : most == 0, $"{name} at {rate}x on {screen} Hz: a picture is {most:0.00} refreshes off");
+            }
+            var what = $"{name}{(pace == 1 ? "" : " in slow motion")} at {rate}x on {screen} Hz";
+            Check.Note(fits ? $"{what}: {uneven[0]} pictures are up too long or too short without the rule, and {uneven[1]} with it" : $"{what}: doesn't fit");
+            // 29.97 pictures a second need one refresh more every 17 seconds. Where one refresh is one picture, it can only go wrong once.
+            Check.That(uneven[1] <= (name == "ntsc.mp4" ? 1 : 0), $"{what}: {uneven[1]} pictures are up too long or too short");
+            if (fits && each > 1.5) Check.That(uneven[0] > 3, $"{what}: this doesn't show anything, because it goes well anyway");
+
+            double Up(int picture) => (video.Frames.At(picture + 1) - video.Frames.At(picture)) / pace / step;
+        }
+    }
+
+    /// <summary>The same with the real screen and the real sound. Played a little faster, 30 pictures a second become half as many as it has refreshes.</summary>
+    private static async Task Fitting(Engine engine)
+    {
+        var video = await Film(engine, "count30.mp4");
+        var beat = new Beat();
+        beat.Look();
+        double length = beat.Length, rate = Stopwatch.Frequency / length / 60;
+        using var cinema = new Cinema(engine);
+        await cinema.Open(video);
+        var counts = new List<string>();
+        int all = 0, wrong = 0;
+        // Each time the pictures are due at another moment between two refreshes.
+        for (var i = 0; i < 6; i++)
+        {
+            await cinema.Player.SeekAsync(1 + 2.2 * i);
+            var before = cinema.Count;
+            cinema.Player.Play(rate);
+            await Task.Delay(2000);
+            cinema.Player.Pause();
+            await Task.Delay(60);
+            var seen = cinema.Sights.Skip(before).ToList();
+            List<long> times;
+            lock (refreshes) times = [.. refreshes];
+            int count = 0, uneven = 0;
+            foreach (var (a, b) in seen.Skip(5).Zip(seen.Skip(6)))
+            {
+                // Nobody can keep a rhythm where the screen loses it.
+                var near = times.Where(t => t > a.At - 1.5 * length && t < b.At + 0.5 * length).ToList();
+                if (near.Zip(near.Skip(1)).Any(p => p.Second - p.First > 1.4 * length)) continue;
+                count++;
+                if (Math.Abs((b.At - a.At) / length - 2) > 0.5) uneven++;
+            }
+            counts.Add($"{uneven} of {count}");
+            (all, wrong) = (all + count, wrong + uneven);
+        }
+        Check.Note($"at {rate:0.000}x a picture is up for two refreshes, but not {string.Join(", ", counts)}");
+        Check.That(all > 60, $"only {all} pictures could be judged");
+        Check.That(wrong <= 0.25 * all, $"{wrong} of {all} pictures are up too long or too short");
     }
 
     private static async Task Struggles(Engine engine)

@@ -26,7 +26,7 @@
                     <Ellipse Width="12" Height="12" Fill="#FFD130" />
                     <Polygon Fill="Black" Points="7.2,6 7.2,12 12.4,9" />
                 </Grid>
-                <TextBlock x:Name="AppName" Style="{ThemeResource CaptionTextBlockStyle}" Text="simple_video_editor" VerticalAlignment="Center" />
+                <TextBlock x:Name="AppName" Style="{ThemeResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
             </StackPanel>
             <AutoSuggestBox
                 x:Name="SearchBox" Width="320" HorizontalAlignment="Left" VerticalAlignment="Center" AutomationProperties.Name="Search videos"
@@ -41,16 +41,18 @@
         <Border x:Name="Beside" Background="Transparent" Tapped="PutAway" Visibility="Collapsed" />
         <views:ClipsPanel x:Name="Clips" Width="340" Margin="0,56,12,12" HorizontalAlignment="Right" Visibility="Collapsed" />
 
-        <Grid x:Name="Message" MinHeight="44" MaxWidth="520" Margin="16,64,16,0" Padding="18,0,8,0" HorizontalAlignment="Center" VerticalAlignment="Top" ColumnSpacing="10" RequestedTheme="Dark" Style="{StaticResource FloatingStyle}" Visibility="Collapsed">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <TextBlock x:Name="MessageWords" Margin="0,8,8,8" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" />
-            <Button x:Name="MessageTrim" Grid.Column="1" Click="TrimAdded" Content="Trim" Style="{StaticResource FlatButtonStyle}" />
-            <Button x:Name="MessageUndo" Grid.Column="2" Click="UndoIt" Content="Undo" Style="{StaticResource FlatButtonStyle}" />
-        </Grid>
+        <StackPanel x:Name="Messages" Margin="16,64,16,0" VerticalAlignment="Top" Spacing="8">
+            <Grid x:Name="Message" MinHeight="44" MaxWidth="520" Padding="18,0,8,0" HorizontalAlignment="Center" ColumnSpacing="10" RequestedTheme="Dark" Style="{StaticResource FloatingStyle}" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="MessageWords" Margin="0,8,8,8" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" />
+                <Button x:Name="MessageTrim" Grid.Column="1" Click="TrimAdded" Content="Trim" Style="{StaticResource FlatButtonStyle}" />
+                <Button x:Name="MessageUndo" Grid.Column="2" Click="UndoIt" Content="Undo" Style="{StaticResource FlatButtonStyle}" />
+            </Grid>
+        </StackPanel>
 
         <Grid x:Name="DropHint" Margin="8" BorderBrush="{ThemeResource ActionBrush}" BorderThickness="3" CornerRadius="12" IsHitTestVisible="False" RequestedTheme="Dark" Visibility="Collapsed">
             <Grid Padding="24,16" HorizontalAlignment="Center" VerticalAlignment="Center" Style="{StaticResource FloatingStyle}">

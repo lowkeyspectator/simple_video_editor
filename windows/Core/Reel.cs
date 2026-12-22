@@ -32,6 +32,8 @@ public sealed class Reel
     public int Recorded { get; }
     /// <summary>The footage's video format, when it is one that older devices and some apps can't play. With several, the one that fewest can.</summary>
     public string? Rare { get; }
+    /// <summary>Some of the footage has the brighter and richer colours of HDR.</summary>
+    public bool Hdr { get; }
     public bool HasSound { get; }
     /// <summary>Clips that can only keep their sound by being copied untouched, and the kind of it, which this PC can't play.</summary>
     public IReadOnlyList<(string Title, string Kind)> Silent { get; }
@@ -58,7 +60,7 @@ public sealed class Reel
 
         var pieces = new List<Piece>(shots.Count);
         var obstacles = new List<Obstacle>();
-        double upright = 0, bytes = 0;
+        double upright = 0;
         foreach (var shot in shots)
         {
             var place = places[shot.Id];
@@ -67,7 +69,6 @@ public sealed class Reel
             if (end - start < 0.001) throw EditorException.NoVideo(shot.Title);
             var piece = new Piece(shot, source, start, end, 0);
             pieces.Add(piece);
-            bytes += source.Flow * piece.Length;
             upright += source.Upright ? piece.Length : -piece.Length;
         }
         var first = pieces[0].Source.Movie;
@@ -84,7 +85,8 @@ public sealed class Reel
         Pieces = [.. pieces.Select((p, i) => p with { At = Arrangement.Start(i) })];
         Extras = finish.Extras(shots.Count);
         Upright = upright > 0;
-        Bytes = (long)bytes;
+        var movies = pieces.Select(p => p.Source).DistinctBy(s => s.File).ToDictionary(s => s.File, s => s.Movie);
+        Bytes = Splicer.Size([.. pieces.Select(p => new Cut(p.Source.File, p.Start, p.End))], f => movies[f]);
         Obstacles = obstacles;
         HasSound = pieces.Exists(p => p.Source.HasSound) || Arrangement.Song is not null;
         Silent = [.. pieces.Where(p => p.Source.Unheard is not null && p.Shot.Loudness > 0).Select(p => (p.Shot.Title, p.Source.Unheard!))];
@@ -92,6 +94,7 @@ public sealed class Reel
         Rate = Math.Clamp(Most(Steady), 1, 60);
         Recorded = Most(p => p.Source.Frames.Usual);
         Rare = rare.LastOrDefault(r => pieces.Exists(p => p.Source.Movie?.Video is { } v && r.Codecs.Contains(v.Codec))).Kind;
+        Hdr = pieces.Exists(p => p.Source.Hdr);
         LongSide = pieces.Where(p => p.Source.Upright == Upright).Select(p => Math.Max(p.Source.Width, p.Source.Height)).Append(1920).Max();
 
         int Most(Func<Piece, double> rate) => pieces.GroupBy(p => (int)Math.Round(rate(p))).MaxBy(g => g.Sum(p => p.Length))!.Key;

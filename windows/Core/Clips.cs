@@ -90,6 +90,9 @@ internal sealed partial class Json : JsonSerializerContext
 /// <summary>A problem worth telling the person about, already in plain words.</summary>
 public class EditorException(string message, Exception? inner = null) : Exception(message, inner)
 {
+    /// <summary>Only says that a file can't be played. Whoever knows what it was wanted for can say more.</summary>
+    public bool Plain { get; private init; }
+
     /// <param name="clips">Whether they are clips in the highlights, where the person can do something about it.</param>
     public static EditorException Missing(IEnumerable<string> names, bool clips = false)
     {
@@ -98,7 +101,8 @@ public class EditorException(string message, Exception? inner = null) : Exceptio
         return new($"Can't find the footage for: {text}{(clips ? ". Choose “Find…” next to a missing clip to show where its video is now, or remove the clip." : "")}");
     }
     public static EditorException Empty() => new("There are no clips in your highlights yet.");
-    public static EditorException NoVideo(string name) => new($"“{name}” has no video that this PC can play.");
+    public static EditorException NoVideo(string name) => new($"“{name}” has no video that this PC can play.") { Plain = true };
+    public static EditorException Away(string name) => new($"“{name}” is only in the cloud, and has to be downloaded first.");
     /// <param name="title">The song's.</param>
     public static EditorException NoMusic(string title) => new($"The music “{title}” can't be found or played. Choose it again, or remove it from your highlights.");
 }

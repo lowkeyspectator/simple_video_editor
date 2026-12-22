@@ -295,7 +295,13 @@ internal static unsafe partial class Desktop
         *(int*)start = 104;
         var made = stackalloc nint[3];
         fixed (char* line = string.Join(' ', arguments.Prepend(program).Select(a => $"\"{a}\"")) + '\0')
-            Must(CreateProcessAsUserW(token, program, line, 0, 0, false, 0x08000000, 0, null, start, made));     // no console of its own
+            for (var again = 0; !CreateProcessAsUserW(token, program, line, 0, 0, false, 0x08000000, 0, null, start, made); again++)     // no console of its own
+            {
+                // GitHub's Arm machine was once short of resources for a moment (1450). Everything else is a mistake.
+                Must(Marshal.GetLastWin32Error() == 1450 && again < 5);
+                Console.WriteLine("        Windows is short of resources, so nothing can be started right now");
+                Thread.Sleep(3000);
+            }
         var process = System.Diagnostics.Process.GetProcessById((int)made[2]);
         _ = process.SafeHandle;     // or its exit code can't be read later
         CloseHandle(made[0]);

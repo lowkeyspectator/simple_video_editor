@@ -1,0 +1,62 @@
+# Makes the package for the Microsoft Store and tries it out on both kinds of PC. Runs only for its own branch.
+name: Windows Store package
+on:
+  push:
+    branches: [windows-store]
+permissions:
+  contents: read
+# Only the newest push matters.
+concurrency: { group: windows-store, cancel-in-progress: true }
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+jobs:
+  app:
+    name: App (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, windows-11-arm] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      # Built again only when something in the app has changed.
+      - id: made
+        uses: actions/cache@v6
+        with:
+          path: windows/artifacts/package/*.zip
+          key: "zip-${{ matrix.os }}-${{ hashFiles('windows/App/**', 'windows/Core/**', 'windows/Media/**', 'windows/Directory.*', 'windows/package.ps1', 'LICENSE') }}"
+      - if: steps.made.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: windows/package.ps1
+      - uses: actions/upload-artifact@v7
+        with: { path: windows/artifacts/package/*.zip, archive: false }
+  store:
+    name: Store package (${{ matrix.os }})
+    needs: app
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, windows-11-arm] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { pattern: simple_video_editor-*.zip, path: zips, merge-multiple: true, skip-decompress: true }
+      - name: Install Media Foundation, which Windows Server leaves out
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: Install-WindowsFeature Server-Media-Foundation | Format-List Success
+      - name: Make the package
+        shell: pwsh
+        run: windows/Store/pack.ps1 zips -Test
+        # From Partner Center, once they are there. As secrets, so that neither the files nor the logs show them.
+        env: { STORE_NAME: "${{ secrets.STORE_NAME }}", STORE_PUBLISHER: "${{ secrets.STORE_PUBLISHER }}", STORE_PUBLISHER_NAME: "${{ secrets.STORE_PUBLISHER_NAME }}" }
+      - name: Install it and use it
+        shell: pwsh
+        timeout-minutes: 6
+        run: windows/Tests/Windows/store.ps1 windows/artifacts/store/test
+      # Both machines make the same package, so one of them is enough.
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && matrix.os == 'windows-latest' }}
+        with: { path: windows/artifacts/store/*.msixbundle, archive: false, if-no-files-found: ignore }
