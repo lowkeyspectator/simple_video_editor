@@ -72,18 +72,27 @@ internal sealed unsafe class Opener(string cache)
         catch (Exception e) when (e is not OperationCanceledException) { return info; }
     }
 
-    /// <summary>Fills in how far Windows' own times are off.</summary>
+    /// <summary>Fills in how far Windows' own times are off. The pictures' lead is measured the way they will be read.</summary>
     public static MediaInfo Measure(MediaInfo info, Movie movie)
     {
-        var lead = Lead(info.Playable, Mf.Video, movie.Video!) ?? 0;
-        return info with { Lead = lead, SoundLead = movie.Sound is { } sound ? Lead(info.Playable, Mf.Sound, sound) ?? lead : lead };
+        var video = movie.Video!;
+        double? found = null;
+        if (FrontStream.Helps(info.Playable))
+            try { found = Lead(info.Playable, Mf.Video, video, reindexed: true); }
+            catch (Exception e) when (e is not OperationCanceledException) { }
+        // A lead from one way of reading and a reader that goes the other way would be seconds off.
+        var reindexed = found is not null;
+        var lead = found ?? Lead(info.Playable, Mf.Video, video) ?? 0;
+        // Sound is always read from the file itself, so its lead is only a stand-in for the pictures when both were measured that way.
+        var sound = movie.Sound is { } heard ? Lead(info.Playable, Mf.Sound, heard) ?? (reindexed ? 0 : lead) : lead;
+        return info with { Lead = lead, SoundLead = sound, Reindexed = reindexed };
     }
 
     /// <summary>How much later than its index says Windows plays a track.</summary>
-    private static double? Lead(string file, uint stream, Track track)
+    private static double? Lead(string file, uint stream, Track track, bool reindexed = false)
     {
         // Some versions of Windows move whatever comes before the beginning to zero, so what comes later tells best.
-        var times = Compare(file, stream, track, 16);
+        var times = Compare(file, stream, track, 16, reindexed);
         var sure = times.Where(t => t.Own > Past).ToList();
         if (sure.Count == 0)
         {
@@ -103,12 +112,13 @@ internal sealed unsafe class Opener(string cache)
 
     /// <summary>When the first packets play, according to Windows and according to the file's index.</summary>
     /// <param name="count">How many to look at after the beginning.</param>
-    internal static List<(double Windows, double Own)> Compare(string file, uint stream, Track track, int count)
+    /// <param name="reindexed">Read the pictures through another index. The sound is never read that way.</param>
+    internal static List<(double Windows, double Own)> Compare(string file, uint stream, Track track, int count, bool reindexed = false)
     {
         var times = new List<(double, double)>();
         if (track.Timeline.Length == 0) return times;
         var start = track.Timeline[0];
-        using var reader = Mf.Open(file);
+        using var reader = Mf.Open(file, reindexed: reindexed && stream == Mf.Video);
         if (!Mf.Only(reader, stream)) return times;
         // Uncompressed sound comes in other portions than the index lists, so only their size tells how long each one is.
         using var type = track.Loose ? Mf.Native(reader, stream) : null;

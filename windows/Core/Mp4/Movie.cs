@@ -143,6 +143,10 @@ public sealed class Track
 
     /// <summary>The four letters that name the codec, such as avc1, hvc1 or mp4a.</summary>
     public string Codec => Entries.Count == 0 ? "" : Encoding.Latin1.GetString(Entries[0], 4, 4);
+
+    /// <summary>What the first sample entry says its colours are, in the numbers of the standard. Null when there is no entry, or it doesn't say.</summary>
+    internal (int Primaries, int Curve, int Matrix, bool Full)? Note => Entries.Count == 0 ? null : Picture.Note(Entries[0]);
+
     public double Duration => Timeline.Length == 0 ? 0 : Timeline[^1].At + Timeline[^1].Length;
 
     /// <summary>Pictures a second, on average.</summary>

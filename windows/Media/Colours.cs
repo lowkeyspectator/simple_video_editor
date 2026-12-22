@@ -16,6 +16,44 @@ internal readonly record struct Colours(MFVideoTransferMatrix Matrix, MFVideoTra
         Matrix = Math.Min(size.Width, size.Height) < 720 ? MFVideoTransferMatrix.MFVideoTransferMatrix_BT601 : MFVideoTransferMatrix.MFVideoTransferMatrix_BT709,
     };
 
+    /// <summary>
+    /// Fills in the zeros from a file's own note. The numbers there are the standard's, which Windows numbers differently.
+    /// The range is filled in only when nothing was said about it yet.
+    /// </summary>
+    public Colours From((int Primaries, int Curve, int Matrix, bool Full)? note) => note is { } n ? this with
+    {
+        Primaries = Primaries != 0 ? Primaries : n.Primaries switch
+        {
+            1 => MFVideoPrimaries.MFVideoPrimaries_BT709,
+            5 => MFVideoPrimaries.MFVideoPrimaries_BT470_2_SysBG,
+            6 => MFVideoPrimaries.MFVideoPrimaries_SMPTE170M,
+            7 => MFVideoPrimaries.MFVideoPrimaries_SMPTE240M,
+            9 => MFVideoPrimaries.MFVideoPrimaries_BT2020,
+            11 => MFVideoPrimaries.MFVideoPrimaries_DCI_P3,
+            12 => MFVideoPrimaries.MFVideoPrimaries_Display_P3,
+            _ => MFVideoPrimaries.MFVideoPrimaries_Unknown,
+        },
+        Curve = Curve != 0 ? Curve : n.Curve switch
+        {
+            1 or 6 => MFVideoTransferFunction.MFVideoTransFunc_709,
+            7 => MFVideoTransferFunction.MFVideoTransFunc_240M,
+            13 => MFVideoTransferFunction.MFVideoTransFunc_sRGB,
+            14 or 15 => MFVideoTransferFunction.MFVideoTransFunc_2020,
+            16 => MFVideoTransferFunction.MFVideoTransFunc_2084,
+            18 => MFVideoTransferFunction.MFVideoTransFunc_HLG,
+            _ => MFVideoTransferFunction.MFVideoTransFunc_Unknown,
+        },
+        Matrix = Matrix != 0 ? Matrix : n.Matrix switch
+        {
+            1 => MFVideoTransferMatrix.MFVideoTransferMatrix_BT709,
+            5 or 6 => MFVideoTransferMatrix.MFVideoTransferMatrix_BT601,
+            7 => MFVideoTransferMatrix.MFVideoTransferMatrix_SMPTE240M,
+            9 => MFVideoTransferMatrix.MFVideoTransferMatrix_BT2020_10,
+            _ => MFVideoTransferMatrix.MFVideoTransferMatrix_Unknown,
+        },
+        Range = Range != 0 ? Range : n.Full ? MFNominalRange.MFNominalRange_0_255 : MFNominalRange.MFNominalRange_16_235,
+    } : this;
+
     /// <summary>How the shader has to read brightness: 0 when the numbers can be used as they are.</summary>
     public int Light => Curve switch
     {

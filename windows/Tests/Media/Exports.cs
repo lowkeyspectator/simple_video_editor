@@ -233,6 +233,12 @@ internal static class Exports
         // Pictures with ten bits per colour can't be made again everywhere.
         if (original && Path.GetFileName(first.File) != "hdr.mp4") Check.That(shown.Count == seen.Pictures.Count, "the pictures at the cuts weren't made again");
         if (!original) Check.That(movie.Video!.Codec == (settings.Smaller && reel.Size(settings).Height <= 3072 ? "hvc1" : "avc1"), "another kind of video: " + movie.Video!.Codec);
+        if (!original)
+        {
+            var video = movie.Video!;
+            var notes = Box.In(video.Entries[0], 86, video.Entries[0].Length).Count(b => b.Type == "colr");
+            Check.That(notes == 1 && video.Note is (1, 1, 1, false), $"{notes} colour notes, read as {video.Note}");
+        }
         Check.That(shown.Count == expected.Count, $"{shown.Count} pictures instead of {expected.Count}: {Facts.Ranges([.. shown.Select(p => p.Number)])}");
         if (!turned)
         {

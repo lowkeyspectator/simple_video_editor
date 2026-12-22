@@ -48,7 +48,6 @@ internal sealed unsafe class PictureReader : IDisposable
     private double since;               // the current picture is the right one from here on
     private double? latest;             // when the one that Windows gave last appears
     private bool ended;
-    private readonly (int Count, double From, double Until) hidden;
 
     // What the graphics chip has to do with this, and who knows if it gets it right.
     private readonly Kind? kind;
@@ -88,7 +87,6 @@ internal sealed unsafe class PictureReader : IDisposable
         }
         spoil = chip is null ? null : gpu.Spoil?.Invoke();
         Turn = video.Movie?.Video?.Rotation ?? (int)(stored is null ? 0 : Mf.Number(stored, PInvoke.MF_MT_VIDEO_ROTATION) ?? 0);
-        hidden = Hidden(video);
     }
 
     /// <summary>The graphics chip decodes this, and somebody found out that it gets such videos wrong. Another reader won't use it any more.</summary>
@@ -102,34 +100,15 @@ internal sealed unsafe class PictureReader : IDisposable
     /// brought along is for what they can't read.
     /// </summary>
     private Com<IMFSourceReader> Start(Com<IMFDXGIDeviceManager>? chip) =>
-        Open(video.Playable, chip) ?? Open(video.Playable, chip, convert: true) ?? (chip is null ? null : Open(video.Playable, chip, convert: true, makers: true))
+        Open(video.Playable, chip, video.Reindexed) ?? Open(video.Playable, chip, video.Reindexed, convert: true) ?? (chip is null ? null : Open(video.Playable, chip, video.Reindexed, convert: true, makers: true))
         ?? throw EditorException.NoVideo(new ClipName(video.File).Title);
 
-    /// <summary>
-    /// Phones trim a video by saying that it begins later, and leave what comes before in the file. How many of those
-    /// pictures have to be decoded to get to the beginning, when the first of them would be shown, and the first moment
-    /// that can do without them.
-    /// </summary>
-    private static (int, double, double) Hidden(MediaInfo video)
+    private static Com<IMFSourceReader>? Open(string file, Com<IMFDXGIDeviceManager>? chip, bool reindexed, bool convert = false, bool makers = false)
     {
-        if (video.Playable != video.File || video.Movie?.Video is not { Timeline: [var start, ..] } track || track.ShownAt(0) >= start.Media) return default;
-        long from = 0, until = long.MaxValue;
-        foreach (var key in Enumerable.Range(0, track.Count).Where(track.IsKey).Select(track.ShownAt))
-        {
-            if (key > start.Media) { until = key; break; }
-            from = key;
-        }
-        return (Enumerable.Range(0, track.Count).Count(i => track.ShownAt(i) >= from && track.ShownAt(i) < start.Media), Time(from), Time(until));
-
-        double Time(long media) => (media - start.Media) / (double)track.Timescale;
-    }
-
-    private static Com<IMFSourceReader>? Open(string file, Com<IMFDXGIDeviceManager>? chip, bool convert = false, bool makers = false)
-    {
-        var reader = Mf.Open(file, chip, convert, makers);
+        var reader = Mf.Open(file, chip, convert, makers, reindexed);
         if (Mf.Only(reader, Mf.Video))
             // Only videos with ten bits offer the first.
-            foreach (var kind in Shallow(reader, file) ? new[] { PInvoke.MFVideoFormat_NV12 } : [PInvoke.MFVideoFormat_P010, PInvoke.MFVideoFormat_NV12])
+            foreach (var kind in Shallow(reader, file, reindexed) ? new[] { PInvoke.MFVideoFormat_NV12 } : [PInvoke.MFVideoFormat_P010, PInvoke.MFVideoFormat_NV12])
             {
                 using var type = Mf.Type(PInvoke.MFMediaType_Video, kind);
                 if (reader.Ptr->SetCurrentMediaType(Mf.Video, type).Succeeded) return reader;
@@ -142,11 +121,11 @@ internal sealed unsafe class PictureReader : IDisposable
     /// Windows' decoder for VP9 offers ten bits for every video, and then waits forever when there are only eight.
     /// The first byte of a compressed picture tells.
     /// </summary>
-    private static bool Shallow(Com<IMFSourceReader> reader, string file)
+    private static bool Shallow(Com<IMFSourceReader> reader, string file, bool reindexed)
     {
         using var stored = Mf.Native(reader, Mf.Video);
         if (stored is null || Mf.Kind(stored) != PInvoke.MFVideoFormat_VP90) return false;
-        using var other = Mf.Open(file);
+        using var other = Mf.Open(file, reindexed: reindexed);
         if (!Mf.Only(other, Mf.Video)) return false;
         using var picture = Mf.Read(other, Mf.Video, out _, out _);
         if (picture is null) return false;
@@ -161,8 +140,9 @@ internal sealed unsafe class PictureReader : IDisposable
         var (width, height) = Mf.Pair(type, PInvoke.MF_MT_FRAME_SIZE) ?? (0, 0);
         var shown = new Rectangle(0, 0, width, height);
         if (Mf.Shown(type) is { } part) shown.Intersect(part);
+        // Windows 10 keeps a file's own note to itself. What Windows does say wins, and the note only fills in the rest.
         var colours = new Colours((MFVideoTransferMatrix)Tag(PInvoke.MF_MT_YUV_MATRIX), (MFVideoTransferFunction)Tag(PInvoke.MF_MT_TRANSFER_FUNCTION),
-            (MFVideoPrimaries)Tag(PInvoke.MF_MT_VIDEO_PRIMARIES), (MFNominalRange)Tag(PInvoke.MF_MT_VIDEO_NOMINAL_RANGE));
+            (MFVideoPrimaries)Tag(PInvoke.MF_MT_VIDEO_PRIMARIES), (MFNominalRange)Tag(PInvoke.MF_MT_VIDEO_NOMINAL_RANGE)).From(video.Movie?.Video?.Note);
         return new(width, height, shown, Mf.Kind(type) == PInvoke.MFVideoFormat_P010, colours);
 
         uint Tag(Guid key) => Mf.Number(type, key) is { } said and not 0 ? said : stored is null ? 0 : Mf.Number(stored, key) ?? 0;
@@ -236,9 +216,6 @@ internal sealed unsafe class PictureReader : IDisposable
             var target = Math.Max(0, time - back);
             Mf.Seek(reader, Mf.Ticks(target + video.Lead + slack / 2));
             next = Read();
-            // Some versions of Windows claim that everything from before the beginning is shown right at the beginning.
-            if (target < hidden.Until && next?.Time > hidden.From / 2)
-                for (var i = 0; i < hidden.Count && next is not null; i++) { next.Dispose(); next = Read(); }
             // Some pictures that claim to stand on their own don't, and decoding only gets going at the one after.
             if (next is not null && next.Time <= time + slack || back >= time) return;
         }

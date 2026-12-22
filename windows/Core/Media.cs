@@ -14,7 +14,7 @@ public sealed record MediaInfo
     public bool HasSound { get; init; }
     /// <summary>The kind of sound in the file that this PC can't play, such as Dolby Digital. Null when it can, or when there is none.</summary>
     public string? Unheard { get; init; }
-    /// <summary>Its colours are brighter and richer than usual. Only an untouched copy keeps them; every other export makes them ordinary.</summary>
+    /// <summary>Its colours are brighter and richer than usual. Only Original keeps them; every other export makes them ordinary.</summary>
     public bool Hdr { get; init; }
     public long Bytes { get; init; }
     /// <summary>
@@ -28,6 +28,8 @@ public sealed record MediaInfo
     /// </summary>
     public double Lead { get; init; }
     public double SoundLead { get; init; }
+    /// <summary>Its pictures are read with another index in front of the file, and <see cref="Lead"/> belongs to that.</summary>
+    public bool Reindexed { get; init; }
     /// <summary>Until when the file is sure to have sound. 0 when its index doesn't tell.</summary>
     public double SoundEnd => Movie?.Sound is { } sound && (sound.Timeline.Length == 1 || Playable != File) ? sound.Duration : 0;
 

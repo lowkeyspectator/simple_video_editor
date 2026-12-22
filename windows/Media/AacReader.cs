@@ -1,10 +1,10 @@
+using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using SimpleVideoEditor.Mp4;
 using SimpleVideoEditor.Sound;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Media.MediaFoundation;
-using Windows.Win32.System.Com;
 
 namespace SimpleVideoEditor.Media;
 
@@ -14,7 +14,7 @@ namespace SimpleVideoEditor.Media;
 /// </summary>
 internal sealed unsafe class AacReader : ISoundSource
 {
-    private static readonly Guid Decoder = new("32D186A7-218F-4C75-8876-DD77273A8999");
+    internal static readonly Guid Decoder = new("32D186A7-218F-4C75-8876-DD77273A8999");
     /// <summary>Packets to read from the file at once: a third of a second.</summary>
     private const int Some = 16;
     /// <summary>Bytes for what one packet can become. The largest are 2048 samples of 8 channels.</summary>
@@ -23,9 +23,7 @@ internal sealed unsafe class AacReader : ISoundSource
     private readonly Packets packets;
     private readonly double zero;           // when the first packet begins. The decoder gets times that count from there
     private readonly SafeFileHandle file;
-    private readonly Com<IMFTransform> decoder;
-    private readonly Com<IMFMediaBuffer> sound;
-    private readonly Com<IMFSample> filled; // holds that buffer
+    private readonly Transform decoder;
     private byte[] stored = [];             // packets from the file, one right after the other
     private int next, loaded, place;        // the packet that is due, the first one that isn't stored, and where the due one is
     private bool sure, fed, ended;
@@ -42,23 +40,12 @@ internal sealed unsafe class AacReader : ISoundSource
         this.file = File.OpenHandle(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         try
         {
-            using var kind = Kind(packets);
-            Guid type = Decoder, side = IMFTransform.IID_Guid;
-            void* found;
-            PInvoke.CoCreateInstance(&type, null, CLSCTX.CLSCTX_INPROC_SERVER, &side, &found).ThrowOnFailure();
-            decoder = new((IMFTransform*)found);
-            IMFMediaBuffer* memory;
-            PInvoke.MFCreateMemoryBuffer(Room, &memory).ThrowOnFailure();
-            sound = new(memory);
-            IMFSample* empty;
-            PInvoke.MFCreateSample(&empty).ThrowOnFailure();
-            filled = new(empty);
-            empty->AddBuffer(memory);
-
+            using var kind = Kind(packets.Rate, packets.Channels, packets.Settings);
+            decoder = new Transform(Decoder, Room);
             decoder.Ptr->SetInputType(0, kind, 0);
             Choose();
-            Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_NOTIFY_BEGIN_STREAMING);
-            Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_NOTIFY_START_OF_STREAM);
+            decoder.Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_NOTIFY_BEGIN_STREAMING);
+            decoder.Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_NOTIFY_START_OF_STREAM);
             // Only the first packet tells whether the sound uses the add-ons for low bit rates.
             if (Next() is null) throw new InvalidDataException("There is no sound in its packets.");
             sure = true;
@@ -67,16 +54,17 @@ internal sealed unsafe class AacReader : ISoundSource
         catch { Dispose(); throw; }
     }
 
-    /// <summary>The kind of sound, as Windows' own reader of MP4 files describes it.</summary>
-    private static Com<IMFMediaType> Kind(Packets packets)
+    /// <summary>The kind of sound, as Windows' own reader of MP4 files describes it. The settings are what the file stores for the decoder.</summary>
+    internal static Com<IMFMediaType> Kind(int rate, int channels, ReadOnlySpan<byte> settings)
     {
         var type = Mf.Type(PInvoke.MFMediaType_Audio, PInvoke.MFAudioFormat_AAC);
-        type.Ptr->SetUINT32(PInvoke.MF_MT_AUDIO_SAMPLES_PER_SECOND, (uint)packets.Rate);
-        type.Ptr->SetUINT32(PInvoke.MF_MT_AUDIO_NUM_CHANNELS, (uint)packets.Channels);
+        type.Ptr->SetUINT32(PInvoke.MF_MT_AUDIO_SAMPLES_PER_SECOND, (uint)rate);
+        type.Ptr->SetUINT32(PInvoke.MF_MT_AUDIO_NUM_CHANNELS, (uint)channels);
         type.Ptr->SetUINT32(PInvoke.MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
         type.Ptr->SetUINT32(PInvoke.MF_MT_AAC_PAYLOAD_TYPE, 0);
         // The settings come after the end of a HEAACWAVEINFO, which holds nothing but zeros.
-        byte[] data = [.. new byte[12], .. packets.Settings];
+        var data = new byte[12 + settings.Length];
+        settings.CopyTo(data.AsSpan(12));
         var key = PInvoke.MF_MT_USER_DATA;
         fixed (byte* bytes = data) type.Ptr->SetBlob(&key, bytes, (uint)data.Length);
         return type;
@@ -85,20 +73,10 @@ internal sealed unsafe class AacReader : ISoundSource
     /// <summary>Takes the sound as it is, and not mixed down to two channels.</summary>
     private void Choose()
     {
-        for (uint i = 0; ; i++)
-        {
-            IMFMediaType* offered;
-            decoder.Ptr->GetOutputAvailableType(0, i, &offered).ThrowOnFailure();
-            using var type = new Com<IMFMediaType>(offered);
-            if (Mf.Kind(type) != PInvoke.MFAudioFormat_Float) continue;
-            decoder.Ptr->SetOutputType(0, type, 0);
-            Rate = (int)(Mf.Number(type, PInvoke.MF_MT_AUDIO_SAMPLES_PER_SECOND) ?? 48000);
-            Channels = (int)(Mf.Number(type, PInvoke.MF_MT_AUDIO_NUM_CHANNELS) ?? 2);
-            return;
-        }
+        using var type = decoder.Floats();
+        Rate = (int)(Mf.Number(type, PInvoke.MF_MT_AUDIO_SAMPLES_PER_SECOND) ?? 48000);
+        Channels = (int)(Mf.Number(type, PInvoke.MF_MT_AUDIO_NUM_CHANNELS) ?? 2);
     }
-
-    private void Tell(MFT_MESSAGE_TYPE what) => decoder.Ptr->ProcessMessage(what, 0);
 
     /// <summary>
     /// Seconds to decode before the place that is wanted. A packet only sounds right after the one before it. Where one
@@ -108,7 +86,7 @@ internal sealed unsafe class AacReader : ISoundSource
 
     public void Seek(double time)
     {
-        Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_COMMAND_FLUSH);
+        decoder.Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_COMMAND_FLUSH);
         // Where packets are long, the one before may be further away.
         next = loaded = Math.Max(0, Math.Min(packets.Find(time - Before), packets.Find(time) - 1));
         ended = false;
@@ -130,15 +108,16 @@ internal sealed unsafe class AacReader : ISoundSource
     {
         while (true)
         {
-            sound.Ptr->SetCurrentLength(0);
-            var output = new MFT_OUTPUT_DATA_BUFFER { pSample = filled };
-            uint status;
-            var result = decoder.Ptr->ProcessOutput(0, 1, &output, &status);
-            if (output.pEvents is not null) ((IUnknown*)output.pEvents)->Release();
+            var result = decoder.ProcessOutput(out var ticks, out var bytes);
             if (result.Succeeded)
             {
-                var taken = Take();
-                if (taken.Length > 0) return taken;
+                if (bytes > 0)
+                {
+                    var samples = MemoryMarshal.Cast<byte, float>(decoder.Output[..bytes]);
+                    if (block.Length < samples.Length) block = new float[samples.Length];
+                    samples.CopyTo(block);
+                    return (ticks / 1e7 + zero, samples.Length);
+                }
             }
             else if (result == HRESULT.MF_E_TRANSFORM_NEED_MORE_INPUT)
             {
@@ -146,8 +125,8 @@ internal sealed unsafe class AacReader : ISoundSource
                 if (ended) return null;
                 // The decoder may still hold something back.
                 ended = true;
-                Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_NOTIFY_END_OF_STREAM);
-                Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_COMMAND_DRAIN);
+                decoder.Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_NOTIFY_END_OF_STREAM);
+                decoder.Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_COMMAND_DRAIN);
             }
             else if (result == HRESULT.MF_E_TRANSFORM_STREAM_CHANGE) Choose();
             else Skip(result);
@@ -159,22 +138,7 @@ internal sealed unsafe class AacReader : ISoundSource
     {
         if (!sure || !fed) problem.ThrowOnFailure();
         fed = false;
-        Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_COMMAND_FLUSH);
-    }
-
-    private (double At, int Length) Take()
-    {
-        long ticks;
-        filled.Ptr->GetSampleTime(&ticks);
-        sound.Ptr->Lock(out var data, out _, out var bytes);
-        try
-        {
-            var samples = new ReadOnlySpan<float>(data, (int)bytes / sizeof(float));
-            if (block.Length < samples.Length) block = new float[samples.Length];
-            samples.CopyTo(block);
-            return (ticks / 1e7 + zero, samples.Length);
-        }
-        finally { sound.Ptr->Unlock(); }
+        decoder.Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_COMMAND_FLUSH);
     }
 
     /// <summary>Hands the next packet to the decoder. False when there is none.</summary>
@@ -192,21 +156,8 @@ internal sealed unsafe class AacReader : ISoundSource
             var bytes = stored.AsSpan(place, packets.Size(i));
             place += bytes.Length;
             if (bytes.IsEmpty) continue;
-            IMFMediaBuffer* memory;
-            PInvoke.MFCreateMemoryBuffer((uint)bytes.Length, &memory).ThrowOnFailure();
-            using var buffer = new Com<IMFMediaBuffer>(memory);
-            memory->Lock(out var room, out _, out _);
-            bytes.CopyTo(new Span<byte>(room, bytes.Length));
-            memory->Unlock();
-            memory->SetCurrentLength((uint)bytes.Length);
-            IMFSample* made;
-            PInvoke.MFCreateSample(&made).ThrowOnFailure();
-            using var packet = new Com<IMFSample>(made);
-            made->AddBuffer(memory);
-            made->SetSampleTime(Mf.Ticks(packets.At(i) - zero));
-            made->SetSampleDuration(Mf.Ticks(packets.At(i + 1) - packets.At(i)));
             fed = true;
-            var result = decoder.Ptr->ProcessInput(0, made, 0);
+            var result = decoder.ProcessInput(bytes, Mf.Ticks(packets.At(i) - zero), Mf.Ticks(packets.At(i + 1) - packets.At(i)));
             if (result.Succeeded) return true;
             Skip(result);
         }
@@ -216,8 +167,6 @@ internal sealed unsafe class AacReader : ISoundSource
     public void Dispose()
     {
         decoder?.Dispose();
-        filled?.Dispose();
-        sound?.Dispose();
         file?.Dispose();
     }
 }
@@ -225,10 +174,8 @@ internal sealed unsafe class AacReader : ISoundSource
 /// <summary>Opens the sound of videos in the quickest way that each of them allows.</summary>
 internal static class Sounds
 {
-    /// <summary>How many packets to remember the places of. Three hours have half a million, and they take 6 MB.</summary>
-    private const int Most = 1_500_000;
-    // The one that was used last comes last.
-    private static readonly List<(string File, long Bytes, DateTime Modified, Packets? Packets)> known = [];
+    /// <summary>Those of the videos used last. Three hours have half a million packets, and they take 6 MB.</summary>
+    private static readonly Remembered<Packets> known = new(file => Movie.TryRead(file) is { } movie ? Packets.Of(movie) : null, p => 12L * p.Count, 18_000_000);
 
     public static ISoundSource Open(MediaInfo video)
     {
@@ -241,29 +188,5 @@ internal static class Sounds
     }
 
     /// <summary>Null when Windows has to find the sound in the file.</summary>
-    public static Packets? PacketsOf(string file)
-    {
-        var now = new FileInfo(file);
-        var (bytes, modified) = now.Exists ? (now.Length, now.LastWriteTimeUtc) : default;
-        lock (known)
-        {
-            var i = known.FindIndex(k => k.File == file && k.Bytes == bytes && k.Modified == modified);
-            if (i >= 0)
-            {
-                var found = known[i];
-                known.RemoveAt(i);
-                known.Add(found);
-                return found.Packets;
-            }
-        }
-        var packets = Movie.TryRead(file) is { } movie ? Packets.Of(movie) : null;
-        lock (known)
-        {
-            known.RemoveAll(k => k.File == file);
-            known.Add((file, bytes, modified, packets));
-            // Short ones count too, or there could be endlessly many of them.
-            while (known.Count > 1 && known.Sum(k => 5000L + (k.Packets?.Count ?? 0)) > Most) known.RemoveAt(0);
-        }
-        return packets;
-    }
+    public static Packets? PacketsOf(string file) => known.Of(file);
 }

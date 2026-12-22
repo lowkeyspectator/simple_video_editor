@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
+using SimpleVideoEditor.Mp4;
 
 namespace SimpleVideoEditor.Media;
 
@@ -28,6 +29,8 @@ internal static class Contents
         if (data < 0 || table < data || length - table > 1 << 30 || Header(disk, table, length).Size != length - table) return;
         var moved = new byte[length - table];
         Read(disk, moved, table);
+        // The length above is the table as it was stored. The note below may make it longer.
+        moved = Note(moved);
         if (!Shift(moved.AsSpan(8), moved.Length)) return;
 
         // From the end to the beginning, so that nothing is overwritten before it was read.
@@ -70,6 +73,62 @@ internal static class Contents
         if (size == 0) size = length - at;
         if (size == 1) size = start.Length < 16 ? 0 : BinaryPrimitives.ReadInt64BigEndian(start[8..]);
         return (Encoding.Latin1.GetString(start.Slice(4, 4)), size > length - at ? 0 : size);
+    }
+
+    /// <summary>
+    /// Windows 10's encoder never says which colours the pictures use, so players guess from the height and small ones look wrong.
+    /// Only converted exports come through here, and they are always BT.709, so this is the same note Windows 11 writes.
+    /// </summary>
+    private static byte[] Note(byte[] moov)
+    {
+        // Size, name, nclx, BT.709 primaries, curve and matrix, and limited range.
+        ReadOnlySpan<byte> note = [0x00, 0x00, 0x00, 0x13, 0x63, 0x6F, 0x6C, 0x72, 0x6E, 0x63, 0x6C, 0x78, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00];
+        if (moov.Length < 16 || Box.U32(moov, 0) != (uint)moov.Length) return moov;
+        Span<int> grow = stackalloc int[7];
+        grow.Clear();
+        var entry = Find(moov, 8, moov.Length, 0, grow);
+        // A missing box stays at 0. The table itself is the one box that really does begin at the first byte.
+        if (entry <= 0 || grow[1] == 0 || grow[2] == 0 || grow[3] == 0 || grow[4] == 0 || grow[5] == 0) return moov;
+        var end = entry + (int)Box.U32(moov, entry);
+        if (end < entry + 86 || end > moov.Length) return moov;
+        for (var covered = entry + 86; covered != end;)
+        {
+            if (covered + 8 > end) return moov;
+            var size = (int)Box.U32(moov, covered);
+            if (size < 8 || covered > end - size) return moov;
+            if (Encoding.Latin1.GetString(moov, covered + 4, 4) == "colr") return moov;
+            covered += size;
+        }
+
+        var grown = new byte[moov.Length + note.Length];
+        moov.AsSpan(0, end).CopyTo(grown);
+        note.CopyTo(grown.AsSpan(end));
+        moov.AsSpan(end).CopyTo(grown.AsSpan(end + note.Length));
+        grow[6] = entry;
+        foreach (var at in grow) BinaryPrimitives.WriteUInt32BigEndian(grown.AsSpan(at), BinaryPrimitives.ReadUInt32BigEndian(grown.AsSpan(at)) + (uint)note.Length);
+        return grown;
+
+        // Starts of trak, mdia, minf, stbl and stsd land in boxes. The picture's sample entry is what comes back.
+        static int Find(byte[] moov, int from, int to, int depth, Span<int> boxes)
+        {
+            foreach (var (type, start, boxEnd) in Box.In(moov, from, to))
+            {
+                var at = start - 8;
+                if (at < 0 || Box.U32(moov, at) != (uint)(boxEnd - at)) continue;
+                if (depth == 5)
+                {
+                    if (type is "avc1" or "hvc1" or "hev1") return at;
+                    continue;
+                }
+                if (type != (depth switch { 0 => "trak", 1 => "mdia", 2 => "minf", 3 => "stbl", _ => "stsd" })) continue;
+                boxes[depth + 1] = at;
+                var inner = depth == 4 ? start + 8 : start;
+                if (inner > boxEnd) continue;
+                var found = Find(moov, inner, boxEnd, depth + 1, boxes);
+                if (found > 0) return found;
+            }
+            return 0;
+        }
     }
 
     /// <summary>Corrects the places in the table. False when one of them doesn't fit any more.</summary>

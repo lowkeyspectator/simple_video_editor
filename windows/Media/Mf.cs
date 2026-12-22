@@ -66,12 +66,14 @@ internal static unsafe class Mf
     /// <param name="manager">Lets Windows' decoders use the graphics chip.</param>
     /// <param name="convert">Let Windows turn unusual kinds of pictures into usual ones.</param>
     /// <param name="makers">Also try the decoders that the makers of graphics chips bring along. Windows' own ones use the chip without them.</param>
-    public static Com<IMFSourceReader> Open(string file, Com<IMFDXGIDeviceManager>? manager = null, bool convert = false, bool makers = false)
+    /// <param name="reindexed">Read the pictures through another index in front of the file. There has to be one, or this throws.</param>
+    public static Com<IMFSourceReader> Open(string file, Com<IMFDXGIDeviceManager>? manager = null, bool convert = false, bool makers = false, bool reindexed = false)
     {
         using var options = Attributes();
         if (manager is not null) options.Ptr->SetUnknown(PInvoke.MF_SOURCE_READER_D3D_MANAGER, manager.Unknown);
         if (makers) options.Ptr->SetUINT32(PInvoke.MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1);
         if (convert) options.Ptr->SetUINT32(PInvoke.MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1);
+        if (reindexed) return FrontStream.Reader(file, options);
         IMFSourceReader* reader;
         PInvoke.MFCreateSourceReaderFromURL(file, options, &reader).ThrowOnFailure();
         return new(reader);

@@ -50,6 +50,7 @@ MFAudioFormat_Dolby_AC3
 MFAudioFormat_Dolby_DDPlus
 MFAudioFormat_DTS
 MFSampleExtension_Interlaced
+MFSampleExtension_CleanPoint
 MFT_CATEGORY_VIDEO_ENCODER
 MFT_CATEGORY_VIDEO_DECODER
 MFT_ENUM_FLAG
@@ -132,3 +133,6 @@ DeleteObject
 MFCreateDXGISurfaceBuffer
 // The sound of MP4 files, packet by packet
 IMFTransform
+// Another index for the pictures of long videos
+MFCreateMFByteStreamOnStream
+MFCreateSourceReaderFromByteStream

@@ -162,22 +162,36 @@ internal static class Picture
     /// <summary>Whether two recordings can share a file without one of them getting the other's colours.</summary>
     internal static bool LooksLike(byte[] a, byte[] b) => Look(a) == Look(b);
 
+    /// <summary>Primaries, curve, matrix and full range, in the numbers of the standard. Null when the entry doesn't say, or the note is cut short.</summary>
+    internal static (int Primaries, int Curve, int Matrix, bool Full)? Note(byte[] entry)
+    {
+        (int, int, int, bool)? found = null;
+        foreach (var (type, start, end) in Box.In(entry, 86, entry.Length))
+        {
+            if (type != "colr" || end - start < 10) continue;
+            var kind = Encoding.Latin1.GetString(entry, start, 4);
+            // The older kind has no last byte, so its numbers don't use the full range.
+            if (kind == "nclc") found = (Box.U16(entry, start + 4), Box.U16(entry, start + 6), Box.U16(entry, start + 8), false);
+            else if (kind == "nclx" && end - start >= 11) found = (Box.U16(entry, start + 4), Box.U16(entry, start + 6), Box.U16(entry, start + 8), (entry[start + 10] & 0x80) != 0);
+        }
+        return found;
+    }
+
     /// <summary>
     /// Grain is how finely colours are stored: the bits of each, and how many pixels share one (1 for 4:2:0, 2 for 4:2:2,
     /// 3 for 4:4:4). No decoder can change that on the way.
     /// </summary>
     private static ((int Depth, int Pixels) Grain, bool Hdr) Look(byte[] e)
     {
-        int depth = 8, pixels = 1, transfer = 0;
+        int depth = 8, pixels = 1;
         foreach (var (type, start, _) in Box.In(e, 86, e.Length))
         {
             if (type == "avcC") (depth, pixels) = e[start + 1] switch { 110 => (10, 1), 122 => (10, 2), 244 => (10, 3), _ => (8, 1) };
             else if (type == "hvcC") (depth, pixels) = (8 + (e[start + 17] & 7), Math.Max(1, e[start + 16] & 3));
             else if (type == "vpcC") (depth, pixels) = (e[start + 6] >> 4, Math.Max(1, e[start + 6] >> 1 & 7));
             else if (type == "av1C") (depth, pixels) = ((e[start + 2] & 0x40) != 0 ? 10 : 8, (e[start + 2] >> 2 & 3) switch { 0 => 3, 2 => 2, _ => 1 });
-            else if (type == "colr" && Encoding.Latin1.GetString(e, start, 4) is "nclx" or "nclc") transfer = Box.U16(e, start + 6);
         }
-        return ((depth, pixels), transfer is 16 or 18);
+        return ((depth, pixels), Note(e)?.Curve is 16 or 18);
     }
 
     /// <summary>How the pieces of a picture are packed, for the two codecs whose start-up data can go in front of pictures.</summary>

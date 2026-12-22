@@ -21,6 +21,7 @@ public class MovieTests
         Assert.Equal(keys, some.KeyTimes());
         Assert.Throws<InvalidOperationException>(() => some.ShownTimes());
         Assert.Equal((all.Duration, all.Rate, all.Rotation, all.Shown, all.Codec, all.Cuts), (some.Duration, some.Rate, some.Rotation, some.Shown, some.Codec, some.Cuts));
+        Assert.Equal(all.Note, some.Note);
         Assert.Equal(Splicer.Obstacle(movie, movie, movie), Splicer.Obstacle(movie, light, light));
         Assert.Equal(Splicer.Obstacle(movie, movie, movie), Splicer.Obstacle(light, movie, movie));
 
@@ -32,6 +33,34 @@ public class MovieTests
 
         Assert.Equal(times.Length, info.Frames.Count);
         for (var i = 0; i < times.Length; i++) Assert.Equal(times[i], info.Frames.At(i), 1.1e-5);
+    }
+
+    [Fact]
+    public void ReadsTheColourNote()
+    {
+        var phone = Movie.Read(Samples.Other("android-hevc-open-gop.mp4"));
+        Assert.Equal<(int, int, int, bool)?>((1, 1, 1, false), phone.Video!.Note);
+        Assert.Equal(phone.Video.Note, MediaInfo.From(phone)!.Movie!.Video!.Note);
+
+        var entry = Movie.Read(Samples.Get("x264.mp4")).Video!.Entries[0];
+        Assert.Null(Picture.Note(entry));
+        Assert.Equal<(int, int, int, bool)?>((9, 18, 9, false), Picture.Note(With("nclx", 9, 18, 9, 0)));
+        Assert.Equal<(int, int, int, bool)?>((5, 6, 6, true), Picture.Note(With("nclx", 5, 6, 6, 0x80)));
+        // The older kind has no last byte, so its range isn't full. The newer one without it was cut short, and counts as none.
+        Assert.Equal<(int, int, int, bool)?>((6, 1, 5, false), Picture.Note(With("nclc", 6, 1, 5)));
+        Assert.Null(Picture.Note(With("nclx", 6, 1, 5)));
+
+        byte[] With(string kind, int primaries, int curve, int matrix, byte? range = null)
+        {
+            var w = new BoxWriter();
+            w.Open(Encoding.Latin1.GetString(entry, 4, 4));
+            w.Bytes(entry.AsSpan(8, 78));
+            w.Open("colr"); w.Text(kind); w.U16(primaries); w.U16(curve); w.U16(matrix);
+            if (range is { } last) w.U8(last);
+            w.Close();
+            w.Close();
+            return w.Done();
+        }
     }
 
     [Theory, InlineData("x264.mp4", 20), InlineData("early.mp4", 13.9), InlineData("fragmented.mp4", 20), InlineData("camera.mov", 20), InlineData("silent.mp4", 0)]
