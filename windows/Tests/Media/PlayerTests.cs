@@ -568,11 +568,11 @@ internal static partial class PlayerTests
                 var start = Stopwatch.GetTimestamp();
                 await cinema.Player.SeekAsync(time);
                 var took = Ms(Stopwatch.GetTimestamp() - start);
-                // When it takes long, some pictures on the way are shown. Each has to be nearer than the one before.
+                // When it takes long, some pictures on the way are shown. Each has to be nearer than the one before, and none comes twice.
                 var way = cinema.Sights.Skip(before).ToList();
                 signs.Add(Ms(way[1].At - start));
                 var far = way.Select(s => Math.Abs(s.Time - video.Frames.At(n))).ToList();
-                Check.That(far.Zip(far.Skip(1)).All(f => f.Second <= f.First + 1e-6), $"{name}: on the way to {time:0.000} it was {string.Join(" ", far.Select(f => $"{f:0.000}"))} away");
+                Check.That(far[1] <= far[0] + 1e-6 && far.Skip(1).Zip(far.Skip(2)).All(f => f.Second < f.First - 1e-6), $"{name}: on the way to {time:0.000} it was {string.Join(" ", far.Select(f => $"{f:0.000}"))} away");
                 var number = cinema.Last.Number;
                 Check.That(number == Films.NumberAt(video, n), $"{name}: #{number} instead of #{Films.NumberAt(video, n)} at {time:0.0000}");
                 return took;

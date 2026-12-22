@@ -3,8 +3,9 @@ using System.Diagnostics;
 namespace SimpleVideoEditor.Media;
 
 /// <summary>
-/// Plays one video, or several parts one after another as if they were one. The sound is the clock, and a thread of
-/// its own finds, paints and shows the picture for each moment. The window only says what it wants, and never waits.
+/// Plays one video, or several parts one after another as if they were one, with fades between them and music under all
+/// of them. The sound is the clock, and a thread of its own finds, paints and shows the picture for each moment. The
+/// window only says what it wants, and never waits.
 /// </summary>
 public sealed class Player : IPlayer, IDisposable
 {
@@ -355,13 +356,15 @@ public sealed class Player : IPlayer, IDisposable
         var begun = Stopwatch.GetTimestamp();
         // When everything had to be made again while it played, the sound went on. The pictures are a little ahead of it.
         var place = now.Waiting is null && heard == now.Number ? Math.Max(moment, sound.At(begun)) : now.From;
+        IReadOnlyList<Slide>? passed = null;
         projector!.Find(place, now.Cancel, now.Waiting is null ? null : Pass);
         lock (gate)
         {
             if (order != now.Number) return;
             shown = Math.Max(projector.Time, from);
         }
-        Show();
+        // The last one on the way there is the right one itself, so it can be on the screen already.
+        if (passed is null || !passed.SequenceEqual(projector.Slides) || stage!.Time != projector.Time) Show();
         stale = false;
         lock (gate)
         {
@@ -376,7 +379,9 @@ public sealed class Player : IPlayer, IDisposable
         void Pass()
         {
             if (Stopwatch.GetElapsedTime(Math.Max(begun, painted)).TotalSeconds < Rarely) return;
-            if (stage!.Slides.Count == 0 || Math.Abs(projector!.Time - place) < Math.Abs(stage.Time - place)) Show();
+            if (stage!.Slides.Count > 0 && Math.Abs(projector!.Time - place) >= Math.Abs(stage.Time - place)) return;
+            Show();
+            passed = stage.Slides;
         }
     }
 
