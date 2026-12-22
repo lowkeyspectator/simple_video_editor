@@ -7,6 +7,13 @@ A small, native Mac video editor for one job: pick the best moments out of long 
 - **Exact trimming.** Scroll frame by frame, zoom the strip, drag the yellow edges.
 - **Safe footage.** The app keeps its own copy of the footage each clip uses, so the original videos can be deleted.
 
+## Download
+
+- **Mac:** [version 2.1.1](https://github.com/lowkeyspectator/simple_video_editor/releases/tag/mac-v2.1.1), for Macs with Apple silicon and macOS 15 or later.
+- **Android:** [version 1.0](https://github.com/lowkeyspectator/simple_video_editor/releases/tag/android-v1.0), for phones and tablets with Android 10 or later.
+
+Each page says how to install the app and what doesn't work yet. The apps are newer than the code on this branch, which is described below. Their code is on the branches [native-apps](https://github.com/lowkeyspectator/simple_video_editor/tree/native-apps) (Mac, iPhone and iPad) and [native-android](https://github.com/lowkeyspectator/simple_video_editor/tree/native-android).
+
 ## Using it
 
 1. Choose the folder that holds your videos, then pick one.
