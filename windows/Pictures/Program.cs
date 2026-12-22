@@ -97,7 +97,12 @@ void Fit(Session app, int width, int height)
         Desktop.Stretch(app.Window, Desktop.Whole.Width - 60 - w, 40, w, h);
         Rest(0.6);
         using var now = Desktop.Print(app.Window);
-        if (now.Size == new System.Drawing.Size(width, height)) return;
+        if (now.Size == new System.Drawing.Size(width, height))
+        {
+            // On the empty part of the title bar, or the buttons beside it stay grey.
+            Desktop.Click(Desktop.Whole.Width - 60 - 735, 40 + 42);
+            return;
+        }
         (w, h) = (w + width - now.Width, h + height - now.Height);
     }
     throw new($"The window doesn't become {width}×{height}.");
@@ -118,34 +123,50 @@ void Take(Session app, string name)
 void Go(Session app, double seconds) => ((RangeValuePattern)app.Get("Position in video", ControlType.Slider).GetCurrentPattern(RangeValuePattern.Pattern)).SetValue(seconds);
 void Pause(Session app) { if (app.Has("Pause", 0)) app.Keys(Space); app.Get("Play"); }
 
-void Album(string name, int width, int height)
+/// <summary>Stops at this moment. The click takes the keyboard's frame away from the time line.</summary>
+void Stop(Session app, double seconds)
+{
+    Pause(app);
+    app.Click("Forward*");
+    Go(app, seconds);
+}
+
+/// <summary>Plays the highlights and stops at this moment. The app only notices while it plays that another clip has begun.</summary>
+void StopHighlights(Session app, double seconds)
+{
+    app.Press("Play highlights*");
+    app.Get("Pause", null, 30);
+    Go(app, seconds - 0.5);
+    Rest(1);
+    Stop(app, seconds);
+}
+
+// MARK: The pictures
+
+Desktop.Guard();
+Plainly = true;
+Console.WriteLine($"Screen: {Desktop.Enlarge()}");
+Desktop.Dark(true);
+Console.WriteLine($"Scale: {Desktop.Scale(175)} %");
+// As wide as the library can be with four videos in a row, so that a whole row fits below the big one.
+const int Width = 2432, Height = 1368;
+try
 {
     using (var app = Open(Clips(0.5)))
     {
-        Fit(app, width, height);
+        Fit(app, Width, Height);
         app.Get("Watch video, Balloon festival*");
-        Take(app, $"{name}1-library");
+        Take(app, "1-library");
 
+        // The app listens for loud moments when it is asked for the next one. They stay marked.
         app.Press("Watch video, Sunday match*");
         app.Get("Pause");
         app.Letter('n');
         app.Get("Start of the clip", null, 60);
         app.Keys(Esc);
         app.Gone("Start of the clip");
-        Pause(app);
-        Go(app, 252.25);
-        Take(app, $"{name}2-watch");
-        app.Keys(Alt, Left);
-
-        app.Press("Watch video, Balloon festival*");
-        app.Get("Pause");
-        app.Letter('n');
-        app.Get("Start of the clip", null, 60);
-        app.Keys(Esc);
-        app.Gone("Start of the clip");
-        Pause(app);
-        Go(app, 253);
-        Take(app, $"{name}2-watch-balloons");
+        Stop(app, 252.25);
+        Take(app, "2-watch");
         app.Keys(Alt, Left);
 
         app.Press("Watch video, Fireworks over the bay*");
@@ -155,59 +176,47 @@ void Album(string name, int width, int height)
         app.Letter('n');
         app.Get("Start of the clip", null, 60);
         Rest(1);
-        Pause(app);
-        Go(app, 298);
-        Take(app, $"{name}3-trim");
+        Stop(app, 298);
+        Take(app, "3-trim");
         app.Keys(Esc);
         app.Keys(Alt, Left);
 
-        // With the mouse, or a frame would show what has the keyboard.
+        StopHighlights(app, 36.5);
         app.Click("Show all 6 clips");
-        app.Gone("Saving a copy of the footage", 60);
-        Take(app, $"{name}4-clips");
-        app.Keys(Esc);
-
-        app.Press("Play highlights*");
-        app.Get("Pause", null, 30);
-        Pause(app);
-        Go(app, 36.5);
-        app.Click("Show all 6 clips");
-        Take(app, $"{name}4-clips-playing");
+        Take(app, "4-clips");
         app.Close();
     }
+    // Without the slow clip: the app would explain why it can't export the original quality.
     using (var app = Open(Clips(1)))
     {
-        Fit(app, width, height);
-        app.Get("Watch video, Balloon festival*");
-        app.Settle();
+        Fit(app, Width, Height);
+        StopHighlights(app, 36);
         app.Keys(Ctrl, 'E');
         app.Click("1080p, Best for sharing");
-        Take(app, $"{name}5-export");
-        app.Keys(Esc);
-        app.Press("Play highlights*");
-        app.Get("Pause", null, 30);
-        Pause(app);
-        Go(app, 41);
-        app.Keys(Ctrl, 'E');
-        app.Click("1080p, Best for sharing");
-        Take(app, $"{name}5-export-playing");
+        Take(app, "5-export");
         app.Keys(Esc);
         app.Close();
     }
-}
-
-Desktop.Guard();
-Plainly = true;
-Console.WriteLine($"Screen: {Desktop.Enlarge()}");
-Desktop.Dark(true);
-Console.WriteLine($"Scale: {Desktop.Scale(175)} %");
-try
-{
-    Album("a-", 2240, 1260);
-    Album("b-", 2560, 1440);
-    using var app = Open(Clips(0.5));
-    foreach (var width in (int[])[2720, 2880, 3200, 3360, 3520]) { Fit(app, width, width * 9 / 16); Take(app, $"c-library-{width}"); }
-    app.Close();
+//TEST
+    using (var app = Open([]))
+    {
+        Fit(app, 3520, 1980);
+        foreach (var (film, length) in lengths)
+        {
+            app.Press($"Watch video, {film}*");
+            app.Get("Pause");
+            foreach (var from in (double[])[22, Math.Floor(length / 48) * 24 - 2, length - 6])
+            {
+                Go(app, from);
+                Rest(4);
+                var now = app.Value(app.Get("Position in video", ControlType.Slider));
+                Check(now > from + 2.5 && now < from + 5.9, $"{film} plays from {from:0} s to {now:0.0} s");
+            }
+            app.Keys(Alt, Left);
+        }
+        app.Close();
+    }
+//END
 }
 catch (Exception e)
 {
