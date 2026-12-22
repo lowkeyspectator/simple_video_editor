@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using SimpleVideoEditor.Mp4;
 using SimpleVideoEditor.Sound;
 using Windows.Win32;
+using Windows.Win32.Media.MediaFoundation;
 
 namespace SimpleVideoEditor.Media;
 
@@ -103,7 +104,7 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
     }
 
     /// <summary>Whether trying again without the graphics chip could help.</summary>
-    private static bool Worth(Exception problem) => problem is Broken || problem is not (OperationCanceledException or EditorException or IOException or UnauthorizedAccessException)
+    private static bool Worth(Exception problem) => problem is not (OperationCanceledException or IOException or UnauthorizedAccessException)
         && (uint)problem.HResult is not (0x80070070 or 0x80070027);
 
     private Guid Kind => settings.Smaller ? PInvoke.MFVideoFormat_HEVC : PInvoke.MFVideoFormat_H264;
@@ -130,22 +131,27 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
             var place = Reel.Place(piece.Source, size, settings.Fill);
             using (var blank = encoder.Blank(cancel))
             {
+                // Often there is nothing to draw, because the recording has the right size and colours already.
+                if (!Painter.Keeps(picture, reader.Turn, place, size) || !Remaker.Copy(picture, blank, gpu)) Draw(blank);
+                encoder.Add(blank);
+            }
+            // The sound stays a little ahead, because the file holds both side by side.
+            while (sound is not null && encoder.SoundTime < encoder.Time + 0.5 && sound.Next() is { } block) encoder.Add(block.Span);
+            progress?.Report(Math.Min(1, encoder.Time / reel.Duration) * 0.98);
+
+            void Draw(Com<IMFSample> blank)
+            {
                 if (canvas is null)
                 {
                     using var texture = Canvas.On(gpu, blank, size.Width, size.Height);
                     painter.Paint(picture, reader.Turn, place, texture);
+                    gpu.Flush();
+                    return;
                 }
-                else
-                {
-                    if (picture != drawn) painter.Paint(picture, reader.Turn, place, canvas);
-                    canvas.Read(blank);
-                }
-                encoder.Add(blank);
+                if (picture != drawn) painter.Paint(picture, reader.Turn, place, canvas);
+                canvas.Read(blank);
+                drawn = picture;
             }
-            drawn = picture;
-            // The sound stays a little ahead, because the file holds both side by side.
-            while (sound is not null && encoder.SoundTime < encoder.Time + 0.5 && sound.Next() is { } block) encoder.Add(block.Span);
-            progress?.Report(Math.Min(1, encoder.Time / reel.Duration) * 0.98);
         }
         while (sound?.Next() is { } rest) encoder.Add(rest.Span);
         encoder.Finish();
@@ -192,7 +198,7 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
     // MARK: Checking
 
     /// <summary>The finished file isn't what it should be.</summary>
-    private sealed class Broken(string what) : EditorException($"The finished video has {what}, so it was thrown away.");
+    private sealed class Broken(string what, string? details = null) : EditorException($"The finished video has {what}, so it was thrown away.", details is null ? null : new InvalidDataException(details));
 
     /// <summary>Where each clip begins in the finished video, and which second of its recording that shows.</summary>
     private readonly List<(double At, Piece Piece, double Time)> marks = [];
@@ -218,7 +224,7 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
             var place = settings.IsOriginal ? (0, 0, size.Width, size.Height) : Reel.Place(piece.Source, size, settings.Fill);
             var wanted = glance.Take(readers.For(piece.Source), Math.Min(time, piece.End), place, cancel);
             var found = glance.Take(pictures, at, (0, 0, size.Width, size.Height), cancel);
-            if (Glance.Difference(wanted, found) > 20) throw new Broken("wrong pictures");
+            if (Glance.Difference(wanted, found) is > 20 and var off) throw new Broken("wrong pictures", $"The one at {at:0.0000} is {off:0.0} of 255 off.");
         }
     }
 }

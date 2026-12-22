@@ -43,30 +43,69 @@ internal sealed unsafe class PictureReader : IDisposable
     private Decoded? now, next;
     private double since;               // the current picture is the right one from here on
     private bool ended;
+    private readonly (int Count, double From, double Until) hidden;
 
-    public PictureReader(MediaInfo video, Gpu gpu)
+    /// <param name="plain">Leave the decoding to the processor, even if the graphics chip offers it.</param>
+    public PictureReader(MediaInfo video, Gpu gpu, bool plain = false)
     {
         this.video = video;
         // Times are rounded here and there. That must never show the picture before the one that was meant.
         slack = Math.Min(0.25 / video.Frames.Rate, 0.002);
-        reader = Open(video.Playable, gpu, convert: false) ?? Open(video.Playable, gpu, convert: true) ?? throw EditorException.NoVideo(new ClipName(video.File).Title);
+        var chip = plain ? null : gpu.Manager;
+        reader = Open(video.Playable, chip, convert: false) ?? Open(video.Playable, chip, convert: true) ?? throw EditorException.NoVideo(new ClipName(video.File).Title);
         format = Look();
         using var stored = Mf.Native(reader, Mf.Video);
         Turn = video.Movie?.Video?.Rotation ?? (int)(stored is null ? 0 : Mf.Number(stored, PInvoke.MF_MT_VIDEO_ROTATION) ?? 0);
+        hidden = Hidden(video);
     }
 
-    private static Com<IMFSourceReader>? Open(string file, Gpu gpu, bool convert)
+    /// <summary>
+    /// Phones trim a video by saying that it begins later, and leave what comes before in the file. How many of those
+    /// pictures have to be decoded to get to the beginning, when the first of them would be shown, and the first moment
+    /// that can do without them.
+    /// </summary>
+    private static (int, double, double) Hidden(MediaInfo video)
     {
-        var reader = Mf.Open(file, gpu.Manager, convert);
+        if (video.Playable != video.File || video.Movie?.Video is not { Timeline: [var start, ..] } track || track.ShownAt(0) >= start.Media) return default;
+        long from = 0, until = long.MaxValue;
+        foreach (var key in Enumerable.Range(0, track.Count).Where(track.IsKey).Select(track.ShownAt))
+        {
+            if (key > start.Media) { until = key; break; }
+            from = key;
+        }
+        return (Enumerable.Range(0, track.Count).Count(i => track.ShownAt(i) >= from && track.ShownAt(i) < start.Media), Time(from), Time(until));
+
+        double Time(long media) => (media - start.Media) / (double)track.Timescale;
+    }
+
+    private static Com<IMFSourceReader>? Open(string file, Com<IMFDXGIDeviceManager>? chip, bool convert)
+    {
+        var reader = Mf.Open(file, chip, convert);
         if (Mf.Only(reader, Mf.Video))
             // Only videos with ten bits offer the first.
-            foreach (var kind in new[] { PInvoke.MFVideoFormat_P010, PInvoke.MFVideoFormat_NV12 })
+            foreach (var kind in Shallow(reader, file) ? new[] { PInvoke.MFVideoFormat_NV12 } : [PInvoke.MFVideoFormat_P010, PInvoke.MFVideoFormat_NV12])
             {
                 using var type = Mf.Type(PInvoke.MFMediaType_Video, kind);
                 if (reader.Ptr->SetCurrentMediaType(Mf.Video, type).Succeeded) return reader;
             }
         reader.Dispose();
         return null;
+    }
+
+    /// <summary>
+    /// Windows' decoder for VP9 offers ten bits for every video, and then waits forever when there are only eight.
+    /// The first byte of a compressed picture tells.
+    /// </summary>
+    private static bool Shallow(Com<IMFSourceReader> reader, string file)
+    {
+        using var stored = Mf.Native(reader, Mf.Video);
+        if (stored is null || Mf.Kind(stored) != PInvoke.MFVideoFormat_VP90) return false;
+        using var other = Mf.Open(file);
+        if (!Mf.Only(other, Mf.Video)) return false;
+        using var picture = Mf.Read(other, Mf.Video, out _, out _);
+        if (picture is null) return false;
+        using var bytes = new Pixels(picture, 0);
+        return (*bytes.Data & 0x10) == 0;
     }
 
     private Format Look()
@@ -104,6 +143,23 @@ internal sealed unsafe class PictureReader : IDisposable
         }
     }
 
+    // MARK: For playing, where nothing may keep the picture that is due waiting
+
+    public Decoded? Now => now;
+
+    /// <summary>Moves on to the picture that was decoded ahead, if its time has come. Otherwise the current one stays.</summary>
+    public Decoded? Follow(double time)
+    {
+        if (next is null || next.Time > time + slack) return now;
+        since = next.Time;
+        now?.Dispose();
+        (now, next) = (next, null);
+        return now;
+    }
+
+    /// <summary>Decodes the picture after the current one, for Follow. False at the end.</summary>
+    public bool Ahead() => (next ??= Read()) is not null;
+
     private void Jump(double time, CancellationToken cancel)
     {
         foreach (var back in new[] { 0, 1, 5, 25, double.PositiveInfinity })
@@ -113,8 +169,12 @@ internal sealed unsafe class PictureReader : IDisposable
             next?.Dispose();
             now = null;
             ended = false;
-            Mf.Seek(reader, Mf.Ticks(Math.Max(0, time - back) + video.Lead + slack / 2));
+            var target = Math.Max(0, time - back);
+            Mf.Seek(reader, Mf.Ticks(target + video.Lead + slack / 2));
             next = Read();
+            // Some versions of Windows claim that everything from before the beginning is shown right at the beginning.
+            if (target < hidden.Until && next?.Time > hidden.From / 2)
+                for (var i = 0; i < hidden.Count && next is not null; i++) { next.Dispose(); next = Read(); }
             // Some pictures that claim to stand on their own don't, and decoding only gets going at the one after.
             if (next is not null && next.Time <= time + slack || back >= time) return;
         }

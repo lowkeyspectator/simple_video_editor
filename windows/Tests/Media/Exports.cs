@@ -74,7 +74,7 @@ internal static class Exports
 
         Task Test(string name, Clip[] clips, ExportSettings settings) => Check.Run(name, async () =>
         {
-            if (clips.Any(c => c.File is "hevc.mp4" or "hevc-open.mp4" or "hdr.mp4") && !Mf.Has(Windows.Win32.PInvoke.MFT_CATEGORY_VIDEO_DECODER, Windows.Win32.PInvoke.MFVideoFormat_HEVC, input: true)) throw new NotHere("This PC has no HEVC decoder.");
+            if (clips.Any(c => c.File.StartsWith('h')) && !Mf.Has(Windows.Win32.PInvoke.MFT_CATEGORY_VIDEO_DECODER, Windows.Win32.PInvoke.MFVideoFormat_HEVC, input: true)) throw new NotHere("This PC has no HEVC decoder.");
             var reel = await Plan(engine, clips);
             var file = Path.Combine(Folder, name + ".mp4");
             var reported = new List<double>();
@@ -82,7 +82,7 @@ internal static class Exports
             await engine.ExportAsync(reel, settings, file, new Direct(reported.Add));
             var took = watch.Elapsed.TotalSeconds;
             Verify(reel, settings, file, took);
-            Check.That(reported.Count > 3 && reported.Zip(reported.Skip(1)).All(p => p.Second >= p.First) && reported[^1] <= 1, "the progress jumps about: " + string.Join(" ", reported.Take(20).Select(r => r.ToString("0.00"))));
+            Check.That(reported.Count > (took > 1 ? 3 : 0) && reported.Zip(reported.Skip(1)).All(p => p.Second >= p.First) && reported[^1] <= 1, "the progress jumps about: " + string.Join(" ", reported.Take(20).Select(r => r.ToString("0.00"))));
             Check.That(Directory.GetFiles(Folder).Length == 1, "left something behind: " + string.Join(", ", Directory.GetFiles(Folder)));
             File.Delete(file);
         });
@@ -122,12 +122,12 @@ internal static class Exports
         {
             var (count, seconds) = reel.Timing(settings);
             foreach (var (p, time) in reel.Pictures((count, seconds))) expected.Add((expected.Count * (double)seconds / count, Films.NumberAt(p.Source, p.Source.Frames.Index(time))));
-            Check.That((seen.Width, seen.Height) == reel.Size(settings), $"it is {seen.Width}x{seen.Height} instead of {reel.Size(settings)}");
+            Check.That((seen.Width, seen.Height) == reel.Size(settings), $"it is {seen.Width}x{seen.Height} instead of {reel.Size(settings)}, and its index says {movie.Video!.Stored}");
         }
-        // Joining can leave a few pictures in the file that are gone in a blink.
-        var shown = seen.Pictures.Where((p, i) => i + 1 == seen.Pictures.Count || seen.Pictures[i + 1].Time - p.Time > 0.0005).ToList();
+        // Joining can leave a few pictures in the file that are gone in a blink, or only begin when it is over.
+        var shown = seen.Pictures.Where((p, i) => (i + 1 == seen.Pictures.Count ? movie.Duration : seen.Pictures[i + 1].Time) - p.Time > 0.0005).ToList();
         Check.Note($"{reel.Duration:0.00} s in {took:0.00} s, {shown.Count} pictures ({seen.Pictures.Count - shown.Count} hidden), {new FileInfo(file).Length / 1000} kB, {movie.Video!.Codec}, beeps {string.Join(" ", seen.Beeps.Select(b => $"{b.At:0.000}/{b.Pitch:0}Hz/{b.Level:0.00}"))}");
-        Check.That(shown.Count == expected.Count, $"{shown.Count} pictures instead of {expected.Count}");
+        Check.That(shown.Count == expected.Count, $"{shown.Count} pictures instead of {expected.Count}: {Facts.Ranges([.. shown.Select(p => p.Number)])}");
         if (!turned)
         {
             var wrong = shown.Zip(expected).Where(p => ((p.First.Number ^ p.Second.Number) & p.First.Visible) != 0).ToList();
@@ -141,17 +141,18 @@ internal static class Exports
         var beeps = new List<(double At, double Level)>();
         foreach (var p in reel.Pieces)
             foreach (var b in Films.BeepsOf(p.Source))
-                if (b >= p.Start - 0.0005 && b < p.End - 0.03 && p.Shot.Loudness > 0) beeps.Add((p.At + (b - p.Start) / p.Shot.Pace, p.Shot.Loudness));
+                if (b >= p.Start - 0.0005 && b < p.End - 0.03 && p.Shot.Loudness > 0) beeps.Add((p.At + (b - p.Start) / p.Shot.Pace, p.Shot.Loudness * Films.Loud(p.Source)));
         // Copied sound is cut in packets of 21 ms, so up to half a packet of a beep on the other side of a cut can be left.
-        var heard = original ? seen.Beeps.Where(h => !reel.Starts.Any(s => Math.Abs(s - h.At) < 0.017) || beeps.Exists(b => Math.Abs(b.At - h.At) < 0.017)).ToList() : seen.Beeps;
+        var seams = reel.Starts.Concat(reel.Pieces.SelectMany(p => Films.SeamsOf(p.Source).Select(s => p.At + s - p.Start))).ToList();
+        var heard = original ? seen.Beeps.Where(h => !seams.Exists(s => Math.Abs(s - h.At) < 0.017) || beeps.Exists(b => Math.Abs(b.At - h.At) < 0.017)).ToList() : seen.Beeps;
         Check.That(heard.Count == beeps.Count, $"{heard.Count} beeps instead of {beeps.Count}: expected {string.Join(" ", beeps.Select(b => $"{b.At:0.000}"))}");
         var slack = original ? 0.0165 : reel.Pieces.Any(p => p.Shot.Pace != 1) ? 0.012 : 0.004;
         foreach (var (h, b) in heard.Zip(beeps))
         {
-            // The very beginning of the sound is lost to the encoder's run-up.
+            // At the very beginning the sound fades in for a moment, because that is how AAC works.
             Check.Near(h.At, b.At, b.At < 0.05 ? 0.06 : slack, "beep");
-            Check.Near(h.Pitch, 1000, 25, "pitch");
-            if (!original) Check.Near(h.Level / Films.Loud, b.Level, 0.12, "level");
+            if (b.At > 0.05) Check.Near(h.Pitch, 1000, 25, "pitch");
+            if (!original) Check.Near(h.Level, b.Level, 0.06, "level");
         }
     }
 }

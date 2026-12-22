@@ -1,5 +1,6 @@
 // Draws a decoded picture into another one: turned upright, scaled, and in the target's own colours.
 // Video keeps brightness apart from colour, and has only one colour for every four points.
+// With EASY defined it leaves out what most pictures don't need: two halves, getting bigger, and richer colours.
 
 cbuffer Settings : register(b0)
 {
@@ -30,7 +31,9 @@ float Stored(float2 p) { return Bright.SampleLevel(Smooth, clamp(p, Inside.xy, I
 
 float BrightAt(float2 p)
 {
+#ifndef EASY
     [branch] if (Weave) return (Stored(p - float2(0, 0.5)) + Stored(p + float2(0, 0.5))) / 2;
+#endif
     return Stored(p);
 }
 
@@ -60,7 +63,9 @@ float2 Offset(int x, int y, int2 taps, float2 across, float2 down)
 
 float Brightness(float2 p, float2 across, float2 down, int2 taps)
 {
+#ifndef EASY
     [branch] if (Enlarge) return Sharp(p);
+#endif
     float sum = 0;
     for (int y = 0; y < taps.y; y++)
         for (int x = 0; x < taps.x; x++) sum += BrightAt(p + Offset(x, y, taps, across, down));
@@ -107,10 +112,15 @@ float3 Calm(float3 light)
 float3 Convert(float brightness, float2 tint)
 {
     float3 c = Times(Mix, float3(brightness, tint));
-    if (Light == 0) return c;
-    c = Shine(c);
-    if (Light != 3) c = Calm(c);
-    return Times(Back, pow(saturate(Times(Gamut, c)), 1 / 2.4));
+#ifndef EASY
+    [branch] if (Light != 0)
+    {
+        c = Shine(c);
+        if (Light != 3) c = Calm(c);
+        c = Times(Back, pow(saturate(Times(Gamut, c)), 1 / 2.4));
+    }
+#endif
+    return c;
 }
 
 float2 Place(float2 at) { return Origin + at.x * Across + at.y * Down; }
@@ -135,6 +145,8 @@ float2 Hue(float4 at : SV_Position) : SV_Target
 {
     float2 p = Place(float2(2 * at.x - 0.5, 2 * at.y));
     float brightness = 0;
+#ifndef EASY
     [branch] if (Light != 0) brightness = Brightness(p, 2 * Across, 2 * Down, 2 * Taps);
+#endif
     return Convert(brightness, Colouring(p, 2 * Across, 2 * Down, Taps)).yz;
 }

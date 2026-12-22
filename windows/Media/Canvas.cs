@@ -42,6 +42,16 @@ internal sealed unsafe class Canvas : IDisposable
         return new(gpu, texture, slice, width, height);
     }
 
+    private Canvas(Gpu gpu, ID3D11Texture2D* texture, int width, int height)
+    {
+        (this.gpu, Width, Height) = (gpu, width, height);
+        drawn = readable = [];
+        Views = [gpu.Target(texture, DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM)];
+    }
+
+    /// <summary>Draws straight into an image for the screen.</summary>
+    public static Canvas Over(Gpu gpu, Com<ID3D11Texture2D> image, int width, int height) => new(gpu, image.Ptr, width, height);
+
     /// <summary>Copies what was drawn into a picture for an encoder that works in ordinary memory.</summary>
     public void Read(Com<IMFSample> to)
     {

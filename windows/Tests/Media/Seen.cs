@@ -34,7 +34,11 @@ internal sealed unsafe class Seen
                 if (sample is null) break;
                 using var now = Mf.Current(reader, Mf.Video);
                 var (stored, _) = Mf.Pair(now, PInvoke.MF_MT_FRAME_SIZE)!.Value;
-                if (Width == 0) (Width, Height) = Mf.Pair(Mf.Native(reader, Mf.Video)!, PInvoke.MF_MT_FRAME_SIZE)!.Value;
+                if (Width == 0)
+                {
+                    using var native = Mf.Native(reader, Mf.Video)!;
+                    (Width, Height) = Mf.Pair(native, PInvoke.MF_MT_FRAME_SIZE)!.Value;
+                }
                 using var pixels = new Pixels(sample, stored);
                 if (Pictures.Count == 0) Corners = (pixels.Data[2L * pixels.Pitch + 2], pixels.Data[(Height - 3L) * pixels.Pitch + Width - 3]);
                 var (x, y, w, h) = place?.Invoke(Width, Height) ?? (0, 0, Width, Height);
@@ -60,7 +64,8 @@ internal sealed unsafe class Seen
     }
 
     /// <summary>Finds every beep in the first channel.</summary>
-    public static List<Beep> Listen(List<(double At, float[] Samples)> blocks, int rate, int channels, float threshold = 0.02f)
+    /// <param name="threshold">Compressed sound can be heard very faintly a little before it begins. That doesn't count.</param>
+    public static List<Beep> Listen(List<(double At, float[] Samples)> blocks, int rate, int channels, float threshold = 0.09f)
     {
         var line = new List<float>();
         var start = blocks.Count > 0 ? blocks[0].At : 0;
@@ -76,7 +81,7 @@ internal sealed unsafe class Seen
         for (var i = 0; i < line.Count; i++)
         {
             if (Math.Abs(line[i]) <= threshold) { quiet++; continue; }
-            if (quiet > rate / 10)
+            if (quiet > rate / 20)
             {
                 // The first few milliseconds may still be fading in.
                 int from = i + rate / 200, to = Math.Min(line.Count - 1, from + rate / 50), crossings = 0, first = -1, last = -1;
@@ -89,7 +94,9 @@ internal sealed unsafe class Seen
                     if (first < 0) first = k;
                     last = k;
                 }
-                found.Add(new(start + i / (double)rate, crossings < 3 ? 0 : (crossings - 1) / 2.0 * rate / (last - first), Math.Sqrt(2 * power / Math.Max(1, to - from))));
+                // Where compressed sound was cut, a tiny bit of a beep can be left. That is only a click.
+                var level = Math.Sqrt(2 * power / Math.Max(1, to - from));
+                if (level > 0.05) found.Add(new(start + i / (double)rate, crossings < 3 ? 0 : (crossings - 1) / 2.0 * rate / (last - first), level));
             }
             quiet = 0;
         }

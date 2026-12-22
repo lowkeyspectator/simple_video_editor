@@ -7,15 +7,11 @@ namespace SimpleVideoEditor.Media;
 /// <summary>Decodes the sound of one video.</summary>
 internal sealed unsafe class SoundReader : ISoundSource
 {
-    /// <summary>Decoders need a moment to get going after a jump, in seconds.</summary>
-    private const double RunUp = 0.1;
-
     private readonly Com<IMFSourceReader> reader;
     private readonly double lead;
     // The first packets after a jump, once their times are settled.
     private readonly Queue<(double At, float[] Samples)> first = [];
     private float[] block = [];
-    private bool settled;
 
     public int Rate { get; private set; }
     public int Channels { get; private set; }
@@ -31,7 +27,7 @@ internal sealed unsafe class SoundReader : ISoundSource
         Look();
         // Some decoders only find out what they are dealing with from the first packet.
         Next();
-        Mf.Seek(reader, 0);
+        Seek(0);
     }
 
     private void Look()
@@ -43,14 +39,19 @@ internal sealed unsafe class SoundReader : ISoundSource
 
     public void Seek(double time)
     {
-        first.Clear();
-        settled = false;
-        Mf.Seek(reader, Mf.Ticks(time - RunUp + lead));
+        // Decoders need a moment to get going. And when the sound begins later than the pictures, some versions of Windows
+        // forget about that and land too far on.
+        foreach (var back in new[] { 0.1, 1, 5, 25, double.PositiveInfinity })
+        {
+            var target = Math.Max(0, time - back + lead);
+            Mf.Seek(reader, Mf.Ticks(target));
+            Settle();
+            if (first.Count == 0 || first.Peek().At <= time || target == 0) return;
+        }
     }
 
     public (double At, ReadOnlyMemory<float> Samples)? Read()
     {
-        if (!settled) Settle();
         if (first.TryDequeue(out var early)) return early;
         return Next() is { } next ? (next.At, block.AsMemory(0, next.Length)) : null;
     }
@@ -61,7 +62,7 @@ internal sealed unsafe class SoundReader : ISoundSource
     /// </summary>
     private void Settle()
     {
-        settled = true;
+        first.Clear();
         var packets = new List<(double At, float[] Samples)>();
         while (packets.Count < 5000 && Next() is { } next)
         {

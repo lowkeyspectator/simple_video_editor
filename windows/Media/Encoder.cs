@@ -49,6 +49,8 @@ internal sealed unsafe class Encoder : IDisposable
         options.Ptr->SetGUID(PInvoke.MF_TRANSCODE_CONTAINERTYPE, PInvoke.MFTranscodeContainerType_MPEG4);
         // The number of pictures is limited, and that alone keeps us from running ahead.
         options.Ptr->SetUINT32(PInvoke.MF_SINK_WRITER_DISABLE_THROTTLING, 1);
+        // With the index in front, a video can be watched while it is still being downloaded.
+        options.Ptr->SetUINT32(PInvoke.MF_MPEG4SINK_MOOV_BEFORE_MDAT, 1);
         if (chip is not null)
         {
             options.Ptr->SetUnknown(PInvoke.MF_SINK_WRITER_D3D_MANAGER, chip.Unknown);
@@ -66,7 +68,14 @@ internal sealed unsafe class Encoder : IDisposable
             writer->AddStream(made, out video);
             using var given = Pictures(recipe.Deep ? PInvoke.MFVideoFormat_P010 : PInvoke.MFVideoFormat_NV12);
             using var how = How();
-            writer->SetInputMediaType(video, given, how);
+            try { writer->SetInputMediaType(video, given, how); }
+            catch (Exception) when (chip is not null)
+            {
+                // Some encoders refuse wishes that they don't know. Only a few really matter then.
+                using var less = Mf.Attributes();
+                Basics(less);
+                writer->SetInputMediaType(video, given, less);
+            }
             if (recipe.Sound) sound = AddSound();
             writer->BeginWriting();
             pool = Pool(given, chip);
@@ -95,9 +104,17 @@ internal sealed unsafe class Encoder : IDisposable
         how.Ptr->SetUINT32(Bits, (uint)recipe.Bits);
         // Busy moments may take twice as much.
         how.Ptr->SetUINT32(MostBits, (uint)Math.Min(recipe.Bits * 2L, 240_000_000));
-        // Players can jump to any second without decoding much.
-        how.Ptr->SetUINT32(KeyEvery, (uint)Math.Round(2.0 * recipe.Timing.Count / recipe.Timing.Seconds));
+        Basics(how);
         return how;
+    }
+
+    private void Basics(IMFAttributes* how)
+    {
+        // Players can jump to any second without decoding much.
+        how->SetUINT32(KeyEvery, (uint)Math.Round(2.0 * recipe.Timing.Count / recipe.Timing.Seconds));
+        // Pictures that lean on later ones would save a few bits. But Windows' files then show every picture a little too
+        // late for the sound, because they lack the note about it.
+        how->SetUINT32(InBetween, 0);
     }
 
     private uint AddSound()

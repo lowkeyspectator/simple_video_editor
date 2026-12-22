@@ -63,15 +63,15 @@ internal static class Facts
         }
         if (movie is not null)
         {
-            Print("pictures", Opener.Compare(file, Mf.Video, movie.Video!, 60));
-            if (movie.Sound is { } heard) Print("sound", Opener.Compare(file, Mf.Sound, heard, 60));
+            Print("pictures", Opener.Compare(file, Mf.Video, movie.Video!, 16));
+            if (movie.Sound is { } heard) Print("sound", Opener.Compare(file, Mf.Sound, heard, 16));
             void Print(string what, List<(double Windows, double Own)> times) => Check.Note($"{what}, Windows' time and our own: {string.Join("  ", times.Take(9).Select(t => $"{t.Windows:0.0000} {t.Own:0.0000}"))} ... {(times.Count > 0 ? $"{times[^1].Windows:0.0000} {times[^1].Own:0.0000}" : "")}");
         }
 
         using var gpu = new Gpu();
         var watch = Stopwatch.StartNew();
         MediaInfo info;
-        try { info = new Opener(Path.Combine(Path.GetTempPath(), "sve-facts")).Open(file, gpu, default); }
+        try { info = Films.Open(file); }
         catch (EditorException e) { Check.Note($"{e.GetType().Name}: {e.Message} {(e as MissingCodecException)?.Store}"); return; }
         Check.Note($"opened in {watch.ElapsedMilliseconds} ms: {info.Width}x{info.Height}, {info.Duration:0.0000} s, {info.Frames.Count} pictures at {info.Frames.Rate:0.000}, sound {info.HasSound}, lead {info.Lead:0.0000} {info.SoundLead:0.0000}{(info.Playable == file ? "" : ", plays a copy")}");
         watch.Restart();
@@ -117,14 +117,14 @@ internal static class Facts
         while (ears.Read() is var (at, samples)) blocks.Add((at, samples.ToArray()));
         var took = watch.Elapsed.TotalSeconds;
         Check.Note($"sound: {ears.Rate} Hz, {ears.Channels} channels, {blocks.Count} blocks, decoded {info.Duration / took:0} times faster than it plays; starts {string.Join(" ", blocks.Take(6).Select(b => $"{b.At:0.0000}+{b.Samples.Length / ears.Channels}"))}");
-        Check.Note("beeps " + string.Join(" ", Films.Beeps(blocks, ears.Rate, ears.Channels).Select(b => $"{b:0.0000}")));
+        Check.Note("beeps " + string.Join(" ", Seen.Listen(blocks, ears.Rate, ears.Channels).Select(b => $"{b.At:0.0000}")));
         var again = new List<string>();
         foreach (var second in new[] { 0.0, 1, 3, 5.5 }.Where(s => s < info.Duration - 1))
         {
             ears.Seek(second);
             var part = new List<(double, float[])>();
             while (part.Count < 80 && ears.Read() is var (at, samples)) part.Add((at, samples.ToArray()));
-            again.Add($"from {second}: starts {part[0].Item1:0.0000}, first beep {Films.Beeps(part, ears.Rate, ears.Channels).FirstOrDefault(-1):0.0000}");
+            again.Add($"from {second}: starts {part[0].Item1:0.0000}, first beep {Seen.Listen(part, ears.Rate, ears.Channels).Select(b => b.At).FirstOrDefault(-1):0.0000}");
         }
         Check.Note(string.Join("; ", again));
 

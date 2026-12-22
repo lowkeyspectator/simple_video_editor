@@ -18,7 +18,8 @@ internal sealed unsafe class Gpu : IDisposable
     private readonly Com<ID3D11Multithread> gate;
 
     /// <param name="software">Leave the graphics chip alone.</param>
-    public Gpu(bool software = false)
+    /// <param name="share">Hand its pictures on as textures even if it can't decode, so that tests can do so without a graphics chip.</param>
+    public Gpu(bool software = false, bool share = false)
     {
         Mf.Start();
         const D3D11_CREATE_DEVICE_FLAG colours = D3D11_CREATE_DEVICE_FLAG.D3D11_CREATE_DEVICE_BGRA_SUPPORT, video = D3D11_CREATE_DEVICE_FLAG.D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
@@ -31,7 +32,7 @@ internal sealed unsafe class Gpu : IDisposable
         gate.Ptr->SetMultithreadProtected(true);
 
         using var decoder = Device.As<ID3D11VideoDevice>();
-        if (decoder is null || !Supports(DXGI_FORMAT.DXGI_FORMAT_NV12)) return;
+        if (decoder is null && !share || !Supports(DXGI_FORMAT.DXGI_FORMAT_NV12)) return;
         IMFDXGIDeviceManager* manager;
         PInvoke.MFCreateDXGIDeviceManager(out var token, &manager).ThrowOnFailure();
         Manager = new(manager);
@@ -59,6 +60,9 @@ internal sealed unsafe class Gpu : IDisposable
     /// <summary>Keeps other threads out while several steps belong together.</summary>
     public void Enter() => gate.Ptr->Enter();
     public void Leave() => gate.Ptr->Leave();
+
+    /// <summary>Starts everything that was asked for. Some encoders take a picture as it is now, finished or not.</summary>
+    public void Flush() => Context.Ptr->Flush();
 
     public string Name
     {

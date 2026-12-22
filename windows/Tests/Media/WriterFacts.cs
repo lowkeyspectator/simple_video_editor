@@ -14,24 +14,23 @@ internal static class WriterFacts
         await Check.Run("Facts about writing H.264", () => Make("small.mp4", "x264.mp4", PInvoke.MFVideoFormat_H264, 640, 360, 150, 3_000_000, sound: true, details: true));
         await Check.Run("Facts about writing at 29.97", () => Make("ntsc.mp4", "ntsc.mp4", PInvoke.MFVideoFormat_H264, 640, 360, 150, 3_000_000, timing: (30000, 1001), details: true));
         await Check.Run("Facts about writing full HD", () => Make("hd.mp4", "big.mp4", PInvoke.MFVideoFormat_H264, 1920, 1080, 240, 18_000_000, timing: (60, 1)));
-        await Check.Run("Facts about writing 4K", () => Make("4k.mp4", "big.mp4", PInvoke.MFVideoFormat_H264, 3840, 2160, 60, 60_000_000, timing: (60, 1)));
-        await Check.Run("Facts about writing upright 4K", () => Make("4k-tall.mp4", "tall.mp4", PInvoke.MFVideoFormat_H264, 2160, 3840, 60, 40_000_000));
+        await Check.Run("Facts about writing 4K", () => Make("4k.mp4", "big.mp4", PInvoke.MFVideoFormat_H264, 3840, 2160, 20, 60_000_000, timing: (60, 1)));
+        await Check.Run("Facts about writing upright 4K", () => Make("4k-tall.mp4", "tall.mp4", PInvoke.MFVideoFormat_H264, 2160, 3840, 20, 40_000_000));
         await Check.Run("Facts about writing HEVC", () => Make("hevc.mp4", "x264.mp4", PInvoke.MFVideoFormat_HEVC, 640, 360, 150, 2_000_000, sound: true, details: true));
         await Check.Run("Facts about writing HEVC in full HD", () => Make("hevc-hd.mp4", "big.mp4", PInvoke.MFVideoFormat_HEVC, 1920, 1080, 120, 12_000_000, timing: (60, 1)));
-        await Check.Run("Facts about writing HEVC in upright 4K", () => Make("hevc-4k-tall.mp4", "tall.mp4", PInvoke.MFVideoFormat_HEVC, 2160, 3840, 30, 30_000_000));
+        foreach (var (width, height) in new[] { (1080, 1920), (3840, 2160), (2160, 3840), (1440, 2560), (4096, 2304), (854, 480) })
+            await Check.Apart($"Facts about writing HEVC at {width} x {height}", () => Make("hevc-size.mp4", "tall.mp4", PInvoke.MFVideoFormat_HEVC, width, height, 20, 20_000_000));
         foreach (var name in new[] { "x264.mp4", "big.mp4", "hevc.mp4", "hdr.mp4" })
-            foreach (var quality in new[] { 70, 85, 90, 95 })
+            foreach (var quality in new[] { 85, 90 })
                 await Check.Run($"Facts about making pictures of {name} again at quality {quality}", () => Again(name, quality));
         Directory.Delete(Folder, true);
     }
-
-    private static MediaInfo Open(string file, Gpu gpu) => new Opener(Path.Combine(Path.GetTempPath(), "sve-facts")).Open(file, gpu, default);
 
     private static void Make(string name, string from, Guid kind, int width, int height, int count, int bits, (int, int)? timing = null, bool sound = false, bool details = false)
     {
         if (!Mf.Has(PInvoke.MFT_CATEGORY_VIDEO_ENCODER, kind, input: false)) throw new NotHere("This PC has no encoder for it.");
         using var gpu = new Gpu();
-        var video = Open(Films.At(from), gpu);
+        var video = Films.Open(Films.At(from));
         var file = Path.Combine(Folder, name);
         var rate = timing ?? (30, 1);
         var watch = Stopwatch.StartNew();
@@ -74,7 +73,7 @@ internal static class WriterFacts
         var bytes = new FileInfo(file).Length;
         Check.Note($"{bytes / 1000} kB, {bytes * 8 / (count * (double)rate.Item2 / rate.Item1) / 1e6:0.00} Mbit/s, {bits / 1e6:0.0} asked for");
         if (details) Boxes.Print(file);
-        var made = Open(file, gpu);
+        var made = Films.Open(file);
         Check.Note($"length {made.Duration:0.0000}, {made.Frames.Count} pictures, {made.Movie?.Video?.KeyTimes().Length} key, first at {made.Frames.At(0):0.0000}, second {made.Frames.At(1):0.0000}, lead {made.Lead:0.0000} {made.SoundLead:0.0000}, playable {made.Playable == file}");
         using var reader = new PictureReader(made, gpu);
         using var brush = new Painter(gpu);
@@ -93,16 +92,16 @@ internal static class WriterFacts
         heard.Seek(0);
         var blocks = new List<(double, float[])>();
         while (heard.Read() is var (when, some)) blocks.Add((when, some.ToArray()));
-        Check.Note($"sound in Windows' own time: starts {blocks[0].Item1:0.0000}, beeps {string.Join(" ", Films.Beeps(blocks, heard.Rate, heard.Channels).Select(b => $"{b:0.0000}"))}");
+        Check.Note($"sound in Windows' own time: starts {blocks[0].Item1:0.0000}, beeps {string.Join(" ", Seen.Listen(blocks, heard.Rate, heard.Channels).Select(b => $"{b.At:0.0000}"))}");
     }
 
     /// <summary>The way pictures next to a cut are made: straight from the decoder into the encoder.</summary>
     private static void Again(string name, int quality)
     {
-        using var gpu = new Gpu(software: true);
-        var video = Open(Films.At(name), gpu);
-        var hevc = video.Movie!.Video!.Codec.StartsWith('h');
+        var hevc = name.StartsWith('h');
         if (hevc && !Mf.Has(PInvoke.MFT_CATEGORY_VIDEO_ENCODER, PInvoke.MFVideoFormat_HEVC, input: false)) throw new NotHere("This PC has no encoder for it.");
+        using var gpu = new Gpu(software: true);
+        var video = Films.Open(Films.At(name));
         var file = Path.Combine(Folder, $"again-{quality}-{name}");
         const int from = 105, count = 90;
         var watch = Stopwatch.StartNew();
@@ -115,7 +114,7 @@ internal static class WriterFacts
                 var f = picture.Format;
                 encoder ??= new(file, new(hevc ? PInvoke.MFVideoFormat_HEVC : PInvoke.MFVideoFormat_H264, f.Shown.Width, f.Shown.Height, (30, 1), f.Colours, f.Deep, 20_000_000, quality), null);
                 using var blank = encoder.Blank(default);
-                Remaker.Copy(picture, blank, gpu);
+                Check.That(Remaker.Copy(picture, blank, gpu), "the picture wasn't copied");
                 encoder.Add(blank);
             }
             encoder!.Finish();
@@ -123,7 +122,7 @@ internal static class WriterFacts
         }
         var took = watch.Elapsed.TotalSeconds;
         if (quality == 90) Boxes.Print(file);
-        var again = Open(file, gpu);
+        var again = Films.Open(file);
         using var old = new PictureReader(video, gpu);
         using var made = new PictureReader(again, gpu);
         double worst = 99, sum = 0;

@@ -40,7 +40,7 @@ public sealed class Engine : IMedia, IDisposable
         lock (known)
         {
             var info = known.TryGetValue(file, out var k) && k.Bytes == bytes && k.Modified == modified && !k.Info.IsFaulted && !k.Info.IsCanceled ? k.Info
-                : Task.Run(() => opener.Open(file, gpus.Fast, closing.Token));
+                : Task.Run(() => opener.Open(file, gpus, closing.Token));
             known[file] = (bytes, modified, info, Environment.TickCount64);
             // The index of a long video takes a few megabytes.
             if (known.Count > 64) known.Remove(known.MinBy(x => x.Value.Used).Key);

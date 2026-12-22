@@ -12,7 +12,7 @@ namespace SimpleVideoEditor.Media;
 /// <param name="cache">A folder for copies of videos that Windows can't follow.</param>
 internal sealed unsafe class Opener(string cache)
 {
-    public MediaInfo Open(string file, Gpu gpu, CancellationToken cancel)
+    public MediaInfo Open(string file, Gpus gpus, CancellationToken cancel)
     {
         var name = new ClipName(file).Title;
         if (!File.Exists(file)) throw EditorException.Missing([name]);
@@ -21,11 +21,17 @@ internal sealed unsafe class Opener(string cache)
             var known = Movie.Knows(file) && Movie.TryRead(file) is { } movie ? MediaInfo.From(movie) : null;
             var info = known is null ? Ask(file, name) : Follow(known, cancel);
             // Decoding some of it is the only sure sign that this PC can play it.
-            using var pictures = new PictureReader(info, gpu);
-            if (pictures.At(0, cancel: cancel) is null) throw EditorException.NoVideo(name);
+            try { Show(info, gpus.Fast, cancel); }
+            catch (Exception e) when (e is not OperationCanceledException) { Show(info, gpus.Slow, cancel); }
             return info.HasSound && !Plays(info) ? info with { HasSound = false } : info;
         }
         catch (Exception e) when (e is not OperationCanceledException) { throw Explain(e, file); }
+    }
+
+    private static void Show(MediaInfo info, Gpu gpu, CancellationToken cancel)
+    {
+        using var pictures = new PictureReader(info, gpu);
+        if (pictures.At(0, cancel: cancel) is null) throw EditorException.NoVideo(new ClipName(info.File).Title);
     }
 
     private static bool Plays(MediaInfo info)
@@ -63,12 +69,27 @@ internal sealed unsafe class Opener(string cache)
     /// <summary>How much later than its index says Windows plays a track.</summary>
     private static double? Lead(string file, uint stream, Track track)
     {
-        // Some versions of Windows move whatever comes before the beginning to zero, so the first packets don't tell.
-        var found = Compare(file, stream, track, 48).Where(t => t.Own > 0.05).Select(t => t.Windows - t.Own).Order().ToList();
-        return found.Count == 0 ? null : found[found.Count / 2];
+        // Some versions of Windows move whatever comes before the beginning to zero, so what comes later tells best.
+        var times = Compare(file, stream, track, 16);
+        var sure = times.Where(t => t.Own > Past).ToList();
+        if (sure.Count == 0)
+        {
+            // So much comes before the beginning that nobody wants to wait for the rest.
+            if (times.Count < 2) return null;
+            if (times[^1].Windows - times[0].Windows < (times[^1].Own - times[0].Own) / 2) return 0;
+            sure = times;
+        }
+        var off = sure.Select(t => t.Windows - t.Own).Order().ToList();
+        return off[off.Count / 2];
     }
 
+    /// <summary>Seconds after the beginning from which times can be trusted.</summary>
+    private const double Past = 0.05;
+    /// <summary>How many packets to look at. That is a few seconds of a video.</summary>
+    private const int Enough = 400;
+
     /// <summary>When the first packets play, according to Windows and according to the file's index.</summary>
+    /// <param name="count">How many to look at after the beginning.</param>
     internal static List<(double Windows, double Own)> Compare(string file, uint stream, Track track, int count)
     {
         var times = new List<(double, double)>();
@@ -76,11 +97,13 @@ internal sealed unsafe class Opener(string cache)
         var start = track.Timeline[0];
         using var reader = Mf.Open(file);
         if (!Mf.Only(reader, stream)) return times;
-        for (var i = 0; i < track.Count && times.Count < count; i++)
+        for (var i = 0; i < Math.Min(track.Count, Enough) && count > 0; i++)
         {
             using var packet = Mf.Read(reader, stream, out var ticks, out _);
             if (packet is null) break;
-            times.Add((ticks / 1e7, start.At + (track.ShownAt(i) - start.Media) / (double)track.Timescale));
+            var own = start.At + (track.ShownAt(i) - start.Media) / (double)track.Timescale;
+            times.Add((ticks / 1e7, own));
+            if (own > Past) count--;
         }
         return times;
     }

@@ -49,7 +49,7 @@ internal sealed unsafe class Remaker(Func<string, MediaInfo> find, string folder
                     var format = picture.Format;
                     encoder ??= new(file, new(kind, format.Shown.Width, format.Shown.Height, (30, 1), format.Colours, format.Deep, Bits(like, format), 90), gpu.Manager);
                     using var blank = encoder.Blank(cancel);
-                    Copy(picture, blank, gpu);
+                    if (!Copy(picture, blank, gpu)) throw new InvalidOperationException("Only one of the pictures is on the graphics chip.");
                     encoder.Add(blank);
                     progress?.Report(++done / total);
                 }
@@ -65,8 +65,8 @@ internal sealed unsafe class Remaker(Func<string, MediaInfo> find, string folder
     private static int Bits(Movie like, Format format) =>
         (int)Math.Clamp(like.Bytes * 8 / Math.Max(1, like.Duration) * 3, format.Shown.Width * format.Shown.Height * 6.0, 150_000_000);
 
-    /// <summary>Exactly as it was decoded. Only the padding stays behind.</summary>
-    internal static void Copy(Decoded picture, Com<IMFSample> to, Gpu gpu)
+    /// <summary>Exactly as it was decoded. Only the padding stays behind. False when only one of the two is on the graphics chip.</summary>
+    internal static bool Copy(Decoded picture, Com<IMFSample> to, Gpu gpu)
     {
         var format = picture.Format;
         Rectangle shown = format.Shown;
@@ -76,12 +76,14 @@ internal sealed unsafe class Remaker(Func<string, MediaInfo> find, string folder
         {
             var box = new D3D11_BOX { left = (uint)shown.Left, top = (uint)shown.Top, right = (uint)shown.Right, bottom = (uint)shown.Bottom, back = 1 };
             gpu.Context.Ptr->CopySubresourceRegion((ID3D11Resource*)target.Ptr, slice, 0, 0, 0, (ID3D11Resource*)source.Ptr, from, &box);
-            return;
+            gpu.Flush();
+            return true;
         }
-        if (source is not null || target is not null) throw new InvalidOperationException("Only one of the pictures is on the graphics chip.");
+        if (source is not null || target is not null) return false;
         var bytes = shown.Width * (format.Deep ? 2 : 1);
         using Pixels old = new(picture.Sample, format.Row), made = new(to, bytes);
         for (var part = 0; part < 2; part++)
             Pixels.Copy(old.Data + format.Offset(part, old.Pitch), old.Pitch, made.Data + (long)part * shown.Height * made.Pitch, made.Pitch, bytes, shown.Height / (part + 1));
+        return true;
     }
 }

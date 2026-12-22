@@ -24,6 +24,9 @@ internal readonly record struct Colours(MFVideoTransferMatrix Matrix, MFVideoTra
         _ => Primaries is MFVideoPrimaries.MFVideoPrimaries_BT2020 or MFVideoPrimaries.MFVideoPrimaries_Display_P3 or MFVideoPrimaries.MFVideoPrimaries_DCI_P3 ? 3 : 0,
     };
 
+    /// <summary>Whether they are stored the way nearly all videos do it.</summary>
+    public bool Store709 => Matrix == Usual.Matrix && Range != MFNominalRange.MFNominalRange_0_255 && Light == 0;
+
     // How much red and blue add to brightness.
     private (double Red, double Blue) Weights => Matrix switch
     {

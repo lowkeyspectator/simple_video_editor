@@ -88,3 +88,11 @@ CloseHandle
 SetProcessInformation
 GetCurrentProcess
 PROCESS_POWER_THROTTLING_STATE
+// The player's pictures
+IDXGIFactory2
+IDXGISwapChain1
+IDXGISwapChain3
+DXGI_SWAP_CHAIN_DESC1
+DXGI_MATRIX_3X2_F
+DwmFlush
+DwmGetCompositionTimingInfo

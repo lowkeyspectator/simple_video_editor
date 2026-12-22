@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -21,11 +22,13 @@ internal sealed unsafe class Painter : IDisposable
         public int TapsX, TapsY, Light, Tinted, Enlarge, Weave, Unused1, Unused2;
     }
 
-    private static readonly Lazy<byte[][]> Compiled = new(() => [Compile("Everywhere", "vs_4_0"), Compile("Whole", "ps_4_0"), Compile("Dark", "ps_4_0"), Compile("Hue", "ps_4_0")]);
+    /// <summary>The shaders for whole colours, for brightness and for colour. The second three only do what easy pictures need, and are faster.</summary>
+    private static readonly Lazy<byte[]>[] Compiled = [.. new[] { false, true }.SelectMany(easy => new[] { "Whole", "Dark", "Hue" }.Select(name => new Lazy<byte[]>(() => Compile(name, "ps_4_0", easy))))];
+    private static readonly Lazy<byte[]> Everywhere = new(() => Compile("Everywhere", "vs_4_0", easy: true));
 
     private readonly Gpu gpu;
     private readonly Com<ID3D11VertexShader> everywhere;
-    private readonly Com<ID3D11PixelShader>[] shaders;      // for whole colours, for brightness, for colour
+    private readonly Com<ID3D11PixelShader>?[] shaders = new Com<ID3D11PixelShader>?[Compiled.Length];      // made when they are needed
     private readonly Com<ID3D11SamplerState> smooth;
     private readonly Com<ID3D11Buffer> settings;
 
@@ -36,17 +39,19 @@ internal sealed unsafe class Painter : IDisposable
     private readonly List<Com<ID3D11ShaderResourceView>> sources = [];
     private bool weave;
 
+    /// <summary>Tests compare both ways to draw the same picture.</summary>
+    internal bool NeverEasy { get; init; }
+
     public Painter(Gpu gpu)
     {
         this.gpu = gpu;
         var device = gpu.Device.Ptr;
-        fixed (byte* code = Compiled.Value[0])
+        fixed (byte* code = Everywhere.Value)
         {
             ID3D11VertexShader* shader;
-            device->CreateVertexShader(code, (nuint)Compiled.Value[0].Length, null, &shader);
+            device->CreateVertexShader(code, (nuint)Everywhere.Value.Length, null, &shader);
             everywhere = new(shader);
         }
-        shaders = [.. Compiled.Value.Skip(1).Select(Shader)];
         var sampler = new D3D11_SAMPLER_DESC
         {
             Filter = D3D11_FILTER.D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT, MaxLOD = float.MaxValue, MaxAnisotropy = 1, ComparisonFunc = D3D11_COMPARISON_FUNC.D3D11_COMPARISON_NEVER,
@@ -71,11 +76,10 @@ internal sealed unsafe class Painter : IDisposable
         }
     }
 
-    private static byte[] Compile(string name, string version)
+    private static byte[] Compile(string name, string version, bool easy)
     {
-        using var file = typeof(Painter).Assembly.GetManifestResourceStream("Painter.hlsl")!;
-        var text = new byte[file.Length];
-        file.ReadExactly(text);
+        using var file = new StreamReader(typeof(Painter).Assembly.GetManifestResourceStream("Painter.hlsl")!);
+        var text = Encoding.UTF8.GetBytes((easy ? "#define EASY\n" : "") + file.ReadToEnd());
         ID3DBlob* code = null, problems = null;
         const uint optimize = 1 << 15;
         var result = PInvoke.D3DCompile(text, "Painter.hlsl", null, null, name, version, optimize, 0, &code, &problems);
@@ -99,17 +103,18 @@ internal sealed unsafe class Painter : IDisposable
             var step = canvas.Whole ? 1 : 2;
             int left = Even(place.X), top = Even(place.Y), right = Math.Max(left + step, Even(place.X + place.Width)), bottom = Math.Max(top + step, Even(place.Y + place.Height));
             var used = Prepare(picture.Format, turn, left, top, right - left, bottom - top, canvas.Whole);
+            var easy = used is { Light: 0, Weave: 0, Enlarge: 0 } && !NeverEasy;
             gpu.Context.Ptr->UpdateSubresource((ID3D11Resource*)settings.Ptr, 0, (D3D11_BOX*)null, &used, 0, 0);
             (left, top, right, bottom) = (Math.Max(left, 0), Math.Max(top, 0), Math.Min(right, canvas.Width), Math.Min(bottom, canvas.Height));
             var covered = left == 0 && top == 0 && right == canvas.Width && bottom == canvas.Height;
-            for (var i = 0; i < canvas.Views.Length; i++) Draw(canvas, i, covered, left, top, right - left, bottom - top);
+            for (var i = 0; i < canvas.Views.Length; i++) Draw(canvas, i, easy, covered, left, top, right - left, bottom - top);
 
             int Even(double v) => (int)Math.Round(v / step) * step;
         }
         finally { gpu.Leave(); }
     }
 
-    private void Draw(Canvas canvas, int part, bool covered, int left, int top, int width, int height)
+    private void Draw(Canvas canvas, int part, bool easy, bool covered, int left, int top, int width, int height)
     {
         var context = gpu.Context.Ptr;
         var view = canvas.Views[part].Ptr;
@@ -123,7 +128,8 @@ internal sealed unsafe class Painter : IDisposable
         context->RSSetViewports([viewport]);
         context->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY.D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context->VSSetShader(everywhere, null, 0);
-        context->PSSetShader(shaders[canvas.Whole ? 0 : part + 1], null, 0);
+        var which = (canvas.Whole ? 0 : part + 1) + (easy ? shaders.Length / 2 : 0);
+        context->PSSetShader(shaders[which] ??= Shader(Compiled[which].Value), null, 0);
         var buffer = settings.Ptr;
         context->PSSetConstantBuffers(0, 1, &buffer);
         var sampler = smooth.Ptr;
@@ -183,9 +189,17 @@ internal sealed unsafe class Painter : IDisposable
         using var texture = Mf.Texture(picture.Sample, out var slice);
         if (texture is null) Copy(picture);
         else Copy(texture, slice);
-        weave = ((IMFAttributes*)picture.Sample.Ptr)->GetUINT32(PInvoke.MFSampleExtension_Interlaced, out var halves).Succeeded && halves != 0;
+        weave = Woven(picture);
         loaded = picture;
     }
+
+    /// <summary>Whether it was recorded as two halves, a moment apart.</summary>
+    private static bool Woven(Decoded picture) => ((IMFAttributes*)picture.Sample.Ptr)->GetUINT32(PInvoke.MFSampleExtension_Interlaced, out var halves).Succeeded && halves != 0;
+
+    /// <summary>Whether a video would store exactly what the recording does, so that a copy is enough.</summary>
+    public static bool Keeps(Decoded picture, int turn, (double, double, double, double) place, (int Width, int Height) size) =>
+        turn == 0 && !picture.Format.Deep && place == (0, 0, size.Width, size.Height) && picture.Format.Shown.Size == new Size(size.Width, size.Height)
+        && picture.Format.Colours.For(picture.Format.Shown.Size).Store709 && !Woven(picture);
 
     /// <summary>From the decoder's own texture, which shaders may not read.</summary>
     private void Copy(Com<ID3D11Texture2D> texture, uint slice)
@@ -241,7 +255,7 @@ internal sealed unsafe class Painter : IDisposable
         Empty();
         settings.Dispose();
         smooth.Dispose();
-        foreach (var shader in shaders) shader.Dispose();
+        foreach (var shader in shaders) shader?.Dispose();
         everywhere.Dispose();
     }
 }

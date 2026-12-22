@@ -1,5 +1,3 @@
-using System.Runtime.InteropServices;
-
 namespace SimpleVideoEditor.Media;
 
 /// <summary>Decodes single pictures, for thumbnails and for dragging through a video. The newest wish comes first.</summary>
@@ -62,8 +60,7 @@ internal sealed class Stills(Gpus gpus) : IDisposable
         {
             try { job.Result.TrySetResult(Make(desk, job)); }
             catch (OperationCanceledException) { job.Result.TrySetCanceled(job.Cancel); }
-            catch (Exception e) when (e is COMException or EditorException or IOException or UnauthorizedAccessException) { job.Result.TrySetResult(null); }
-            catch (Exception e) { job.Result.TrySetException(e); }
+            catch (Exception) { job.Result.TrySetResult(null); }
         }
         lock (waiting) workers--;
     }
@@ -71,7 +68,7 @@ internal sealed class Stills(Gpus gpus) : IDisposable
     private Picture? Make(Desk desk, Job job)
     {
         try { return desk.Make(gpus.Fast, job.Video, job.Request, job.Cancel); }
-        catch (COMException)
+        catch (Exception e) when (e is not OperationCanceledException)
         {
             // Either the graphics chip was reset, or it can't manage this video.
             desk.Dispose();
