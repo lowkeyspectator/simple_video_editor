@@ -134,10 +134,27 @@ void Measure(Session app, string when)
 }
 
 /// <summary>What the app had to do in each of the last seconds. It only counts in a build for this tour.</summary>
-void Worked(string what, string home, int seconds)
+void Worked(string what, string home, int seconds) =>
+    Console.WriteLine($"        {what}, layouts/frames/slowest frame in ms of each second: {string.Join("  ", Notes(home, "work.txt").Split(' ', StringSplitOptions.RemoveEmptyEntries).TakeLast(seconds))}");
+
+/// <summary>What the app wrote down for this tour. It may be writing right now.</summary>
+string Notes(string home, string file)
 {
-    var notes = Path.Combine(root, home, "work.txt");
-    if (File.Exists(notes)) Console.WriteLine($"        {what}, layouts/frames/slowest frame in ms of each second: {string.Join("  ", File.ReadAllText(notes).Split(' ', StringSplitOptions.RemoveEmptyEntries).TakeLast(seconds))}");
+    var path = Path.Combine(root, home, file);
+    if (!File.Exists(path)) return "";
+    using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+    return new StreamReader(stream).ReadToEnd();
+}
+
+/// <summary>Gives a file's whole path to one of Windows' own dialogs. The first one takes a while to open.</summary>
+void Name(Session app, string file, string shot = "")
+{
+    app.Has("File name:", 30);
+    Rest(1);
+    if (shot != "") app.Shot(shot);
+    Desktop.Keys(Ctrl, 'A');
+    Desktop.Type(file);
+    app.Keys(Enter);
 }
 
 object Saved(string file, double from, double to, double length, long? size = null) => new
@@ -152,13 +169,14 @@ void Part(string name, Action run)
     var began = DateTime.Now;
     Console.WriteLine($"\n{name}");
     Desktop.Uncover();
+    var failures = Failures;
     try { run(); }
     catch (Exception e)
     {
         Check(false, $"{name}: {e.Message}\n{e.StackTrace}");
-        Console.WriteLine(Crashes(began));
         if (File.Exists(Path.Combine(Out, "failed.png"))) File.Move(Path.Combine(Out, "failed.png"), Path.Combine(Out, $"failed-{name}.png"), true);
     }
+    if (Failures > failures) Console.WriteLine(Crashes(began));
     foreach (var notes in Directory.GetFiles(root, "problems.txt", SearchOption.AllDirectories))
     {
         Check(false, $"the app noted a problem:\n{File.ReadAllText(notes)}");
@@ -178,7 +196,7 @@ Part("start", () =>
         var appears = Appears(app, clock);
         var changes = Film($"start-{name}", 4);
         Console.WriteLine($"        {name}: the window appears after {appears.Result:0} ms, and the last change comes {changes.LastOrDefault() - appears.Result:0} ms later");
-        Console.WriteLine($"        {File.ReadLines(Path.Combine(home, "start.txt")).Last()}");
+        Console.WriteLine($"        {Notes("main", "start.txt").TrimEnd().Split('\n')[^1]}");
         app.CloseMainWindow();
         if (!app.WaitForExit(8000)) app.Kill();
     }
@@ -530,12 +548,8 @@ Part("export", () =>
     app.Shot("export-shape");
     app.Click("480p, Smallest file");
     app.Click("Export…", ControlType.Button);
-    Rest(2);
-    app.Shot("export-place");
     var file = Path.Combine(root, "Finished highlights.mp4");
-    Desktop.Keys(Ctrl, 'A');
-    Desktop.Type(file);
-    app.Keys(Enter);
+    Name(app, file, "export-place");
     Check(app.Has("Exporting highlights"), "the export runs");
     app.Shot("exporting");
     using (var picture = Desktop.Capture(Desktop.Whole)) picture.Save(Path.Combine(Out, "exporting-screen.png"));
@@ -612,7 +626,7 @@ Part("touch", () =>
     Rest(0.4);
     Console.WriteLine($"        the letter L goes {Time() - now:0.000} s");
     app.Shot("touch-swiped");
-    Console.WriteLine($"        the focus went to {File.ReadAllText(Path.Combine(root, "main", "focus.txt"))[^200..]}");
+    Console.WriteLine($"        the focus went to {Notes("main", "focus.txt")[^200..]}");
     app.Letter('i');
     var start = app.Value(app.Get("Start of the clip"));
     Rest(1);
@@ -638,13 +652,13 @@ Part("dropped", () =>
     {
         string[] some = [Directory.GetFiles(videos, "City*")[0], Directory.GetFiles(videos, "Beach*")[0]];
         var words = false;
-        void Look(string shot) { words = app.Has("Add videos to highlights", 0.3); app.Shot(shot); }
-        var end = Desktop.DropFiles(some, 660, 460, () => Look("drop-anywhere"));
+        void Look(string shot, double patience) { words = app.Has("Add videos to highlights", patience); app.Shot(shot); }
+        var end = Desktop.DropFiles(some, 660, 460, () => Look("drop-anywhere", 4));
         Check(app.Has("Show all 2 clips"), $"videos can be dropped anywhere in the window ({end})");
         Check(words, "and words say what will happen to them");
         app.FilmClick("film-clips", "Show all 2 clips");
         var (x, y) = Middle(app.Get("Clip 2 of 2*"));
-        end = Desktop.DropFiles([Directory.GetFiles(videos, "Riding*")[0]], x, y - 24, () => Look("drop-between"));
+        end = Desktop.DropFiles([Directory.GetFiles(videos, "Riding*")[0]], x, y - 24, () => Look("drop-between", 0.3));
         Check(app.Has("Clip 2 of 3, Riding over the pass*"), $"or between two clips ({end})");
         Check(!words, "where only a gap shows the place");
         (x, y) = Middle(app.Get("Clip 3 of 3*"));
@@ -766,10 +780,7 @@ Part("trouble", () =>
     Rest(0.8);
     app.Shot("missing");
     app.Click("Find…");
-    Rest(2);
-    app.Shot("missing-find");
-    Desktop.Type(beach);
-    app.Keys(Enter);
+    Name(app, beach, "missing-find");
     Rest(1.5);
     app.Shot("missing-found");
     app.Close();
@@ -857,10 +868,7 @@ void Album(string name, bool dark, System.Drawing.Rectangle place)
     Desktop.Point(2, 2);
     Take("5-export");
     app.Press("Export…");
-    Rest(2);
-    Desktop.Keys(Ctrl, 'A');
-    Desktop.Type(Path.Combine(root, $"Summer highlights {name}", "Summer highlights.mp4"));
-    app.Keys(Enter);
+    Name(app, Path.Combine(root, $"Summer highlights {name}", "Summer highlights.mp4"));
     app.Get("Your highlights are ready", null, 120);
     Take("6-finished");
     app.Press("Done");
@@ -974,6 +982,79 @@ if (parts.Contains("often")) Part("often", () =>
             catch (Exception e) when (!app.Running) { Console.WriteLine($"        {e.Message}"); }
         }
         Check(app.Running, $"after {done} times it still runs{(app.Running ? "" : $" ({string.Join(", ", last)}, gone at {clock.Elapsed.TotalSeconds:0.0})")}");
+    }
+});
+
+// Only once: does the app live on after a mistake in one of these places?
+if (parts.Contains("mistakes")) Part("mistakes", () =>
+{
+    foreach (var place in (string[])["a timer", "the queue", "a method that waits", "an event of XAML", "an event of the window"])
+    {
+        Environment.SetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_TRY", place);
+        var home = Home("mistakes", videos);
+        File.Delete(Path.Combine(home, "problems.txt"));
+        var began = DateTime.Now;
+        var app = new Session(exe, home);
+        app.Size(1100, 800);
+        Rest(3);
+        var alive = app.Running;
+        Console.WriteLine($"        after a mistake in {place} the app {(alive ? "goes on" : "is gone")}, it ended with 0x{app.End():X8}, and noted “{Notes("mistakes", "problems.txt").Split('\n').ElementAtOrDefault(1)?.Trim()}”");
+        if (!alive) Console.WriteLine(Crashes(began));
+    }
+    Environment.SetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_TRY", null);
+    File.Delete(Path.Combine(root, "mistakes", "problems.txt"));
+});
+
+// Only once: what crashes the app when its window closes in the usual way, and does that never happen in the other way?
+if (parts.Contains("closing")) Part("closing", () =>
+{
+    var files = new[] { "City*", "Beach*", "Final*" }.Select(f => Directory.GetFiles(videos, f)[0]).ToArray();
+    (string Name, Action<Session> Do)[] ends =
+    [
+        ("a clip was removed", app =>
+        {
+            app.Click("Show all 3 clips");
+            app.Click("Clip 3 of 3*");
+            app.Get("Go back, Trim clip 3");
+            app.Keys(0x2E);
+            app.Has("Show all 2 clips");
+        }),
+        ("a video was closed", app =>
+        {
+            app.Click("Watch video, Sunset on the lake*");
+            app.Get("Pause");
+            app.Keys(Alt, Left);
+            app.Has("Watch video, Sunset on the lake*");
+        }),
+        ("a video was opened", app => app.Click("Watch video, Sunset on the lake*")),
+        ("the list was opened", app => app.Click("Show all 3 clips")),
+        ("the start", _ => { }),
+        ("a search", app => { app.Keys(Ctrl, 'F'); Desktop.Type("snow"); }),
+    ];
+    foreach (var usual in (bool[])[true, false])
+    {
+        Environment.SetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_SLOWLY", usual ? "1" : null);
+        var (clock, told) = (Stopwatch.StartNew(), 0);
+        var (times, crashes) = (new int[ends.Length], new int[ends.Length]);
+        for (var i = 0; clock.Elapsed.TotalSeconds < 170; i++)
+        {
+            var home = Home("closing", videos);
+            File.WriteAllText(Path.Combine(home, "highlights.json"), System.Text.Json.JsonSerializer.Serialize(new { shots = files.Select(f => Saved(f, 2, 9, 16)) }));
+            File.Delete(Path.Combine(home, "thrown.txt"));
+            var began = DateTime.Now;
+            var app = new Session(exe, home);
+            var which = i % ends.Length;
+            ends[which].Do(app);
+            var code = app.End();
+            times[which]++;
+            if (code == 0) continue;
+            crashes[which]++;
+            if (told++ >= 3) continue;
+            Console.WriteLine($"        it ended with 0x{code:X8} after {ends[which].Name}. What was thrown last:");
+            foreach (var thrown in Notes("closing", "thrown.txt").Split("\n\n", StringSplitOptions.RemoveEmptyEntries).TakeLast(4)) Console.WriteLine(thrown[..Math.Min(thrown.Length, 2600)] + "\n");
+            Console.WriteLine(Crashes(began));
+        }
+        Console.WriteLine($"        closing {(usual ? "in the usual way" : "at once")}: {string.Join(", ", ends.Select((e, i) => $"{crashes[i]} crashes of {times[i]} after {e.Name}"))}");
     }
 });
 

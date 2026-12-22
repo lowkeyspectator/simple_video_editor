@@ -5,6 +5,9 @@ namespace SimpleVideoEditor.Media;
 /// <summary>What a graphics chip has to cope with when it decodes a video: how it is compressed, how finely, and its stored size.</summary>
 internal readonly record struct Kind(Guid Codec, bool Deep, int Width, int Height)
 {
+    /// <summary>The same at any size.</summary>
+    public Kind Any => this with { Width = 0, Height = 0 };
+
     /// <summary>Such as “H264 with 8 bits”. Windows makes the numbers for these from four letters.</summary>
     public override string ToString() => $"{Encoding.ASCII.GetString(Codec.ToByteArray(), 0, 4)} with {(Deep ? 10 : 8)} bits";
 }
@@ -18,12 +21,15 @@ internal readonly record struct Kind(Guid Codec, bool Deep, int Width, int Heigh
 /// <param name="make">The same chip once more, but with nobody to ask. The check has it to itself, so it never holds up a player.</param>
 internal sealed class Judge(Func<Gpu> make)
 {
-    /// <summary>
-    /// How long anybody waits for an answer. A small PC can need several seconds to decode a few large pictures itself. But
-    /// if it takes much longer, something hangs.
-    /// </summary>
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(25);
     private static readonly Dictionary<string, Judge> all = [];
+
+    /// <summary>
+    /// How long to wait for an answer. A small PC can need several seconds to decode a few large pictures itself. But if it
+    /// takes much longer, something hangs. Tests have less patience.
+    /// </summary>
+    public TimeSpan Patience { get; init; } = TimeSpan.FromSeconds(25);
+    /// <summary>What to call the chip.</summary>
+    public string Chip { get; init; } = "a test";
 
     /// <summary>Everybody who uses the same chip with the same driver shares one of these.</summary>
     /// <param name="chip">The names of both.</param>
@@ -31,14 +37,17 @@ internal sealed class Judge(Func<Gpu> make)
     {
         lock (all)
         {
-            if (!all.TryGetValue(chip, out var judge)) all[chip] = judge = new(() => new Gpu { Judge = null });
+            if (!all.TryGetValue(chip, out var judge)) all[chip] = judge = new(() => new Gpu { Judge = null }) { Chip = chip };
             return judge;
         }
     }
 
-    // What is right for one size can be wrong for another. What is wrong for one isn't tried again with others.
+    // What is right for one size can be wrong for another. What is wrong for one isn't tried again with others. But if a
+    // chip only refuses one, it may simply be too large.
     private readonly Dictionary<Kind, Task> asked = [];
-    private readonly HashSet<(Guid, bool)> wrong = [];
+    private readonly HashSet<Kind> wrong = [];
+    // What somebody has waited for in vain.
+    private readonly HashSet<Kind> late = [];
     private volatile bool blind;
 
     /// <summary>Whether the chip may draw, as far as anybody knows. Tests can say so.</summary>
@@ -47,7 +56,7 @@ internal sealed class Judge(Func<Gpu> make)
     /// <summary>Whether the chip may decode such videos, as far as anybody knows.</summary>
     public bool Trusts(Kind kind)
     {
-        lock (asked) return !wrong.Contains((kind.Codec, kind.Deep));
+        lock (asked) return !wrong.Contains(kind) && !wrong.Contains(kind.Any);
     }
 
     /// <summary>Has it found out in the background, if nobody asked before. Trusts and Draws know the answer as soon as this is over.</summary>
@@ -64,8 +73,17 @@ internal sealed class Judge(Func<Gpu> make)
         }
     }
 
-    /// <summary>Waits until that is known.</summary>
-    public bool Sure(MediaInfo video, Kind kind) => Ask(video, kind).Wait(Patience) && Trusts(kind);
+    /// <summary>Waits until that is known. If it takes too long, nobody else has to wait, and the answer is no until there is one.</summary>
+    public bool Sure(MediaInfo video, Kind kind)
+    {
+        var work = Ask(video, kind);
+        bool enough;
+        lock (asked) enough = late.Contains(kind);
+        if (work.Wait(enough ? TimeSpan.Zero : Patience)) return Trusts(kind);
+        lock (asked) enough = !late.Add(kind);
+        if (!enough) Engine.Notice(new EditorException($"The graphics chip ({Chip}) couldn't show within {Patience.TotalSeconds:0} s that it {(kind == default ? "draws pictures right" : $"gets {kind} right at {kind.Width} × {kind.Height}. Until it does, the processor decodes such videos for exports and small pictures")}."));
+        return false;
+    }
 
     /// <summary>On a thread of its own. If this can't tell, the chip goes on.</summary>
     private void Find(MediaInfo video, Kind kind)
@@ -75,14 +93,19 @@ internal sealed class Judge(Func<Gpu> make)
         try
         {
             gpu = make();
-            string? problem;
-            bool draws;
-            try { problem = Compare(video, gpu, out draws); }
-            catch (Exception) when (gpu.Lost) { (problem, draws) = ("Its driver gave up.", kind != default); }
-            if (problem is null) return;
-            if (draws) lock (asked) wrong.Add((kind.Codec, kind.Deep));
-            else Draws = false;
-            Engine.Notice(new EditorException($"The graphics chip “{gpu.Name}” (driver {gpu.Driver}) {(draws ? $"gets {kind} wrong, so the processor decodes such videos" : "draws pictures wrong, so the processor does that")} until the app is closed. {problem}"));
+            (Fault Fault, string Problem)? found;
+            try { found = Compare(video, gpu); }
+            catch (Exception) when (gpu.Lost) { found = (kind == default ? Fault.Draws : Fault.Decodes, "Its driver gave up."); }
+            if (found is not { } verdict) return;
+            if (verdict.Fault == Fault.Draws) Draws = false;
+            else lock (asked) wrong.Add(verdict.Fault == Fault.Refuses ? kind : kind.Any);
+            var what = verdict.Fault switch
+            {
+                Fault.Draws => "draws pictures wrong, so the processor does that",
+                Fault.Decodes => $"gets {kind} wrong, so the processor decodes such videos",
+                _ => $"can't decode {kind} at {kind.Width} × {kind.Height}, so the processor decodes such videos",
+            };
+            Engine.Notice(new EditorException($"The graphics chip “{gpu.Name}” (driver {gpu.Driver}) {what} until the app is closed. {verdict.Problem}"));
         }
         catch (Exception)
         {
@@ -92,15 +115,23 @@ internal sealed class Judge(Func<Gpu> make)
         finally { gpu?.Dispose(); }
     }
 
+    private enum Fault
+    {
+        /// <summary>It can't even draw what the processor decoded.</summary>
+        Draws,
+        /// <summary>It decodes something else than the processor.</summary>
+        Decodes,
+        /// <summary>It gives no pictures at all.</summary>
+        Refuses,
+    }
+
     /// <summary>
     /// Looks at the beginning, and at two more places if that doesn't tell enough. A difference at the beginning alone
     /// proves nothing, because recordings can be damaged, and there every decoder makes up something else.
     /// </summary>
-    /// <param name="draws">False when the chip can't even draw what the processor decoded.</param>
     /// <returns>What is wrong with the chip's pictures. Null when nothing is.</returns>
-    private static string? Compare(MediaInfo video, Gpu gpu, out bool draws)
+    private static (Fault, string)? Compare(MediaInfo video, Gpu gpu)
     {
-        draws = true;
         // Nothing in here goes through the chip, so this is how the video really looks.
         using var own = new Gpu(software: true);
         using var processor = new PictureReader(video, own, plain: true);
@@ -110,7 +141,7 @@ internal sealed class Judge(Func<Gpu> make)
         {
             var places = new HashSet<double>();
             var bad = new List<string>();
-            var good = 0;
+            int good = 0, refused = 0;
             foreach (var share in new[] { 0, 1 / 3.0, 2 / 3.0 })
             {
                 // If only the first picture stands on its own, one half a second later has to do. All are complete by then.
@@ -119,18 +150,24 @@ internal sealed class Judge(Func<Gpu> make)
                 if (wanted.Count == 0) continue;
                 // Whoever decoded them, the chip has to draw them right.
                 var drawn = tiles.Take(processor, place);
-                if (tiles.Difference(wanted, drawn) is { } mistake)
-                {
-                    draws = false;
-                    return Sum([mistake]);
-                }
+                if (tiles.Difference(wanted, drawn) is { } mistake) return (Fault.Draws, Sum([mistake]));
                 var found = drawn;
                 if (gpu.Manager is not null)
                     try { found = tiles.Take(chip ??= new(video, gpu), place); }
-                    catch (Exception) when (!gpu.Lost) { found = []; }
+                    catch (Exception) when (!gpu.Lost)
+                    {
+                        // Perhaps there was no room for one more decoder. The next place gets a new one.
+                        found = [];
+                        chip?.Dispose();
+                        chip = null;
+                    }
                 // Pictures from another moment say nothing.
                 if (found.Count > 0 && (found.Count != drawn.Count || drawn.Zip(found).Any(p => Math.Abs(p.First.Time - p.Second.Time) > 0.25 / video.Frames.Rate))) continue;
-                if (found.Count == 0) bad.Add($"There is no picture at {place:0.000} s.");
+                if (found.Count == 0)
+                {
+                    refused++;
+                    bad.Add($"There is no picture at {place:0.000} s.");
+                }
                 else if (tiles.Difference(drawn, found) is { } difference) bad.Add(difference);
                 else
                 {
@@ -140,7 +177,7 @@ internal sealed class Judge(Func<Gpu> make)
                 }
                 if (bad.Count == 2) break;
             }
-            return bad.Count > good ? Sum(bad) : null;
+            return bad.Count > good ? (refused == bad.Count ? Fault.Refuses : Fault.Decodes, Sum(bad)) : null;
         }
         finally { chip?.Dispose(); }
 

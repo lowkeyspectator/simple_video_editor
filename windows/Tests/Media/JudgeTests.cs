@@ -17,6 +17,7 @@ internal static class JudgeTests
         await Check.Run("Chip: finds pictures in the middle of its decoder's textures", Sliced);
         await Check.Run("Chip: finds nothing wrong with any of the test videos", Innocent);
         await Check.Run("Chip: a damaged beginning proves nothing", Damaged);
+        await Check.Run("Chip: refusing one size says nothing about others", Refused);
         foreach (var mistake in Mistake.Decoding) await Check.Run($"Chip: {mistake.Name} are noticed", () => Noticed(mistake));
         await Check.Run($"Chip: {Mistake.Drawing.Name} are noticed", Blind);
         foreach (var mistake in Mistake.All)
@@ -25,6 +26,7 @@ internal static class JudgeTests
             await Check.Run($"Chip: {mistake.Name} don't get into an export", () => Exported(mistake));
         }
         await Check.Run("Chip: when it gives up, the processor goes on", GivesUp);
+        await Check.Run("Chip: when it hangs, only one has to wait", Hangs);
     }
 
     /// <summary>
@@ -166,6 +168,37 @@ internal static class JudgeTests
         Check.That(last.Ask() is null && more.All.Count == 1, $"a chip that only makes green pictures is trusted, with {more.All.Count} notes");
     }
 
+    /// <summary>Many chips refuse videos beyond some size.</summary>
+    private static void Refused()
+    {
+        Chips.Need();
+        var mistake = new Mistake("refusals", "x264.mp4", () => picture =>
+        {
+            picture.Dispose();
+            throw new InvalidOperationException("This is too large.");
+        });
+        var video = Films.Open(Films.At(mistake.Film));
+        using var truth = new Truth(video);
+        using (var notes = new Notes())
+        {
+            var judge = Chips.Watch(mistake);
+            using var gpu = Chips.Make(false, judge, mistake);
+            using PictureReader first = new(video, gpu, sure: true), second = new(video, gpu, sure: true);
+            Check.Note(string.Join(" / ", notes.All));
+            Check.That(notes.All.Count == 1 && first.Ask() is null && second.Ask() is null, $"it is tried again, with {notes.All.Count} notes");
+            Check.That(truth.Off(first, 3) < 0.5 && truth.Off(second, 5) < 0.5, "the processor doesn't take over");
+            Check.That(judge.Trusts(new(PInvoke.MFVideoFormat_H264, false, 1920, 1088)), "other sizes aren't tried any more");
+        }
+
+        // Once can be bad luck. The first one is the check's own.
+        var readers = 0;
+        var unlucky = new Mistake("bad luck", mistake.Film, () => readers++ > 0 ? picture => picture : mistake.Make!());
+        using var more = new Notes();
+        using var chip = Chips.Make(false, Chips.Watch(unlucky), unlucky);
+        using var last = new PictureReader(video, chip, sure: true);
+        Check.That(last.Ask() is not null && more.All.Count == 0 && readers == 3, $"the chip isn't trusted any more after {readers} readers: {string.Join(" ", more.All)}");
+    }
+
     private static void Noticed(Mistake mistake)
     {
         Chips.Need();
@@ -249,6 +282,46 @@ internal static class JudgeTests
         }
         Check.That(notes.All.Count == 0, "what it did decode was right: " + string.Join(" ", notes.All));
         Directory.Delete(folder, true);
+    }
+
+    /// <summary>Whoever asks after that gets the processor at once, but only until the chip has given a good answer.</summary>
+    private static void Hangs()
+    {
+        Chips.Need();
+        using var notes = new Notes();
+        using var free = new ManualResetEventSlim();
+        var mistake = new Mistake("a decoder that hangs", "x264.mp4", () => picture =>
+        {
+            free.Wait(20_000);
+            return picture;
+        });
+        var video = Films.Open(Films.At(mistake.Film));
+        var judge = new Judge(() => Chips.Make(false, null, mistake)) { Patience = TimeSpan.FromSeconds(1) };
+        using var gpu = Chips.Make(false, judge, mistake);
+        using var truth = new Truth(video);
+        var waits = new List<double>();
+        for (var i = 0; i < 3; i++)
+        {
+            var start = Stopwatch.GetTimestamp();
+            using var reader = new PictureReader(video, gpu, sure: true);
+            Check.That(truth.Off(reader, 3) < 0.5, "the processor doesn't take over");
+            waits.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+        }
+        Check.Note($"they waited {string.Join(", ", waits.Select(w => $"{w:0}"))} ms: {string.Join(" / ", notes.All)}");
+        Check.That(waits[0] > 900 && waits.Skip(1).All(w => w < 500), "the others had to wait, too");
+        Check.That(notes.All.Count == 1, $"{notes.All.Count} notes");
+        // Nothing is proven, so a player goes on with the chip.
+        using (var player = new PictureReader(video, gpu)) Check.That(player.Ask() is not null && !player.Wrong, "the player doesn't use the chip any more");
+
+        free.Set();
+        var trusted = false;
+        for (var tries = 0; tries < 100 && !trusted; tries++)
+        {
+            Thread.Sleep(50);
+            using var reader = new PictureReader(video, gpu, sure: true);
+            trusted = reader.Ask() is not null;
+        }
+        Check.That(trusted && notes.All.Count == 1, $"the chip isn't trusted again, with {notes.All.Count} notes");
     }
 
     private static async Task Small(Mistake mistake)

@@ -19,6 +19,8 @@ if ($failed) { exit 1 }
 
 # If the app crashes, Windows keeps what it was doing.
 $dumps = (New-Item -ItemType Directory -Force windows\artifacts\dumps).FullName
+# The tour starts the app without an administrator's rights.
+icacls $dumps /grant '*S-1-1-0:(OI)(CI)F' | Out-Null
 if ($env:GITHUB_ACTIONS) {
     $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\simple_video_editor.exe'
     New-Item -Force $key | Out-Null
@@ -29,15 +31,16 @@ if ($env:GITHUB_ACTIONS) {
 $exe = Get-Item windows\artifacts\tour\simple_video_editor.exe
 $tour = Get-ChildItem windows\artifacts\bin\Tour -Recurse -Filter tour.exe | Select-Object -First 1
 Step 'Tour' { & $tour.FullName $exe.FullName windows\App\Tour\videos $out }
-Step 'Often' { & $tour.FullName $exe.FullName windows\App\Tour\videos $out often }
+# Only once: what crashes the app when it closes?
+& $tour.FullName $exe.FullName windows\App\Tour\videos $out mistakes closing
 
 $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\$arch\cdb.exe"
 Write-Host "The debugger is $(if (Test-Path $cdb) { 'there' } else { 'missing' })."
-foreach ($dump in Get-ChildItem $dumps -Filter simple_video_editor*.dmp | Select-Object -First 2) {
+foreach ($dump in Get-ChildItem $dumps -Filter simple_video_editor*.dmp | Sort-Object LastWriteTime | Select-Object -Last 3) {
     Write-Host "`nWhat the app was doing when it crashed, $($dump.Name):"
     Copy-Item $dump.FullName $out
     if (!(Test-Path $cdb)) { continue }
     $symbols = "srv*$env:TEMP\symbols*https://msdl.microsoft.com/download/symbols;$pwd\windows\artifacts\tour"
     & $cdb -z $dump.FullName -y $symbols -c '.ecxr; kL 60; !analyze -v; ~*kL 16; q' 2>&1 | Select-Object -First 420 | Out-Host
 }
-if ($failed) { exit 1 }
+exit [int]$failed
