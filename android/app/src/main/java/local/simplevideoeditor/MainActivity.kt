@@ -23,7 +23,8 @@ class MainActivity : ComponentActivity() {
         installSplashScreen().setKeepOnScreenCondition { !editor.ready }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (savedInstanceState == null) receive(intent)
+        // Opened again from the list of recent apps, it still carries what was shared with it the first time.
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) receive(intent)
         setContent { if (editor.ready) App(editor) }
     }
 

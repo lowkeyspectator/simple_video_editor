@@ -8,7 +8,6 @@ import android.view.SurfaceView
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -205,7 +204,8 @@ class MenuScope(val close: () -> Unit) {
 @Composable
 fun Menu(open: Boolean, onClose: () -> Unit, modifier: Modifier = Modifier, content: @Composable MenuScope.() -> Unit) {
     val scope = remember(open) { MenuScope(onClose) }
-    DropdownMenu(open, onClose, modifier.widthIn(min = 200.dp).animateContentSize(), shape = MaterialTheme.shapes.large,
+    // Its size must not be animated: Android 10 then never draws the menu.
+    DropdownMenu(open, onClose, modifier.widthIn(min = 200.dp), shape = MaterialTheme.shapes.large,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) { scope.content() }
 }
 
