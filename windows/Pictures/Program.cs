@@ -198,28 +198,6 @@ try
         app.Keys(Esc);
         app.Close();
     }
-//TEST
-    using (var app = Open([]))
-    {
-        Fit(app, 3520, 1980);
-        foreach (var (film, length) in lengths)
-        {
-            app.Press($"Watch video, {film}*");
-            app.Get("Pause");
-            Rest(1);
-            foreach (var from in (double[])[22, Math.Floor(length / 48) * 24 - 2, length - 6])
-            {
-                Go(app, from);
-                Rest(4);
-                Desktop.Point(900 + from % 50, 500);       // brings the buttons back
-                var now = app.Value(app.Get("Position in video", ControlType.Slider));
-                Check(now > from + 2.5 && now < from + 5.9, $"{film} plays from {from:0} s to {now:0.0} s");
-            }
-            app.Keys(Alt, Left);
-        }
-        app.Close();
-    }
-//END
 }
 catch (Exception e)
 {

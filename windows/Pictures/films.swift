@@ -5,7 +5,8 @@
 //   swiftc -O films.swift -o films-maker && ./films-maker <folder with scenes.metal and videos.txt> <folder for the films> [part of a name]
 //
 // Each line of videos.txt: scene | seconds | Mbit/s | width | height | where the scene starts | date | name.
-// The dates are written as the time in London, which is also what the clocks of GitHub's machines show.
+// The dates are written as the time in London. GitHub's Arm machines show the time in California, so before 08:00 it would
+// still be the day before there.
 
 import AVFoundation
 import Metal
