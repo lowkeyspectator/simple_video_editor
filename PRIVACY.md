@@ -1,8 +1,8 @@
-# Privacy policy for Simple Video Editor
+# Privacy policy for Simple Video Highlights
 
 Last updated: December 22, 2026
 
-This policy covers Simple Video Editor (simple_video_editor) for iPhone, iPad, Mac, Android and Windows.
+This policy covers Simple Video Highlights for iPhone, iPad, Mac, Android and Windows. Some versions are called Simple Video Editor or simple_video_editor.
 
 **In short:** we don't collect anything about you. Your videos stay on your device. There are no accounts, no ads and no tracking.
 
