@@ -52,6 +52,7 @@ internal static class Reads
         else Check.That(video.HasSound == k.Sound, $"sound: {video.HasSound}");
         Check.That(video.Frames.Count == k.Pictures, $"{video.Frames.Count} pictures instead of {k.Pictures}");
         Check.Near(video.Duration, k.Length, 0.05, "length");
+        Check.That(video.Hdr == (name == "hdr.mp4"), $"HDR: {video.Hdr}");
         if (name == "cheers.mp4") return;
 
         // Every picture in order, as an export reads them.

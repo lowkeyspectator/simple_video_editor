@@ -32,6 +32,8 @@ public sealed class Reel
     public int Recorded { get; }
     /// <summary>The footage's video format, when it is one that older devices and some apps can't play. With several, the one that fewest can.</summary>
     public string? Rare { get; }
+    /// <summary>Some of the footage has the brighter and richer colours of HDR.</summary>
+    public bool Hdr { get; }
     public bool HasSound { get; }
     /// <summary>Clips that can only keep their sound by being copied untouched, and the kind of it, which this PC can't play.</summary>
     public IReadOnlyList<(string Title, string Kind)> Silent { get; }
@@ -92,6 +94,7 @@ public sealed class Reel
         Rate = Math.Clamp(Most(Steady), 1, 60);
         Recorded = Most(p => p.Source.Frames.Usual);
         Rare = rare.LastOrDefault(r => pieces.Exists(p => p.Source.Movie?.Video is { } v && r.Codecs.Contains(v.Codec))).Kind;
+        Hdr = pieces.Exists(p => p.Source.Hdr);
         LongSide = pieces.Where(p => p.Source.Upright == Upright).Select(p => Math.Max(p.Source.Width, p.Source.Height)).Append(1920).Max();
 
         int Most(Func<Piece, double> rate) => pieces.GroupBy(p => (int)Math.Round(rate(p))).MaxBy(g => g.Sum(p => p.Length))!.Key;

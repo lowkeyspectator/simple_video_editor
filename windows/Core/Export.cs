@@ -137,6 +137,7 @@ public sealed class ExportChoice : Observable
             }
             if (Fps > reel.Recorded) lines.Add($"Your footage is {reel.Recorded} fps, so {Fps} fps repeats frames and won't look smoother.");
             if (Smaller && CanBeSmaller) lines.Add("Uses HEVC, which older devices and some apps can't play.");
+            if (reel.Hdr) lines.Add("HDR footage gets normal colours, so it looks right on every screen.");
             if (reel.Silent.Count > 0)
             {
                 var who = reel.Silent.Count == 1 ? $"“{reel.Silent[0].Title}”" : $"{reel.Silent.Count} clips";

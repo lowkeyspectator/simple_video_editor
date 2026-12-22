@@ -14,6 +14,8 @@ public sealed record MediaInfo
     public bool HasSound { get; init; }
     /// <summary>The kind of sound in the file that this PC can't play, such as Dolby Digital. Null when it can, or when there is none.</summary>
     public string? Unheard { get; init; }
+    /// <summary>Its colours are brighter and richer than usual. Only an untouched copy keeps them; every other export makes them ordinary.</summary>
+    public bool Hdr { get; init; }
     public long Bytes { get; init; }
     /// <summary>
     /// The file to hand to Windows. The same as File, except for videos whose timeline Windows can't follow: those get
