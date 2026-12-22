@@ -251,8 +251,10 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
         using var readers = new Readers(gpu);
         // Some encoders round sizes and leave a strip at the edge.
         if (!settings.IsOriginal && pictures.At(0, 0, cancel)?.Format.Shown.Size is { } shown && (shown.Width, shown.Height) != reel.Size(settings)) throw new Broken("the wrong size", $"{shown}");
+        // Clips that begin or end beside a picture move a little when they are copied. Counted from the end, that hardly adds up.
+        var moved = settings.IsOriginal ? made.Duration - reel.Duration : 0;
         var end = reel.Pieces[^1];
-        foreach (var (at, piece, time) in marks.TakeLast(3).Append((made.Frames.Last, end, end.Start + (made.Frames.Last - end.At) * end.Shot.Pace)))
+        foreach (var (at, piece, time) in marks.TakeLast(3).Select(m => (m.At + moved, m.Piece, m.Time)).Append((made.Frames.Last, end, end.Start + (made.Frames.Last - moved - end.At) * end.Shot.Pace)))
         {
             cancel.ThrowIfCancellationRequested();
             var place = settings.IsOriginal ? (0, 0, size.Width, size.Height) : Reel.Place(piece.Source, size, settings.Fill);
@@ -272,12 +274,27 @@ internal sealed class Glance(Gpu gpu, int width, int height) : IDisposable
 
     public byte[] Take(PictureReader reader, double time, (double, double, double, double) place, CancellationToken cancel)
     {
-        var picture = reader.At(time, 0, cancel);
         var pixels = new byte[width * height * 4];
-        if (picture is null) return pixels;
+        if (reader.At(time, 0, cancel) is not { } picture) return Blur(pixels);
         painter.Paint(picture, reader.Turn, place, canvas);
         canvas.Read(pixels, width * 4);
-        return pixels;
+        return Blur(pixels);
+    }
+
+    /// <summary>A crowd or a net looks different in every picture while the camera moves. The average of every 4 by 4 points doesn't.</summary>
+    private byte[] Blur(byte[] pixels)
+    {
+        const int few = 4;
+        int across = (width + few - 1) / few, down = (height + few - 1) / few;
+        var blurred = new byte[across * down * 4];
+        for (var i = 0; i < blurred.Length; i++)
+        {
+            int left = i / 4 % across * few, top = i / 4 / across * few, sum = 0, count = 0;
+            for (var y = top; y < Math.Min(top + few, height); y++)
+                for (var x = left; x < Math.Min(left + few, width); x++, count++) sum += pixels[(y * width + x) * 4 + i % 4];
+            blurred[i] = (byte)(sum / count);
+        }
+        return blurred;
     }
 
     /// <summary>From 0 to 255, on average.</summary>

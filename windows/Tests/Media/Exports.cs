@@ -59,18 +59,22 @@ internal static class Exports
         await Check.Run("Copies many clips that begin and end a little beside a picture", async () =>
         {
             var random = new Random(5);
-            var clips = new Clip[40];
-            foreach (ref var c in clips.AsSpan())
+            var clips = new List<Clip>();
+            var numbers = new List<int>();
+            while (clips.Count < 40)
             {
-                var first = random.Next(500);
-                c = new("x264.mp4", Beside(first), Beside(first + random.Next(5, 40)));
+                int first = random.Next(500), count = random.Next(5, 40);
+                clips.Add(new("x264.mp4", Beside(first), Beside(first + count)));
+                numbers.AddRange(Enumerable.Range(first, count));
             }
             var file = Path.Combine(Folder, "many.mp4");
             var watch = Stopwatch.StartNew();
-            await engine.ExportAsync(await Plan(engine, clips, tidy: false), ExportSettings.Original, file);
+            await engine.ExportAsync(await Plan(engine, [.. clips], tidy: false), ExportSettings.Original, file);
             double length = Movie.Read(file).Duration, wanted = clips.Sum(c => c.End - c.Start);
-            Check.Note($"{clips.Length} clips, {length:0.000} s instead of {wanted:0.000}, in {watch.Elapsed.TotalSeconds:0.0} s");
-            Check.Near(length, wanted, 0.2, "length");
+            Check.Note($"{clips.Count} clips, {length:0.000} s instead of {wanted:0.000}, in {watch.Elapsed.TotalSeconds:0.0} s");
+            Check.Near(length, numbers.Count / 30.0, 0.001, "length");
+            var shown = new Seen(file).Pictures.Select(p => p.Number).ToList();
+            Check.That(shown.SequenceEqual(numbers), $"it shows {Facts.Ranges(shown)} instead of {Facts.Ranges(numbers)}");
             File.Delete(file);
 
             double Beside(int picture) => Math.Max(0, picture / 30.0 + random.NextDouble() * 0.008 - 0.004);
