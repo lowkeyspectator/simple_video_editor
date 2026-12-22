@@ -14,7 +14,7 @@ So far it has only been tested on GitHub's virtual machines: Windows 11 on Arm, 
 
 **Without installing:** the releases page also has a zip for each kind of processor, `x64` for Intel and AMD and `arm64` for Arm. Unpack it anywhere and start `simple_video_editor.exe`.
 
-**The newest build:** GitHub builds and tests every change to the app's code. Open the newest green run of [Windows app](https://github.com/lowkeyspectator/simple_video_editor/actions/workflows/windows.yml?query=branch%3Anative-windows+is%3Asuccess) that lists the installer at the bottom of its page. GitHub asks you to sign in for the download.
+**The newest build:** GitHub builds and tests every change to the app's code. Open the newest green run of [Windows app](https://github.com/lowkeyspectator/simple_video_editor/actions/workflows/windows.yml?query=is%3Asuccess) that lists the installer at the bottom of its page. GitHub asks you to sign in for the download.
 
 If **Smart App Control** is on, Windows 11 blocks apps that aren't signed, and it can't make an exception for one app. You can see whether it is on in Windows Security, under App & browser control.
 
