@@ -9,6 +9,40 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 # Of every test only one runs at a time, and of those that wait only the newest: many pushes come at once.
 jobs:
+  # Only once: how often does Windows' reader hang when it goes back from near the end of a video, and what helps?
+  hangs:
+    name: Hangs (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, windows-11-vs2026-arm] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions: { contents: read, actions: read }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: joined, path: joined, run-id: 51012152320, github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@v8
+        with: { name: videos, path: videos, run-id: 51012152320, github-token: "${{ github.token }}" }
+      - name: Install Media Foundation, which Windows Server leaves out
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: Install-WindowsFeature Server-Media-Foundation | Format-List Success
+      - shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
+          if "%PROCESSOR_ARCHITECTURE%"=="ARM64" (call "%VS%\VC\Auxiliary\Build\vcvarsall.bat" arm64) else (call "%VS%\VC\Auxiliary\Build\vcvarsall.bat" x64)
+          cl /nologo /EHsc /std:c++20 /O2 /DUNICODE /D_UNICODE windows\Tests\Windows\hang.cpp /Fe:hang.exe
+      - shell: pwsh
+        run: |
+          $kit = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Debuggers\*\cdb.exe' -ErrorAction Ignore
+          "Debuggers: $($kit.FullName)"
+          $cdb = $kit | Where-Object { $_.Directory.Name -eq $(if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }) } | Select-Object -First 1
+          if ($cdb) { "@`"$($cdb.FullName)`" -pv -p %1 -y srv*C:\sym*https://msdl.microsoft.com/download/symbols -c `"~*kc 28; qd`" > stacks.txt 2>&1" } else { '@echo no debugger' } | Set-Content stacks.cmd
+          foreach ($file in 'joined\made-x264.mp4', 'videos\x264.mp4', 'videos\count30.mp4') { $file; .\hang.exe 0 40 $file }
+          foreach ($way in 1, 2, 3, 4, 5, 6) { .\hang.exe $way 60 joined\made-x264.mp4 videos\x264.mp4 }
+          if (Test-Path stacks.txt) { Get-Content stacks.txt | Where-Object { $_ -notmatch '^(ModLoad|NatVis|\*{5})' } | Select-Object -First 400 }
+          exit 0
   changed:
     name: What changed
     runs-on: ubuntu-latest
