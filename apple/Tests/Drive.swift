@@ -10,6 +10,8 @@ import SwiftUI
         try? lines.joined(separator: "\n").write(toFile: log, atomically: true, encoding: .utf8)
     }
     func wait(_ s: Double = 0.25) async { try? await Task.sleep(for: .seconds(s)) }
+    /// Waits for something that takes longer on a busy Mac, up to ten seconds.
+    func until(_ done: () -> Bool) async { for _ in 0..<100 where !done() { await wait(0.1) } }
     func key(_ c: String, _ code: UInt16 = 0, _ f: NSEvent.ModifierFlags = [], pause: Double = 0.25) async {
         let w = NSApp.windows.first { $0.canBecomeMain && !($0 is NSPanel) }!
         for t in [NSEvent.EventType.keyDown, .keyUp] {
@@ -43,12 +45,15 @@ import SwiftUI
         await key(" ", 49); ok("Space pauses", !m.head.playing)
         await key("["); ok("[ slower", m.rate == 0.75, m.rate)
         await key("]"); await key("]"); ok("] faster", m.rate == 1.25, m.rate); await key("[")
-        for r in Model.rates {
+        // The speeds take a quarter of the time and need nothing else, so they run in a copy of their own.
+        let speeds = ProcessInfo.processInfo.environment["DRIVE_PART"] == "speeds"
+        for r in speeds ? Model.rates : [] {
             m.setRate(r); m.seek(400); await wait(); let a = m.head.time
             await key(" ", 49, pause: 0.6); let b = m.head.time, c = Date(); await wait(1.2)
             let got = (m.head.time - b) / Date().timeIntervalSince(c); await key(" ", 49)
             ok("plays at \(r)x", a == 400 || near(a, 400) ? abs(got - Double(r)) < 0.12 * Double(r) + 0.03 : false, String(format: "measured %.2fx", got))
         }
+        if speeds { lines.append("DONE"); ok("speeds finished", true); return }
         m.setRate(1); m.seek(360); await wait()
         m.togglePlay(); await wait(0.5); let g0 = m.head.time; await key("g")
         ok("G adds the last 8 s, still playing", m.head.playing && (m.shots.last.map { near($0.end, g0, 0.1) && near($0.duration, 8, 0.03) } ?? false), m.shots.last?.duration as Any)
@@ -101,11 +106,12 @@ import SwiftUI
         }
         await key("\r", 36); ok("Return adds", m.shots.count == 1, m.shots.count)
         await key("z", 6, .command); ok("Cmd-Z undoes", m.shots.isEmpty, m.shots.count)
-        m.seek(500); await wait(); await key("g"); await wait(1); ok("Footage is secured", m.securing.isEmpty && m.shots[0].copy?.covers(m.shots[0]) == true)
-        m.show(.shot(m.shots[0].id)); await wait(1)
+        m.seek(500); await wait(); await key("g"); await until { m.shots.first?.copy != nil && m.securing.isEmpty }; ok("Footage is secured", m.securing.isEmpty && m.shots[0].copy?.covers(m.shots[0]) == true)
+        m.show(.shot(m.shots[0].id)); await until { m.duration > 0 }; await wait(0.3)
         m.seek(496); await wait(); await key("s"); ok("S splits", m.shots.count == 2, m.shots.count)
         await key("\u{7F}", 51); ok("Delete removes the open shot", m.shots.count == 1 && m.showing == .video(long), m.shots.count)
-        m.show(.shot(m.shots[0].id)); await wait(1); await key("\u{1B}", 53); await wait(0.6); ok("Esc returns to the same place in the match", m.showing == .video(long) && near(m.head.time, 500, 0.1), m.head.time)
+        guard !m.shots.isEmpty else { ok("A clip is left to go on with", false); lines.append("DONE"); ok("stopped", false); return }
+        m.show(.shot(m.shots[0].id)); await until { m.duration > 0 }; await wait(0.3); await key("\u{1B}", 53); await wait(0.6); ok("Esc returns to the same place in the match", m.showing == .video(long) && near(m.head.time, 500, 0.1), m.head.time)
         do {
             var opened = false
             let timer = Timer(timeInterval: 1.2, repeats: false) { _ in MainActor.assumeIsolated {
@@ -119,12 +125,13 @@ import SwiftUI
         // Clip speed and volume, and redo.
         let id = m.shots[0].id, was = m.shots[0].duration
         m.setPace(id, 0.5); ok("Half speed doubles the clip", near(m.shots[0].duration, was * 2) && near(m.total, was * 2), m.shots[0].duration)
-        m.show(.shot(id)); await wait(1); m.seek(m.selection!.lowerBound); await wait(); m.togglePlay(); await wait(0.4)
+        m.show(.shot(id)); await until { m.duration > 0 && m.selection != nil }; m.seek(m.selection!.lowerBound); await wait(0.5); m.togglePlay()
+        let from = m.head.time; await until { m.head.time > from + 0.1 }
         let p0 = m.head.time, d0 = Date(); await wait(1.2); let slow = (m.head.time - p0) / Date().timeIntervalSince(d0); m.togglePlay()
         ok("The clip plays at half speed while trimming", abs(slow - 0.5) < 0.1, String(format: "measured %.2fx", slow))
         m.setLevel(id, 0); ok("Muting the clip mutes the preview", m.player.volume == 0 && m.shots[0].loudness == 0)
-        await key("z", 6, .command); ok("Undo brings the sound back", m.shots[0].loudness == 1 && m.player.volume == 1)
-        await key("z", 6, [.command, .shift]); ok("Redo mutes it again", m.shots[0].loudness == 0 && !m.canRedo)
+        await key("z", 6, .command); await until { m.shots[0].loudness == 1 }; ok("Undo brings the sound back", m.shots[0].loudness == 1 && m.player.volume == 1)
+        await key("Z", 6, [.command, .shift]); await until { m.shots[0].loudness == 0 }; ok("Redo mutes it again", m.shots[0].loudness == 0 && !m.canRedo)
         m.show(.nothing); await wait(); m.startExport(); await wait(1.2)
         if case .options(let c)? = m.export { ok("A changed clip can't be exported untouched", !c.allowsOriginal && c.settings.height == 1080) } else { ok("A changed clip can't be exported untouched", false) }
         m.export = nil; await wait(0.8); m.undo(); m.undo(); ok("Undo restores the clip", near(m.shots[0].duration, was) && !m.shots[0].adjusted)
@@ -139,9 +146,9 @@ import SwiftUI
         m.undo(); let a = m.shots.last!; ok("Undo keeps footage that was already secured", a.copy?.covers(a) == true && near(a.start, 692), a.copy as Any)
         m.undo(); m.show(.nothing)
         let clips = m.videos.map(\.url).filter { $0.path.contains("Short") }.prefix(3)
-        m.addWhole(Array(clips)); await wait(2)
+        let had = m.shots.count; m.addWhole(Array(clips)); await until { m.shots.count == had + 3 }; await wait(1)
         await key("e", pause: 1.2); ok("E plays the ending", m.showing == .reel && m.head.playing && m.head.time >= m.total - m.shots.last!.duration - 3.1, "\(m.head.time) of \(m.total)")
-        let i0 = m.playingShot; m.seek(m.total - 0.5); await wait(0.5); ok("Playing shot is highlighted", i0 != nil && m.playingShot == m.shots.count - 1, m.playingShot as Any)
+        let i0 = m.playingShot; m.seek(m.total - 0.5); await until { m.playingShot == m.shots.count - 1 }; ok("Playing shot is highlighted", i0 != nil && m.playingShot == m.shots.count - 1, m.playingShot as Any)
         m.show(.shot(m.shots[1].id)); await wait(0.8); let u = m.shots
         for i in 1...20 { m.previewSelection(Double(i) * 0.05, 9) }
         ok("Dragging a handle doesn't save yet", m.shots == u); m.setSelection(1, 9); ok("Letting go saves once", near(m.shots[1].start, 1, 0.001) && near(m.shots[1].end, 9, 0.001)); m.undo(); ok("One undo restores the trim", m.shots == u); m.show(.nothing)

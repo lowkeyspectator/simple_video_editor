@@ -109,7 +109,8 @@ struct Cinema: View {
 
     private var trimming: Bool { m.selection != nil || m.editing != nil }
     private var visible: Bool {
-        !playing || trimming || voiceOver || browsing || !chrome.idle || m.duration == 0
+        // On an upright phone the controls sit below the picture, so the one-tap add is always there.
+        compact || !playing || trimming || voiceOver || browsing || !chrome.idle || m.duration == 0
     }
 
     var body: some View {
@@ -128,7 +129,9 @@ struct Cinema: View {
                     .gesture(SpatialTapGesture(count: 2).onEnded { tap in
                         m.skip(tap.location.x < area.size.width / 2 ? -5 : 5)
                         chrome.reveal()
-                    }.exclusively(before: TapGesture().onEnded { if playing { chrome.toggle() } else { chrome.reveal() } }))
+                    }.exclusively(before: TapGesture().onEnded {
+                        if compact { m.togglePlay() } else if playing { chrome.toggle() } else { chrome.reveal() }
+                    }))
                     // Dragging across the picture moves frame by frame.
                     .simultaneousGesture(DragGesture(minimumDistance: 12)
                         .onChanged { drag in
@@ -146,6 +149,14 @@ struct Cinema: View {
             if visible {
                 controls.transition(.opacity)
             }
+            #if os(iOS)
+            // With no keyboard shortcut to press, adding must stay one tap away while the rest is hidden.
+            if !visible, m.isVideo {
+                CaptureButton().padding(26)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .transition(.opacity)
+            }
+            #endif
         }
         .animation(still ? nil : .easeOut(duration: 0.23), value: visible)
         .onContinuousHover { phase in
@@ -275,47 +286,62 @@ private struct StepButton: View {
 private struct Dock: View {
     @EnvironmentObject private var m: Model
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.narrow) private var narrow
     let playing: Bool
+
+    private var trimming: Bool { m.selection != nil }
+
     var body: some View {
-        HStack(spacing: 14) {
-            Button { m.togglePlay() } label: {
-                Image(systemName: playing ? "pause.fill" : "play.fill")
-                    .font(.system(size: 21, weight: .semibold))
-                    .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 38, height: 42).contentShape(Rectangle())
-            }
-            .accessibilityLabel(playing ? "Pause" : "Play").help(playing ? "Pause (Space)" : "Play (Space)")
-            if m.selection != nil {
-                Filmstrip()
-                PreviewButton()
-                if m.isVideo, !m.moments.isEmpty { MomentButton() }
-                Button(m.editing == nil ? "Add clip" : "Done") {
-                    if m.editing == nil { m.addSelection() } else { m.close() }
-                }
-                .buttonStyle(ActionStyle())
-                .help(m.editing == nil ? "Add to highlights (Return)" : "Finish editing (Esc)")
-            } else {
-                PositionBar()
-                Menu { SpeedChoices() } label: {
-                    Text(m.rate.formatted() + "×").font(.system(size: 15, weight: .semibold)).frame(height: 36)
-                }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel("Playback speed").accessibilityValue(m.rate.formatted() + " times")
-                .help("Playback speed ([ or ])")
-                if m.showing == .reel {
-                    Button { m.startExport() } label: { Label("Export…", systemImage: "square.and.arrow.up") }
-                        .buttonStyle(ActionStyle()).help("Save your highlights (⌘E)")
-                } else {
-                    MomentButton()
-                    Button("Start here") { m.markStart() }.fixedSize().help("Start a clip here (I)")
-                    CaptureButton()
-                }
+        VStack(spacing: 4) {
+            if narrow { if trimming { Filmstrip() } else { PositionBar() } }
+            HStack(spacing: 16) {
+                playButton
+                if narrow { Spacer(minLength: 0) } else if trimming { Filmstrip() } else { PositionBar() }
+                if trimming { trimButtons } else { watchButtons }
             }
         }
         .font(.system(size: 14, weight: .semibold)).buttonStyle(.plain)
         .padding(.leading, 14).padding(.trailing, 12).padding(.vertical, 11)
-        .floating(m.selection == nil ? 32 : 25)
-        .animation(still ? nil : .snappy(duration: 0.24), value: m.selection != nil)
+        .floating(trimming || narrow ? 26 : 33)
+        .animation(still ? nil : .snappy(duration: 0.24), value: trimming)
+    }
+
+    private var playButton: some View {
+        Button { m.togglePlay() } label: {
+            Image(systemName: playing ? "pause.fill" : "play.fill")
+                .font(.system(size: 21, weight: .semibold))
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel(playing ? "Pause" : "Play").help(playing ? "Pause (Space)" : "Play (Space)")
+    }
+
+    @ViewBuilder private var trimButtons: some View {
+        PreviewButton()
+        if m.isVideo, !m.moments.isEmpty { MomentButton() }
+        Button(m.editing == nil ? "Add clip" : "Done") {
+            if m.editing == nil { m.addSelection() } else { m.close() }
+        }
+        .buttonStyle(ActionStyle())
+        .help(m.editing == nil ? "Add to highlights (Return)" : "Finish editing (Esc)")
+    }
+
+    @ViewBuilder private var watchButtons: some View {
+        Menu { SpeedChoices() } label: {
+            Text(m.rate.formatted() + "×").font(.system(size: 15, weight: .semibold)).frame(minWidth: 36, minHeight: 44)
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .accessibilityLabel("Playback speed").accessibilityValue(m.rate.formatted() + " times")
+        .help("Playback speed ([ or ])")
+        if m.showing == .reel {
+            Button { m.startExport() } label: { Label("Export…", systemImage: "square.and.arrow.up") }
+                .buttonStyle(ActionStyle()).help("Save your highlights (⌘E)")
+        } else {
+            MomentButton()
+            Button { m.markStart() } label: { Text("Start here").frame(height: 44).contentShape(Rectangle()) }
+                .fixedSize().help("Start a clip here (I)")
+            CaptureButton()
+        }
     }
 }
 
@@ -358,9 +384,10 @@ private struct PhoneDock: View {
                     .buttonStyle(ActionStyle(wide: true))
             } else {
                 HStack(spacing: 10) {
-                    Button("Start here") { m.markStart() }
-                        .padding(.horizontal, 14).frame(height: 52)
-                        .background(.white.opacity(0.14), in: Capsule())
+                    Button { m.markStart() } label: {
+                        Text("Start here").padding(.horizontal, 16).frame(height: 52)
+                            .background(.white.opacity(0.14), in: Capsule()).contentShape(Capsule())
+                    }
                     CaptureButton(wide: true)
                 }
             }
@@ -423,7 +450,9 @@ private struct TrimCommands: View {
             Boundary(start: true)
             Boundary(start: false)
             if m.canUndo {
-                Button { m.undo() } label: { Image(systemName: "arrow.uturn.backward") }
+                Button { m.undo() } label: {
+                    Image(systemName: "arrow.uturn.backward").frame(width: 30, height: 44).contentShape(Rectangle())
+                }
                     .accessibilityLabel("Undo").help("Undo (⌘Z)")
             }
             MoreMenu()
@@ -436,11 +465,14 @@ private struct TrimCommands: View {
 
 private struct Boundary: View {
     @EnvironmentObject private var m: Model
+    @Environment(\.compact) private var compact
     let start: Bool
     var body: some View {
-        Button(start ? "Start here" : "End here") {
-            if start { m.markStart() } else { m.markEnd() }
+        Button { if start { m.markStart() } else { m.markEnd() } } label: {
+            Text((start ? "Start" : "End") + (compact ? "" : " here"))
+                .fixedSize().frame(height: 44).contentShape(Rectangle())
         }
+        .accessibilityLabel(start ? "Start here" : "End here")
         .help(start ? "Move the start here (I)" : "Move the end here (O)")
         .accessibilityValue(clock((start ? m.selection?.lowerBound : m.selection?.upperBound) ?? 0, tenths: true))
         .accessibilityHint("Activate to use this position or adjust to move this edge")

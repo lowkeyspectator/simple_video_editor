@@ -116,9 +116,12 @@ private struct ExportOptions: View {
                     if choice.shape != .automatic {
                         Toggle("Crop to fill the picture", isOn: $choice.fill)
                     }
-                    Picker("Frame rate", selection: $choice.fps) {
-                        Text("Same as footage (\(choice.usual))").tag(0)
-                        ForEach(ExportSettings.rates, id: \.self) { Text("\($0) fps").tag($0) }
+                    LabeledContent("Frame rate") {
+                        Picker("Frame rate", selection: $choice.fps) {
+                            Text("Same as footage (\(choice.usual))").tag(0)
+                            ForEach(ExportSettings.rates, id: \.self) { Text("\($0) fps").tag($0) }
+                        }
+                        .labelsHidden().fixedSize()
                     }
                     Toggle("Play on older devices", isOn: $choice.compatible)
                 }

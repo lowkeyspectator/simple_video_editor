@@ -162,8 +162,9 @@ struct EditorCommands: Commands {
             Button("Play the Ending") { model.playEnding() }.keyboardShortcut("e", modifiers: [])
         }
         CommandGroup(replacing: .undoRedo) {
-            Button("Undo") { model.undo() }.keyboardShortcut("z").disabled(!model.canUndo)
-            Button("Redo") { model.redo() }.keyboardShortcut("z", modifiers: [.command, .shift]).disabled(!model.canRedo)
+            // Never greyed out: the menu can lag behind, and would then swallow a quick ⌘Z.
+            Button("Undo") { model.undo() }.keyboardShortcut("z")
+            Button("Redo") { model.redo() }.keyboardShortcut("z", modifiers: [.command, .shift])
         }
         CommandGroup(replacing: .newItem) {
             #if os(macOS)

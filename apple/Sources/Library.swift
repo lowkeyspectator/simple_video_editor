@@ -116,7 +116,8 @@ private struct Poster: View {
         var parts: [String] = []
         if let label = video.name.clipLabel { parts.append(label) }
         else if video.modified != .distantPast {
-            parts.append(video.modified.formatted(date: .abbreviated, time: .omitted))
+            parts.append(compact && !hero ? video.modified.formatted(.dateTime.month().day())
+                         : video.modified.formatted(date: .abbreviated, time: .omitted))
         }
         if let duration { parts.append(clock(duration)) }
         let used = m.usedCount(video.url)

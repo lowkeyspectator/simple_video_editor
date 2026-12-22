@@ -154,7 +154,7 @@ struct Storyboard: View {
                         .help("Saving a copy. Keep the original until this finishes.")
                         .accessibilityLabel("Saving footage")
                 }
-                Button(action: close) { Image(systemName: "xmark").frame(width: 30, height: 30) }
+                Button(action: close) { Image(systemName: "xmark").frame(width: 40, height: 40).contentShape(Rectangle()) }
                     .buttonStyle(.plain).accessibilityLabel("Close clips")
             }
             list
@@ -164,7 +164,10 @@ struct Storyboard: View {
                     m.show(.reel, play: true)
                 } label: { Label("Play all", systemImage: "play.fill") }
                 Spacer()
-                Button { m.startExport() } label: { Label("Export…", systemImage: "square.and.arrow.up") }
+                Button {
+                    close()     // on a phone the clips are a sheet too, and only one can be open
+                    m.startExport()
+                } label: { Label("Export…", systemImage: "square.and.arrow.up") }
                     .buttonStyle(ActionStyle())
             }
             .font(.headline).buttonStyle(.plain)

@@ -277,7 +277,7 @@ enum Engine {
         var cursor = CMTime.zero
         var hasAudio = false
         var shapes: [(title: String, natural: CGSize, transform: CGAffineTransform, at: CMTime)] = []
-        var volumes: [(Float, CMTime)] = []
+        var volumes: [(Float, CMTimeRange)] = []
         var tall = 0.0, bytes = 0.0
 
         for (shot, r) in zip(shots, resolved) {
@@ -298,7 +298,6 @@ enum Engine {
             }
 
             shapes.append((shot.title, source.natural, source.transform, cursor))
-            volumes.append((Float(shot.loudness), cursor))
             let fps = source.fps
             rates[Int((fps > 0 ? fps : 30).rounded()), default: 0] += range.duration.seconds
             bytes += source.rate * range.duration.seconds
@@ -309,6 +308,7 @@ enum Engine {
                 length = cm(range.duration.seconds / shot.pace)
                 comp.scaleTimeRange(CMTimeRange(start: cursor, duration: range.duration), toDuration: length)
             }
+            volumes.append((Float(shot.loudness), CMTimeRange(start: cursor, duration: length)))
             cursor = cursor + length
         }
         if !hasAudio { comp.removeTrack(aTrack) }
@@ -357,7 +357,8 @@ enum Engine {
         var mix: AVMutableAudioMix?
         if hasAudio, volumes.contains(where: { $0.0 != 1 }) {
             let levels = AVMutableAudioMixInputParameters(track: aTrack)
-            for (volume, at) in volumes { levels.setVolume(volume, at: at) }
+            // A level ramp over each clip. Single points would be blended into each other across the clips.
+            for (volume, range) in volumes { levels.setVolumeRamp(fromStartVolume: volume, toEndVolume: volume, timeRange: range) }
             mix = AVMutableAudioMix()
             mix?.inputParameters = [levels]
         }

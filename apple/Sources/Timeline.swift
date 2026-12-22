@@ -14,7 +14,7 @@ struct PositionBar: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Elapsed(head: m.head).frame(width: m.duration >= 3600 ? 90 : 67, height: 20)
+            Elapsed(head: m.head).frame(width: m.duration >= 3600 ? 90 : 67, height: 16)
             Rail(model: m, origin: 0, span: m.duration, trimming: false)
                 .frame(minWidth: 90, maxWidth: .infinity).frame(height: height)
             Text(clock(m.duration)).fixedSize()

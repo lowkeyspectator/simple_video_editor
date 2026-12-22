@@ -9,6 +9,8 @@ let trimYellow = Color(red: 1, green: 0.82, blue: 0.19)
 extension EnvironmentValues {
     /// A phone held upright, or a narrow window on iPad.
     @Entry var compact = false
+    /// Too narrow for the position bar to share a row with the buttons.
+    @Entry var narrow = false
 }
 
 #if os(macOS)
@@ -93,7 +95,9 @@ struct ContentView: View {
 
     var body: some View {
         GeometryReader { window in
-            screen(compact: window.size.width < 640).environment(\.compact, window.size.width < 640)
+            screen(compact: window.size.width < 640)
+                .environment(\.compact, window.size.width < 640)
+                .environment(\.narrow, window.size.width < 1080)
         }
     }
 
@@ -132,6 +136,7 @@ struct ContentView: View {
             Storyboard(close: { browsing = false })
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
+                .presentationBackground(Color.window)
         }
         .onChange(of: m.showing) { browsing = false }
         .onChange(of: m.shots.isEmpty) { if m.shots.isEmpty { browsing = false } }
