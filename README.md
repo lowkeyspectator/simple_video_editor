@@ -2,7 +2,7 @@
 
 A small, native video editor for Mac, iPhone and iPad with one job: pick the best moments out of long videos and join them into one growing highlights video. It works for sport, family videos, gaming, talks, travel or any other footage. Native Android and Windows versions are being built.
 
-- **Lossless export.** "Original quality" copies the original video and sound without re-encoding. To share it elsewhere, choose 1080p, 720p or 480p (4K when the footage is) and 24, 25, 30, 50 or 60 frames a second.
+- **Original quality.** "Original" copies the recorded video and sound. Only the few frames between a cut and the next keyframe are encoded again. To share it elsewhere, choose 1080p, 720p or 480p (4K when the footage is) and 24, 25, 30, 50 or 60 frames a second.
 - **Any shape.** Export wide, upright, square or 4:5, with the picture fitted or filling the frame, as HEVC or as H.264 for older devices.
 - **Finds loud moments.** Cheers and other loud parts are marked on the timeline, and you can jump between them.
 - **Speed and volume for each clip.** Slow a clip down, speed it up, make it quieter or mute it.
@@ -19,7 +19,7 @@ Get the Mac app from the [releases page](https://github.com/lowkeyspectator/simp
 1. On a Mac, choose the folder that holds your videos. On iPhone and iPad, press **+** and add videos from Photos or Files. Then pick one.
 2. Watch until just after the moment you want, then click **Add last 8 seconds**. For an exact length, click **Start here** and drag the yellow edges instead.
 3. Click the stack next to **Highlights** to see your clips. Click a clip to trim it or drag it up or down to reorder.
-4. Click **Highlights** to watch the whole video, then **Export…** to save it. "Original" keeps full quality; pick another quality to make it smaller or change the frame rate.
+4. Click **Highlights** to watch the whole video, then **Export…** to save it. "Original" gives the best quality; pick another quality to make it smaller or change the frame rate.
 
 On a Mac, move the pointer or press Tab to show playback controls. On iPhone and iPad, tap the video. The **…** menu includes jump distance, how many seconds one click adds, the video folder, adding existing highlights, and (while editing a saved clip) split and remove.
 
