@@ -40,6 +40,8 @@ public sealed partial class CinemaView : UserControl
         }
     }
 
+    protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new AreaPeer(this);
+
     /// <summary>On screen, instead of the library.</summary>
     public bool Active
     {
@@ -112,6 +114,7 @@ public sealed partial class CinemaView : UserControl
         BackWords.Text = words;
         BackIcon.Glyph = choosing ? "\uE711" : "\uE72B";
         AutomationProperties.SetName(Back, $"{name}, {words}");
+        AutomationProperties.SetName(this, choosing ? "Choosing a clip" : words);
         ToolTipService.SetToolTip(Back, name);
 
         TrimTools.Visibility = Look.When(Trimming && editor.Showing.Screen != Screen.Reel);
@@ -172,7 +175,7 @@ public sealed partial class CinemaView : UserControl
         width /= Look.TextScale;
         compact = width < 640;
         var full = App.Window.Full;
-        Top.Height = full ? 72 : 48;
+        Top.Height = full ? 72 : App.Window.ButtonsHeight;
         Top.Padding = full ? new(16, 0, 16, 0) : new(8, 0, right + 8, 0);
         StartWords.Text = compact ? "Start" : "Start here";
         EndWords.Text = compact ? "End" : "End here";
@@ -222,16 +225,25 @@ public sealed partial class CinemaView : UserControl
 
     // MARK: Pointer and touch
 
-    private void PointerMoves(object sender, PointerRoutedEventArgs e) => chrome.Moved(e.GetCurrentPoint(this).Position);
+    private void PointerMoves(object sender, PointerRoutedEventArgs e)
+    {
+        // A finger shows and hides them with a tap.
+        if (e.Pointer.PointerDeviceType != PointerDeviceType.Touch) chrome.Moved(e.GetCurrentPoint(this).Position);
+    }
+
     private void Holds(object sender, PointerRoutedEventArgs e) => chrome.Hold(sender, true);
     private void LetsGo(object sender, PointerRoutedEventArgs e) => chrome.Hold(sender, false);
 
     private void Clicked(object sender, TappedRoutedEventArgs e)
     {
+        if (e.PointerDeviceType == PointerDeviceType.Touch)
+        {
+            // A finger has no other way to bring the controls back without stopping the video.
+            if (editor.Head.Playing) chrome.Toggle();
+            return;
+        }
         chrome.Keyboard = false;
-        if (e.PointerDeviceType != PointerDeviceType.Touch) editor.TogglePlay();
-        // A finger has no other way to bring the controls back without stopping the video.
-        else if (editor.Head.Playing) chrome.Toggle();
+        editor.TogglePlay();
     }
 
     private void ClickedTwice(object sender, DoubleTappedRoutedEventArgs e)

@@ -26,6 +26,7 @@ public sealed partial class Rail : Grid
     private readonly Ellipse knob = new() { Width = 14, Height = 14, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
     private readonly Grid marks = new() { IsHitTestVisible = false };
     private readonly TrimHandle start, end;
+    private readonly SoundBand sound = new();
     private double origin, span = 1;
 
     public Rail() : this(false) { }
@@ -43,7 +44,9 @@ public sealed partial class Rail : Grid
             chosen.VerticalAlignment = VerticalAlignment.Top;
             chosenBelow.VerticalAlignment = VerticalAlignment.Bottom;
             chosen.Height = chosenBelow.Height = 3;
-            foreach (var part in (UIElement[])[before, after, chosen, chosenBelow, cursor, start, end]) Children.Add(part);
+            // The sound is dimmed outside the clip, like the pictures.
+            foreach (var part in (UIElement[])[sound, before, after, chosen, chosenBelow, cursor, start, end]) Children.Add(part);
+            editor.Waveform.Changed += DrawSound;
         }
         else
         {
@@ -95,10 +98,12 @@ public sealed partial class Rail : Grid
         origin = from;
         span = Math.Max(length, 0.001);
         Arrange();
+        Listen();
     }
 
     private void Changed(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(Editor.Open)) Listen();
         if (e.PropertyName is nameof(Editor.Shots) or nameof(Editor.Moments) or nameof(Editor.ReelStarts)) Mark();
     }
 
@@ -123,6 +128,23 @@ public sealed partial class Rail : Grid
         Mark();
         Choose();
         Position();
+        if (trimming) DrawSound();
+    }
+
+    /// <summary>Asks for the sound of what the strip shows. Nobody needs it before there is something to trim.</summary>
+    private void Listen()
+    {
+        if (trimming) editor.Waveform.Show(editor.Selection is null ? null : editor.Open?.File, origin, span);
+    }
+
+    private void DrawSound()
+    {
+        sound.Visibility = Look.When(editor.Waveform.Any);
+        if (!editor.Waveform.Any || ActualWidth <= 0) return;
+        // The band is as wide as the pictures, so it begins a little before the first moment and ends a little after the last.
+        var over = Grip / Room * span;
+        var last = Grip + (editor.Duration - origin) / span * Room;
+        sound.Paint(editor.Waveform.Bars(origin - over, span + 2 * over, ActualWidth).TakeWhile(b => b.X < last), ActualWidth);
     }
 
     private void Position()

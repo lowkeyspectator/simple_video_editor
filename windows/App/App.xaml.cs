@@ -20,8 +20,10 @@ public sealed partial class App : Application
     private static readonly string? trial = Environment.GetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_HOME");
 
     /// <summary>Holds the highlights list and the copies of its footage.</summary>
-    public static string Home { get; } = trial ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "simple_video_editor");
-    private static string Local { get; } = trial ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "simple_video_editor");
+    public static string Home { get; } = trial ?? In(Environment.SpecialFolder.MyVideos);
+    private static string Local { get; } = trial ?? In(Environment.SpecialFolder.LocalApplicationData);
+    // Without the option it has no answer while the folder is on a drive that isn't there.
+    private static string In(Environment.SpecialFolder folder) => Path.Combine(Environment.GetFolderPath(folder, Environment.SpecialFolderOption.DoNotVerify), "simple_video_editor");
 
     // How Windows' own objects are turned into .NET ones.
     private const DynamicallyAccessedMemberTypes Making = DynamicallyAccessedMemberTypes.NonPublicConstructors | DynamicallyAccessedMemberTypes.PublicFields;
@@ -29,7 +31,7 @@ public sealed partial class App : Application
     // Compiled ahead of time, the app keeps only what the compiler sees being used. These classes come from Windows as
     // plain objects, and a cast to what they really are fails unless they are named here.
     [DynamicDependency(Making, typeof(Style)), DynamicDependency(Making, typeof(SolidColorBrush)), DynamicDependency(Making, typeof(MenuFlyout))]
-    [DynamicDependency(Making, typeof(TextBox)), DynamicDependency(Making, typeof(ListViewItem)), DynamicDependency(Making, typeof(ComboBoxItem))]
+    [DynamicDependency(Making, typeof(TextBox)), DynamicDependency(Making, typeof(ListViewItem)), DynamicDependency(Making, typeof(ComboBoxItem)), DynamicDependency(Making, typeof(MenuFlyoutPresenter))]
     [DynamicDependency(Making, typeof(OverlappedPresenter)), DynamicDependency(Making, typeof(StorageFile)), DynamicDependency(Making, typeof(StorageFolder))]
     public App()
     {

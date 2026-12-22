@@ -12,6 +12,8 @@ public sealed record MediaInfo
     public int Width { get; init; }
     public int Height { get; init; }
     public bool HasSound { get; init; }
+    /// <summary>The kind of sound in the file that this PC can't play, such as Dolby Digital. Null when it can, or when there is none.</summary>
+    public string? Unheard { get; init; }
     public long Bytes { get; init; }
     /// <summary>
     /// The file to hand to Windows. The same as File, except for videos whose timeline Windows can't follow: those get
@@ -25,7 +27,10 @@ public sealed record MediaInfo
     public double Lead { get; init; }
     public double SoundLead { get; init; }
 
-    /// <summary>The file's index, for MP4 and MOV. Other kinds can be played and converted, but not copied piece by piece.</summary>
+    /// <summary>
+    /// What the file's index says, for MP4 and MOV. Other kinds can be played and converted, but not copied piece by
+    /// piece. Without most of the samples, because these are kept for many videos at once.
+    /// </summary>
     public Movie? Movie { get; init; }
 
     public bool Upright => Height > Width;
@@ -40,7 +45,7 @@ public sealed record MediaInfo
         var (times, keys) = video.ShownTimes();
         return new()
         {
-            File = movie.Path, Movie = movie, Bytes = movie.Bytes, Duration = movie.Duration,
+            File = movie.Path, Movie = movie.Light(keys), Bytes = movie.Bytes, Duration = movie.Duration,
             Width = width, Height = height, HasSound = movie.Sound is not null,
             Frames = new(times, movie.Duration, keys),
         };
@@ -53,44 +58,66 @@ public sealed record MediaInfo
 /// </summary>
 public sealed class FrameClock
 {
+    // Null when the pictures are evenly spaced. Three hours of video have more than half a million of them.
     private readonly double[]? times;
-    private readonly double[] keys;
+    private readonly double first;
+    private readonly double[] keys = [];
     public double End { get; }
     /// <summary>Pictures a second, on average.</summary>
     public double Rate { get; }
+    /// <summary>Pictures a second, but for the ones a recorder dropped or held.</summary>
+    public double Usual { get; }
+    public int Count { get; }
 
     /// <param name="times">When each picture appears, in order.</param>
     /// <param name="keys">Those of them that can be shown without decoding others first.</param>
-    public FrameClock(double[] times, double end, double[]? keys = null)
+    public FrameClock(double[] times, double end, double[]? keys = null) : this(times.Length > 1 && times[^1] > times[0] ? (times.Length - 1) / (times[^1] - times[0]) : 30, end)
     {
-        this.times = times.Length > 0 ? times : null;
         this.keys = keys ?? [];
-        End = end;
-        Rate = times.Length > 1 && times[^1] > times[0] ? (times.Length - 1) / (times[^1] - times[0]) : 30;
+        if (times.Length == 0) return;
+        Count = times.Length;
+        first = times[0];
+        for (var i = 0; i < times.Length; i++)
+            if (Math.Abs(times[i] - first - i / Rate) > 1e-5) { this.times = times; Usual = Often(times) ?? Rate; break; }
     }
 
     /// <summary>For files whose frame times aren't known: evenly spaced.</summary>
     public FrameClock(double rate, double end)
     {
-        keys = [];
         End = end;
-        Rate = double.IsFinite(rate) && rate > 0 ? rate : 30;
+        Usual = Rate = double.IsFinite(rate) && rate > 0 ? rate : 30;
+        Count = Math.Max(1, (int)Math.Ceiling(End * Rate - 0.01));
     }
 
-    public int Count => times?.Length ?? Math.Max(1, (int)Math.Ceiling(End * Rate - 0.01));
+    /// <summary>The rate that most pictures keep to, when it is one that recorders use.</summary>
+    private static double? Often(double[] times)
+    {
+        var gaps = new double[Math.Min(times.Length - 1, 20_000)];
+        for (var i = 0; i < gaps.Length; i++) gaps[i] = times[i + 1] - times[i];
+        if (gaps.Length == 0) return null;
+        Array.Sort(gaps);
+        // Some files round every time to a thousandth of a second, so one distance alone doesn't tell.
+        var middle = gaps[gaps.Length / 2];
+        var near = gaps.Where(g => Math.Abs(g - middle) < Math.Max(0.0011, middle * 0.05)).ToList();
+        if (near.Count < gaps.Length * 0.6) return null;
+        double rate = near.Count / near.Sum();
+        double[] common = [24000 / 1001.0, 24, 25, 30000 / 1001.0, 30, 48, 50, 60000 / 1001.0, 60, 90, 100, 120000 / 1001.0, 120, 144, 165, 240];
+        var best = common.MinBy(c => Math.Abs(c - rate));
+        return Math.Abs(best - rate) < best * 0.004 ? best : null;
+    }
 
     /// <summary>When picture i appears.</summary>
     public double At(int i)
     {
         i = Math.Clamp(i, 0, Count - 1);
-        return times is null ? i / Rate : times[i];
+        return times is null ? first + i / Rate : times[i];
     }
 
     /// <summary>The picture on screen at a time. Times a hair early still count, so rounding never shows the one before.</summary>
     public int Index(double time)
     {
         time += Math.Min(0.25 / Rate, 0.002);
-        if (times is null) return Math.Clamp((int)Math.Floor(time * Rate), 0, Count - 1);
+        if (times is null) return Math.Clamp((int)Math.Floor((time - first) * Rate), 0, Count - 1);
         var i = Array.BinarySearch(times, time);
         return Math.Max(0, i >= 0 ? i : ~i - 1);
     }
@@ -139,6 +166,9 @@ public interface IMedia
 
     /// <summary>Loud moments in the sound, in seconds.</summary>
     Task<IReadOnlyList<double>> MomentsAsync(string file, CancellationToken cancel = default);
+
+    /// <summary>How loud some blocks of a video are, as <see cref="Levels.Read"/> gives it. Null when it has no sound.</summary>
+    Task<float[][]?> LevelsAsync(string file, int first, int blocks, CancellationToken cancel = default) => Task.FromResult<float[][]?>(null);
 
     /// <summary>Writes the finished video. The file at the destination is only replaced once the new one is complete and checked.</summary>
     Task ExportAsync(Reel reel, ExportSettings settings, string destination, IProgress<double>? progress = null, CancellationToken cancel = default);

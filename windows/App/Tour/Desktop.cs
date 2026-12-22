@@ -240,6 +240,42 @@ internal static unsafe partial class Desktop
         foreach (var c in text) { Type(new Input { Type = 1, Scan = c, KeyFlags = 4 }, new Input { Type = 1, Scan = c, KeyFlags = 6 }); Thread.Sleep(15); }
     }
 
+    // MARK: Starting the app
+
+    [DllImport("advapi32", SetLastError = true)] private static extern bool SaferCreateLevel(uint scope, uint level, uint open, out nint made, nint nothing);
+    [DllImport("advapi32", SetLastError = true)] private static extern bool SaferComputeTokenFromLevel(nint level, nint from, out nint token, uint how, nint nothing);
+    [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool ConvertStringSidToSidW(string name, out nint made);
+    [DllImport("advapi32", SetLastError = true)] private static extern bool SetTokenInformation(nint token, int what, nint* data, int size);
+    [DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateProcessAsUserW(nint token, string program, char* line, nint a, nint b, bool inherit, uint how, nint environment, string? folder, byte* start, nint* made);
+    [DllImport("kernel32")] private static extern bool CloseHandle(nint handle);
+
+    /// <summary>
+    /// GitHub's account is an administrator, and all it starts may do anything. The programs of people may not, and
+    /// some of Windows only works for those: files can't be dropped on an administrator's app, for example.
+    /// This starts a program with the rights that it has for people.
+    /// </summary>
+    public static System.Diagnostics.Process StartPlainly(string program, params string[] arguments)
+    {
+        static void Must(bool worked) { if (!worked) throw new System.ComponentModel.Win32Exception(); }
+        Must(SaferCreateLevel(2, 0x20000, 1, out var level, 0));
+        Must(SaferComputeTokenFromLevel(level, 0, out var token, 0, 0));
+        Must(ConvertStringSidToSidW("S-1-16-8192", out var medium));
+        var label = stackalloc nint[] { medium, 0x20 };
+        Must(SetTokenInformation(token, 25, label, 16));
+        var start = stackalloc byte[104];
+        *(int*)start = 104;
+        var made = stackalloc nint[3];
+        fixed (char* line = string.Join(' ', arguments.Prepend(program).Select(a => $"\"{a}\"")) + '\0')
+            Must(CreateProcessAsUserW(token, program, line, 0, 0, false, 0, 0, null, start, made));
+        var process = System.Diagnostics.Process.GetProcessById((int)made[2]);
+        _ = process.SafeHandle;     // or its exit code can't be read later
+        CloseHandle(made[0]);
+        CloseHandle(made[1]);
+        CloseHandle(token);
+        return process;
+    }
+
     // MARK: Settings
 
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern nint SendMessageTimeoutW(nint window, uint message, nint w, string l, uint flags, uint time, out nint result);

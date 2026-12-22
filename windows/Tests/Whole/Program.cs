@@ -18,6 +18,8 @@ Console.OutputEncoding = System.Text.Encoding.UTF8;
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 Console.WriteLine($"Screen: {Desktop.Enlarge()}, {Environment.ProcessorCount} processor cores");
 Desktop.Dark(true);
+// Some of these machines open a console now and then, right over the app.
+new Thread(() => { while (true) { Thread.Sleep(400); Desktop.Uncover(); } }) { IsBackground = true }.Start();
 
 const ushort Ctrl = 0x11, Shift = 0x10, Alt = 0x12, Enter = 0x0D, Esc = 0x1B, Space = 0x20, End = 0x23, HomeKey = 0x24, Left = 0x25, Right = 0x27, F11 = 0x7A;
 
@@ -27,12 +29,13 @@ foreach (var folder in (string[])[videos, home, finished]) Directory.CreateDirec
 File.WriteAllText(Path.Combine(home, "settings.json"), new JsonObject { ["folder"] = videos }.ToJsonString());
 
 var films = new List<Sample>();
-foreach (var film in (Sample[])[new("x264", "First half", 30, 1), new("long", "Second half", 30, 1), new("big", "Extra time", 60, 0.5), new("hevc-open", "Penalties", 30, 1)])
+foreach (var film in (Sample[])[new("x264", "First half", 1), new("long", "Second half", 1), new("big", "Extra time", 0.5), new("hevc-open", "Penalties", 1)])
 {
     var from = Path.Combine(made, $"{film.Made}.mp4");
-    if (Read(from).Trouble is { } trouble) { Console.WriteLine($"Windows can't play {film.Made}.mp4 here, so it is left out ({trouble})."); continue; }
+    var (pictures, _, trouble) = Read(from);
+    if (trouble is not null) { Console.WriteLine($"Windows can't play {film.Made}.mp4 here, so it is left out ({trouble})."); continue; }
     Put(from, film.Name, films.Count);
-    films.Add(film);
+    films.Add(film with { Pictures = [.. pictures.Select(p => (p.Time - pictures[0].Time, p.Number))] });
 }
 Put(Path.Combine(made, "cheers.mp4"), "Crowd", 9);
 
@@ -140,7 +143,7 @@ Part("watch", () =>
     using var app = Open();
     foreach (var film in films)
     {
-        var length = Read(Path.Combine(videos, $"{film.Name}.mp4")).Pictures.Count / film.Rate;
+        var length = film.Length;
         var opened = Show(app, film);
         Check(opened is not null, $"{film.Name} opens{(opened is { } s ? $" in {s * 1000:0} ms" : "")}");
 
@@ -151,7 +154,13 @@ Part("watch", () =>
             var time = app.Value(app.Get("Position in video"));
             var due = film.At(time);
             looks++;
-            if (Numbers.Wait(n => n == due, 1.5) is null) wrong.Add($"#{Numbers.Now()} instead of #{due} at {time:0.0000} s after {after}");
+            // Or another program's window covers it.
+            for (var again = false; Numbers.Wait(n => n == due, 1.5) is null; again = true)
+            {
+                if (!again && !Desktop.Front(0)) { Desktop.Uncover(); Desktop.Activate(app.Window); continue; }
+                wrong.Add($"#{Numbers.Now()} instead of #{due} at {time:0.0000} s after {after}");
+                break;
+            }
         }
         void Say(char sign) { Desktop.Type(sign.ToString()); Rest(0.3); }
         void Press(string what, int times, params ushort[] keys) { for (var i = 0; i < times; i++) app.Keys(keys); See(what); }
@@ -186,6 +195,7 @@ Part("watch", () =>
         {
             // Typed as a sign, because these two aren't in the same place on every keyboard.
             for (var i = 0; speed == 2 && i < 5 && !app.Has("Playback speed, 2 times", 0); i++) Say(']');
+            Check(app.Has($"Playback speed, {speed} times", 1), $"{film.Name}: the speed is set to {speed}");
             var (work, clock) = (app.Work, Stopwatch.StartNew());
             var seen = Look(app, Math.Min(6, length / speed - 1.5), () =>
             {
@@ -248,7 +258,7 @@ void Play(Session app, string what, Expected due)
 {
     var seen = Look(app, due.Length + 2.5, () =>
     {
-        if (!app.Has("Play highlights*", 1)) app.Keys(Esc);
+        for (var i = 0; i < 3 && !app.Has("Watch video, Crowd*", 0.5); i++) { app.Keys(Alt, Left); Rest(0.5); }
         Fill(app);
         var (x, y) = Middle(app.Get("Play highlights*"));
         Desktop.Click(x, y);
@@ -256,12 +266,12 @@ void Play(Session app, string what, Expected due)
     var trouble = seen.Compare(due, 1, out var summary);
     Check(trouble is null, $"{what}: {summary}{(trouble is null ? "" : $". {trouble}")}");
     Console.WriteLine($"        the first picture is up after {seen.Begin(due, 1)?.At * 1000:0} ms, and the cuts are at {string.Join(", ", due.Cuts.Skip(1).Select(c => $"{c:0.00}"))} s");
-    app.Keys(Esc);
+    app.Keys(Alt, Left);
 }
 
 // MARK: Exporting
 
-string Export(Session app, string choice, bool smaller, string name)
+string? Export(Session app, string choice, bool smaller, string name)
 {
     app.Keys(Ctrl, 'E');
     app.Get("Export highlights");
@@ -276,14 +286,21 @@ string Export(Session app, string choice, bool smaller, string name)
     Desktop.Type(file);
     var clock = Stopwatch.StartNew();
     app.Keys(Enter);
-    if (!app.Has("Your highlights are ready", 150)) throw new($"The export didn't finish. There is: {string.Join(", ", app.Names().Take(40))}");
+    if (app.See(e => e.Current.Name is "Your highlights are ready" or "Something went wrong", 150)?.Current.Name is not "Your highlights are ready")
+    {
+        var said = string.Join(" ", app.Names().Where(n => n.Contains("“The ")));
+        if (app.Has("OK", 1)) app.Click("OK", ControlType.Button);
+        Check(false, $"{name} gets finished: {(said.Length > 0 ? said : string.Join(", ", app.Names().Take(30)))}");
+        return null;
+    }
     Console.WriteLine($"        {name}: finished after {clock.Elapsed.TotalSeconds:0.0} s, {new FileInfo(file).Length / 1048576.0:0.0} MB");
     app.Click("Done", ControlType.Button);
     return file;
 }
 
-void Verify(string what, string file, Expected due)
+void Verify(string what, string? file, Expected due)
 {
+    if (file is null) return;
     var (pictures, beeps, trouble) = Read(file);
     if (trouble is not null) { Console.WriteLine($"        {what}: can't be looked at on this Windows ({trouble})"); return; }
     var wrong = new List<string>();

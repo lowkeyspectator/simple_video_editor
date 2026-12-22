@@ -26,7 +26,7 @@ public class SpeedTests
         return file;
     }
 
-    /// <summary>Runs something a few times. Gives the shortest time, what it allocates, and what stays in memory.</summary>
+    /// <summary>Runs something a few times. Gives the shortest time, what it allocates, and what stays in memory after the first time.</summary>
     private (double Ms, double Made, double Kept) Measure<T>(string what, Func<T> work, int times = 3)
     {
         double ms = double.MaxValue, made = 0, kept = 0;
@@ -38,7 +38,7 @@ public class SpeedTests
             var result = work();
             ms = Math.Min(ms, clock.Elapsed.TotalMilliseconds);
             made = (GC.GetTotalAllocatedBytes(true) - allocated) / 1e6;
-            kept = (GC.GetTotalMemory(true) - before) / 1e6;
+            if (i == 0) kept = (GC.GetTotalMemory(true) - before) / 1e6;       // later, the one before is still there
             GC.KeepAlive(result);
         }
         log.WriteLine($"{what}: {ms:0.0} ms, {made:0.0} MB made, {kept:0.0} MB kept");
@@ -67,7 +67,14 @@ public class SpeedTests
     public void OpensACameraFileWithUncompressedSound()
     {
         var file = Repeat("x264.mp4", "camera.mov", 300, "-c:a", "pcm_s16le");
-        Measure("five minutes with uncompressed sound", () => MediaInfo.From(Movie.Read(file)));
+        var movie = Movie.Read(file);
+        log.WriteLine($"{movie.Sound!.Count} pieces of uncompressed sound");
+        Assert.True(movie.Sound.Loose);
+        Assert.InRange(movie.Sound.Count, 1, 50_000);           // fourteen million samples
+        Assert.Equal(300, movie.Sound.Duration, 0.5);
+        Assert.NotNull(Splicer.Obstacle(movie, movie, movie));
+        var (_, made, _) = Measure("five minutes with uncompressed sound", () => MediaInfo.From(Movie.Read(file)));
+        Assert.True(made < 50, $"{made} MB");
     }
 
     [Fact]

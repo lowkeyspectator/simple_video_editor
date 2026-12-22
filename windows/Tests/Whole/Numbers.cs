@@ -6,12 +6,16 @@ namespace SimpleVideoEditor.Whole;
 /// <summary>One of the test videos, whose every picture carries its own number.</summary>
 /// <param name="Made">What make.sh calls it.</param>
 /// <param name="Name">What it is called in the app.</param>
-/// <param name="Rate">Pictures a second.</param>
 /// <param name="Beep">There is a beep every so many seconds.</param>
-internal sealed record Sample(string Made, string Name, double Rate, double Beep)
+internal sealed record Sample(string Made, string Name, double Beep)
 {
-    /// <summary>The number of the picture that is up at a time.</summary>
-    public int At(double time) => (int)Math.Floor(time * Rate + 0.01);
+    /// <summary>When each picture comes up, and its number, as Windows itself reads the file. Some numbers come twice.</summary>
+    public List<(double Time, int Number)> Pictures { get; init; } = [];
+    public double Length => Pictures[^1].Time + (Pictures[^1].Time - Pictures[0].Time) / (Pictures.Count - 1);
+
+    /// <summary>Which of its pictures is up at a time.</summary>
+    public int IndexAt(double time) => Math.Max(0, Pictures.FindLastIndex(p => p.Time <= time + 0.0005));
+    public int At(double time) => Pictures[IndexAt(time)].Number;
 }
 
 /// <summary>A range of a video in the highlights.</summary>
@@ -33,9 +37,10 @@ internal sealed class Expected
     {
         foreach (var clip in clips)
         {
-            var (rate, beep) = (clip.From.Rate, clip.From.Beep);
+            var beep = clip.From.Beep;
             Cuts.Add(Length);
-            for (var n = clip.From.At(clip.Start); n / rate < clip.End - 0.004; n++) Pictures.Add((Length + Math.Max(0, n / rate - clip.Start), n));
+            foreach (var (time, number) in clip.From.Pictures.Skip(clip.From.IndexAt(clip.Start)).TakeWhile(p => p.Time < clip.End - 0.004))
+                Pictures.Add((Length + Math.Max(0, time - clip.Start), number));
             for (var b = Math.Ceiling(clip.Start / beep) * beep; b < clip.End; b += beep) Beeps.Add(Length + b - clip.Start);
             Length += clip.Length;
         }

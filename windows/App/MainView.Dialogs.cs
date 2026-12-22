@@ -43,15 +43,22 @@ public sealed partial class MainView
             }
             if (await editor.FinishAsync(TimeSpan.FromSeconds(editor.Securing ? 1 : 5))) return true;
             using var done = new CancellationTokenSource();
+            // A disk can be full, or the folder guarded against changes.
+            var list = editor.Unsaved && !editor.Securing;
             var question = new ContentDialog
             {
-                Title = "Still copying the footage for your clips",
+                Title = list ? "Your highlights list isn't saved yet" : "Still copying the footage for your clips",
                 Content = new StackPanel
                 {
                     Spacing = 16,
                     Children =
                     {
-                        new TextBlock { Text = "The app closes by itself when this is done. If you close it now, keep the original videos until you have opened it again.", TextWrapping = TextWrapping.Wrap },
+                        new TextBlock
+                        {
+                            TextWrapping = TextWrapping.Wrap,
+                            Text = list ? "The app keeps trying, and closes by itself once it worked. If you close it now, your latest changes are lost."
+                                : "The app closes by itself when this is done. If you close it now, keep the original videos until you have opened it again.",
+                        },
                         new ProgressBar { IsIndeterminate = true },
                     },
                 },
@@ -100,7 +107,8 @@ public sealed partial class MainView
     /// <summary>The video of a clip was moved or renamed.</summary>
     public async Task FindVideoAsync(Guid clip)
     {
-        if (await VideoPicker("Use this video", "find").PickSingleFileAsync() is { } file) await editor.RelinkAsync(clip, file.Path);
+        if (await VideoPicker("Use this video", "find").PickSingleFileAsync() is { } file)
+            await editor.RelinkAsync(clip, file.Path, async doubt => await AskAsync("Is this the right video?", doubt, "Use this video", "Cancel") == ContentDialogResult.Primary);
     }
 
     // MARK: Export

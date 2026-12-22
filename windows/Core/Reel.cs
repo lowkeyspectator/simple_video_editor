@@ -24,9 +24,15 @@ public sealed class Reel
     public bool Upright { get; }
     /// <summary>The longer side of the biggest picture that faces the way the finished video does.</summary>
     public int LongSide { get; }
-    /// <summary>The frame rate most of the footage already has, so it doesn't stutter.</summary>
+    /// <summary>The frame rate that goes evenly into most of the footage, so it doesn't stutter.</summary>
     public int Rate { get; }
+    /// <summary>Pictures a second in most of the footage. More than Rate when a camera or game recorded more than screens show.</summary>
+    public int Recorded { get; }
+    /// <summary>The footage's video format, when it is one that older devices and some apps can't play. With several, the one that fewest can.</summary>
+    public string? Rare { get; }
     public bool HasSound { get; }
+    /// <summary>Clips that can only keep their sound by being copied untouched, and the kind of it, which this PC can't play.</summary>
+    public IReadOnlyList<(string Title, string Kind)> Silent { get; }
     /// <summary>Roughly how big an untouched copy is.</summary>
     public long Bytes { get; }
     /// <summary>Bytes a second of the richest footage. Nothing is gained by going far beyond it.</summary>
@@ -43,10 +49,9 @@ public sealed class Reel
     {
         if (shots.Count == 0) throw EditorException.Empty();
         var missing = shots.Where(s => !places.ContainsKey(s.Id)).Select(s => s.Title).ToList();
-        if (missing.Count > 0) throw EditorException.Missing(missing);
+        if (missing.Count > 0) throw EditorException.Missing(missing, clips: true);
 
         var pieces = new List<Piece>(shots.Count);
-        var rates = new Dictionary<int, double>();
         var obstacles = new List<Obstacle>();
         double at = 0, upright = 0, bytes = 0;
         foreach (var shot in shots)
@@ -60,9 +65,6 @@ public sealed class Reel
             at += piece.Duration;
             bytes += source.Flow * piece.Length;
             upright += source.Upright ? piece.Length : -piece.Length;
-            var rate = (int)Math.Round(source.Frames.Rate);
-            rates[rate] = rates.GetValueOrDefault(rate) + piece.Length;
-
         }
         var first = pieces[0].Source.Movie;
         var heard = pieces.Select(p => p.Source.Movie).FirstOrDefault(m => m?.Sound is not null);
@@ -79,9 +81,26 @@ public sealed class Reel
         Bytes = (long)bytes;
         Obstacles = obstacles;
         HasSound = pieces.Exists(p => p.Source.HasSound);
+        Silent = [.. pieces.Where(p => p.Source.Unheard is not null && p.Shot.Loudness > 0).Select(p => (p.Shot.Title, p.Source.Unheard!))];
         Flow = pieces.Max(p => p.Source.Flow);
-        Rate = Math.Clamp(rates.MaxBy(r => r.Value).Key, 1, 60);
+        Rate = Math.Clamp(Most(Steady), 1, 60);
+        Recorded = Most(p => p.Source.Frames.Usual);
+        Rare = rare.LastOrDefault(r => pieces.Exists(p => p.Source.Movie?.Video is { } v && r.Codecs.Contains(v.Codec))).Kind;
         LongSide = pieces.Where(p => p.Source.Upright == Upright).Select(p => Math.Max(p.Source.Width, p.Source.Height)).Append(1920).Max();
+
+        int Most(Func<Piece, double> rate) => pieces.GroupBy(p => (int)Math.Round(rate(p))).MaxBy(g => g.Sum(p => p.Length))!.Key;
+    }
+
+    // From the one that most devices play to the one that fewest do.
+    private static readonly (string Kind, string[] Codecs)[] rare = [("HEVC", ["hvc1", "hev1", "dvh1", "dvhe"]), ("VP9", ["vp09"]), ("AV1", ["av01"])];
+
+    /// <summary>Few screens show more than 60 pictures a second. Leaving out the same number between any two keeps the rest even: 50 for 100, 48 for 144.</summary>
+    private static double Steady(Piece piece)
+    {
+        var rate = piece.Source.Frames.Usual;
+        if (rate <= 60.5) return rate;
+        var part = rate / Math.Ceiling(rate / 60.5);
+        return part >= 47.5 ? part : 60;
     }
 
     /// <summary>
@@ -103,11 +122,12 @@ public sealed class Reel
     /// </summary>
     public (int Count, int Seconds) Timing(ExportSettings settings)
     {
-        if (settings.Fps is { } chosen) return (chosen, 1);
-        double usual = 0;
-        foreach (var p in Pieces) if ((int)Math.Round(p.Source.Frames.Rate) == Rate) usual += p.Source.Frames.Rate * p.Length;
-        var length = Pieces.Where(p => (int)Math.Round(p.Source.Frames.Rate) == Rate).Sum(p => p.Length);
-        return length > 0 && Math.Abs(usual / length - Rate / 1.001) < Rate * 0.0002 ? (Rate * 1000, 1001) : (Rate, 1);
+        double usual = 0, length = 0;
+        foreach (var p in Pieces) if (Steady(p) is var rate && (int)Math.Round(rate) == Rate) { usual += rate * p.Length; length += p.Length; }
+        var slower = length > 0 && Math.Abs(usual / length - Rate / 1.001) < Rate * 0.0002;
+        // 24, 30 and 60 have such a slower twin, which goes evenly into the footage. 25 and 50 don't.
+        var count = RateFor(settings);
+        return slower && (count == Rate || count % 25 != 0) ? (count * 1000, 1001) : (count, 1);
     }
 
     /// <summary>For every frame of the finished video: the clip it comes from, and the time in that clip's file.</summary>

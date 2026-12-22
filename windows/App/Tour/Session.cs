@@ -18,8 +18,16 @@ internal sealed partial class Session : IDisposable
         Console.WriteLine($"{(good ? "ok      " : "FAILED  ")}{what}");
     }
 
+    /// <summary>Whether the app gets the rights it has for people, instead of those of an administrator.</summary>
+    public static bool Plainly;
+
     public static Process Launch(string exe, string home, params string[] arguments)
     {
+        if (Plainly)
+        {
+            Environment.SetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_HOME", home);
+            return Desktop.StartPlainly(exe, arguments);
+        }
         var start = new ProcessStartInfo(exe) { UseShellExecute = false };
         start.Environment["SIMPLE_VIDEO_EDITOR_HOME"] = home;
         foreach (var a in arguments) start.ArgumentList.Add(a);
@@ -116,8 +124,12 @@ internal sealed partial class Session : IDisposable
 
     public AutomationElement? Find(string name, ControlType? type = null, double seconds = 8) => See(e => (type is null || e.Current.ControlType == type) && Named(e, name), seconds);
 
-    public AutomationElement Get(string name, ControlType? type = null, double seconds = 8) =>
-        Find(name, type, seconds) ?? throw new($"There is no “{name}” ({type?.ProgrammaticName ?? "anything"}) on the screen. There is: {string.Join(", ", Names().Take(60))}");
+    public AutomationElement Get(string name, ControlType? type = null, double seconds = 8)
+    {
+        if (Find(name, type, seconds) is { } found) return found;
+        using (var picture = Desktop.Capture(Desktop.Whole)) picture.Save(Path.Combine(Out, "failed.png"));     // while the window is still there
+        throw new($"There is no “{name}” ({type?.ProgrammaticName ?? "anything"}) on the screen. There is: {string.Join(", ", Names().Take(60))}");
+    }
 
     public IEnumerable<string> Names() => Windows.SelectMany(w => w.FindAll(TreeScope.Subtree, Condition.TrueCondition).Cast<AutomationElement>())
         .Where(e => !e.Current.IsOffscreen && e.Current.Name.Length > 0).Select(e => $"{e.Current.LocalizedControlType} “{e.Current.Name}”").Distinct();

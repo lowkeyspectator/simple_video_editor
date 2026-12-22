@@ -15,6 +15,12 @@ public sealed class Movie
     public Track? Video { get; private set; }
     public Track? Sound { get; private set; }
     internal uint Timescale { get; private set; } = 1000;
+    /// <summary>False when most of the samples were left out.</summary>
+    internal bool Whole { get; private init; } = true;
+
+    /// <summary>The same without most of the samples. They take megabytes for a long video, and only joining needs them.</summary>
+    /// <param name="keys">When its key pictures are shown.</param>
+    internal Movie Light(double[] keys) => new() { Path = Path, Bytes = Bytes, Timescale = Timescale, Whole = false, Video = Video?.Light(keys), Sound = Sound?.Light([]) };
 
     /// <summary>How long the picture lasts, in seconds.</summary>
     public double Duration => Video?.Duration ?? 0;
@@ -26,7 +32,7 @@ public sealed class Movie
     public static Movie? TryRead(string path)
     {
         try { return Read(path); }
-        catch (Exception e) when (e is InvalidDataException or IndexOutOfRangeException or ArgumentException or OverflowException or EndOfStreamException) { return null; }
+        catch (Exception e) when (e is InvalidDataException or IndexOutOfRangeException or ArgumentException or OverflowException or OutOfMemoryException or EndOfStreamException) { return null; }
     }
 
     public static Movie Read(string path)
@@ -80,14 +86,14 @@ public sealed class Movie
             switch (type)
             {
                 case "mvhd": Timescale = Math.Max(1, Box.U32(d, start + (d[start] == 1 ? 20 : 12))); break;
-                case "trak": tracks.Add(Track.Parse(d, start, end)); break;
+                case "trak": tracks.Add(Track.Parse(d, start, end, Bytes)); break;
                 case "mvex":
                     foreach (var (t, s, _) in Box.In(d, start, end))
                         if (t == "trex") defaults[(int)Box.U32(d, s + 4)] = new(Box.U32(d, s + 8), Box.U32(d, s + 12), Box.U32(d, s + 16), Box.U32(d, s + 20));
                     break;
             }
         }
-        if (fragments.Count > 0) Fragment.Append(tracks, defaults, fragments);
+        if (fragments.Count > 0) Fragment.Append(tracks, defaults, fragments, Bytes);
         foreach (var t in tracks) t.Finish(Timescale);
         // The first one that is switched on, or simply the first.
         Video = Pick("vide");
@@ -112,7 +118,7 @@ public sealed class Track
     internal bool Enabled = true;
     internal byte[] Matrix = new byte[36];
     /// <summary>Sample entries exactly as stored: the codec and everything a decoder needs to start.</summary>
-    internal readonly List<byte[]> Entries = [];
+    internal List<byte[]> Entries { get; private init; } = [];
     private readonly List<(long Length, long Media)> edits = [];
 
     // Every picture or packet of sound, in the order it is stored.
@@ -129,12 +135,18 @@ public sealed class Track
     public int Count => Sizes.Length;
     internal Edit[] Timeline { get; private set; } = [];
 
+    /// <summary>
+    /// Uncompressed sound, as many cameras record it. It has a sample for every moment, a hundred and seventy million
+    /// in an hour, so here each piece that is stored together counts as one. It can't be joined untouched anyway.
+    /// </summary>
+    internal bool Loose { get; set; }
+
     /// <summary>The four letters that name the codec, such as avc1, hvc1 or mp4a.</summary>
     public string Codec => Entries.Count == 0 ? "" : Encoding.Latin1.GetString(Entries[0], 4, 4);
     public double Duration => Timeline.Length == 0 ? 0 : Timeline[^1].At + Timeline[^1].Length;
 
     /// <summary>Pictures a second, on average.</summary>
-    public double Rate => Count > 0 && Times[^1] > Times[0] ? Count * (double)Timescale / (Times[^1] - Times[0]) : 0;
+    public double Rate { get; private set; }
 
     /// <summary>Size as stored, before any rotation.</summary>
     public (int Width, int Height) Stored => Entries.Count == 0 || Entries[0].Length < 36 ? (0, 0) : (Box.U16(Entries[0], 32), Box.U16(Entries[0], 34));
@@ -188,6 +200,29 @@ public sealed class Track
             if (Keys[i]) { looked++; Cuts = Picture.RoleOf(Entries[Math.Min(EntryOf?[i] ?? 0, Entries.Count - 1)], file, Offsets[i], Sizes[i]) is Picture.Role.Fresh or Picture.Role.Unknown; }
     }
 
+    // When its key pictures are shown. Only set where most samples were left out.
+    private double[]? keyTimes;
+
+    /// <summary>
+    /// Everything about the track, but only its first samples: enough to compare their times with what Windows says,
+    /// and to get past what a trimmed video hides before its beginning.
+    /// </summary>
+    internal Track Light(double[] keys)
+    {
+        var n = Math.Min(Count, 400);
+        if (Count > 0 && Timeline is [var start, ..] && ShownAt(0) < start.Media)
+        {
+            var past = 0;
+            while (past < Count && !(IsKey(past) && ShownAt(past) > start.Media)) past++;
+            n = Math.Min(Count, Math.Max(n, past + 64));
+        }
+        return new()
+        {
+            Kind = Kind, Id = Id, Enabled = Enabled, Matrix = Matrix, Entries = Entries, Timescale = Timescale, Timeline = Timeline, Loose = Loose, Rate = Rate, Cuts = Cuts, keyTimes = keys,
+            Offsets = Offsets[..n], Sizes = Sizes[..n], Times = Times[..(n + 1)], Shifts = Shifts[..n], Keys = Keys?[..n], EntryOf = EntryOf?[..n],
+        };
+    }
+
     /// <summary>When sample i is shown, in the track's own units.</summary>
     internal long ShownAt(int i) => Times[i] + Shifts[i];
 
@@ -197,6 +232,7 @@ public sealed class Track
     /// </summary>
     private List<(double Time, int Sample)> Seen()
     {
+        if (keyTimes is not null) throw new InvalidOperationException("Most of the pictures were left out.");
         var seen = new List<(double, int)>(Count);
         var shown = new long[Count];
         var index = new int[Count];
@@ -224,9 +260,10 @@ public sealed class Track
         return ([.. seen.Select(s => s.Time)], [.. seen.Where(s => IsKey(s.Sample)).Select(s => s.Time)]);
     }
 
-    public double[] KeyTimes() => ShownTimes().Keys;
+    public double[] KeyTimes() => keyTimes ?? ShownTimes().Keys;
 
-    internal static Track Parse(byte[] d, int from, int to)
+    /// <param name="bytes">The size of the file.</param>
+    internal static Track Parse(byte[] d, int from, int to, long bytes)
     {
         var t = new Track();
         long[] chunks = [];
@@ -242,10 +279,10 @@ public sealed class Track
                     t.Matrix = d[(start + (wide ? 52 : 40))..(start + (wide ? 88 : 76))];
                     break;
                 case "edts":
-                    foreach (var (x, s, _) in Box.In(d, start, end))
+                    foreach (var (x, s, e) in Box.In(d, start, end))
                     {
                         if (x != "elst") continue;
-                        var n = (int)Box.U32(d, s + 4);
+                        var n = Box.Rows(d, s, e, 8, d[s] == 1 ? 20 : 12);
                         for (var i = 0; i < n; i++)
                             t.edits.Add(d[s] == 1 ? (Box.I64(d, s + 8 + 20 * i), Box.I64(d, s + 16 + 20 * i)) : (Box.U32(d, s + 8 + 12 * i), Box.I32(d, s + 12 + 12 * i)));
                     }
@@ -262,48 +299,51 @@ public sealed class Track
                     break;
             }
         }
-        t.Place(chunks, map);
+        t.Place(chunks, map, bytes);
         return t;
 
         void Table(int start, int end)
         {
             foreach (var (type, s, e) in Box.In(d, start, end))
             {
-                var n = e - s >= 8 ? (int)Box.U32(d, s + 4) : 0;
+                int Rows(int each) => Box.Rows(d, s, e, 8, each);
                 switch (type)
                 {
                     case "stsd":
                         foreach (var (_, a, b) in Box.In(d, s + 8, e)) t.Entries.Add(d[(a - 8)..b]);
                         break;
                     case "stsz":
-                        var same = (int)Box.U32(d, s + 4);
-                        t.Sizes = new int[Box.U32(d, s + 8)];
-                        if (same != 0) Array.Fill(t.Sizes, same);
-                        else for (var i = 0; i < t.Sizes.Length; i++) t.Sizes[i] = (int)Box.U32(d, s + 12 + 4 * i);
+                        if (Box.U32(d, s + 4) is > 0 and var same) { t.Alike = (same, Box.U32(d, s + 8)); break; }
+                        t.Sizes = new int[Box.Rows(d, s, e, 12, 4)];
+                        for (var i = 0; i < t.Sizes.Length; i++) t.Sizes[i] = (int)Box.U32(d, s + 12 + 4 * i);
                         break;
                     case "stz2":
                         int bits = d[s + 7];
-                        t.Sizes = new int[Box.U32(d, s + 8)];
+                        t.Sizes = new int[Math.Min(Box.U32(d, s + 8), 2 * (e - s))];
                         for (var i = 0; i < t.Sizes.Length; i++)
                             t.Sizes[i] = bits == 16 ? Box.U16(d, s + 12 + 2 * i) : bits == 8 ? d[s + 12 + i] : (d[s + 12 + i / 2] >> (i % 2 == 0 ? 4 : 0)) & 15;
                         break;
                     case "stco":
-                        chunks = new long[n];
-                        for (var i = 0; i < n; i++) chunks[i] = Box.U32(d, s + 8 + 4 * i);
+                        chunks = new long[Rows(4)];
+                        for (var i = 0; i < chunks.Length; i++) chunks[i] = Box.U32(d, s + 8 + 4 * i);
                         break;
                     case "co64":
-                        chunks = new long[n];
-                        for (var i = 0; i < n; i++) chunks[i] = Box.I64(d, s + 8 + 8 * i);
+                        chunks = new long[Rows(8)];
+                        for (var i = 0; i < chunks.Length; i++) chunks[i] = Box.I64(d, s + 8 + 8 * i);
                         break;
                     case "stsc":
-                        map = new (uint, uint, uint)[n];
-                        for (var i = 0; i < n; i++) map[i] = (Box.U32(d, s + 8 + 12 * i), Box.U32(d, s + 12 + 12 * i), Box.U32(d, s + 16 + 12 * i));
+                        map = new (uint, uint, uint)[Rows(12)];
+                        for (var i = 0; i < map.Length; i++)
+                        {
+                            map[i] = (Box.U32(d, s + 8 + 12 * i), Box.U32(d, s + 12 + 12 * i), Box.U32(d, s + 16 + 12 * i));
+                            if (i > 0 && map[i].First < map[i - 1].First) throw Box.Damaged();
+                        }
                         break;
-                    case "stts": t.Durations = Runs(s, n); break;
-                    case "ctts": t.Delays = Runs(s, n); break;
+                    case "stts": t.Durations = Runs(s, Rows(8)); break;
+                    case "ctts": t.Delays = Runs(s, Rows(8)); break;
                     case "stss":
-                        t.KeyList = new int[n];
-                        for (var i = 0; i < n; i++) t.KeyList[i] = (int)Box.U32(d, s + 8 + 4 * i) - 1;
+                        t.KeyList = new int[Rows(4)];
+                        for (var i = 0; i < t.KeyList.Length; i++) t.KeyList[i] = (int)Box.U32(d, s + 8 + 4 * i) - 1;
                         break;
                 }
             }
@@ -320,25 +360,30 @@ public sealed class Track
     // Only needed while reading.
     private (int Count, int Value)[] Durations = [], Delays = [];
     private int[]? KeyList;
+    // The size and number of the samples, where all have the same size.
+    private (uint Size, uint Count) Alike;
 
     /// <summary>Turns the file's compact tables into one entry for each sample.</summary>
-    private void Place(long[] chunks, (uint First, uint Count, uint Entry)[] map)
+    private void Place(long[] chunks, (uint First, uint Count, uint Entry)[] map, long bytes)
     {
+        if (Kind == "soun" && Alike.Size > 0 && Durations.Length > 0 && Array.TrueForAll(Durations, d => d.Value == 1)) { PlaceLoose(chunks, map); return; }
+        if (Alike.Size > 0)
+        {
+            Sizes = new int[Math.Min(Alike.Count, bytes / Alike.Size)];     // more wouldn't fit into the file
+            Array.Fill(Sizes, (int)Alike.Size);
+        }
         var n = Sizes.Length;
         Offsets = new long[n];
         var sample = 0;
-        for (var m = 0; m < map.Length && sample < n; m++)
+        foreach (var (chunk, count, entry) in Filled(chunks.Length, map))
         {
-            var last = m + 1 < map.Length ? Math.Min(map[m + 1].First - 1, chunks.Length) : chunks.Length;
-            for (long c = map[m].First - 1; c < last && sample < n; c++)
+            if (sample == n) break;
+            var at = chunks[chunk];
+            for (var i = 0; i < count && sample < n; i++, sample++)
             {
-                var at = chunks[c];
-                for (var i = 0; i < map[m].Count && sample < n; i++, sample++)
-                {
-                    Offsets[sample] = at;
-                    at += Sizes[sample];
-                    if (map[m].Entry > 1) (EntryOf ??= new byte[n])[sample] = (byte)(map[m].Entry - 1);
-                }
+                Offsets[sample] = at;
+                at += Sizes[sample];
+                if (entry > 1) (EntryOf ??= new byte[n])[sample] = (byte)(entry - 1);
             }
         }
         // A damaged index can promise more samples than it places.
@@ -367,6 +412,33 @@ public sealed class Track
         KeyList = null;
     }
 
+    private void PlaceLoose(long[] chunks, (uint First, uint Count, uint Entry)[] map)
+    {
+        Loose = true;
+        (Offsets, Sizes, Times, Shifts) = (chunks, new int[chunks.Length], new long[chunks.Length + 1], new int[chunks.Length]);
+        long left = Alike.Count, time = 0;
+        foreach (var (chunk, most, _) in Filled(chunks.Length, map))
+        {
+            var count = Math.Min(left, most);
+            Sizes[chunk] = (int)Math.Min(int.MaxValue, count * Alike.Size);
+            Times[chunk] = time;
+            time += count;
+            left -= count;
+        }
+        Times[^1] = time;
+        Durations = Delays = [];
+    }
+
+    /// <summary>Every chunk in turn, with how many samples it holds and which entry they use.</summary>
+    private static IEnumerable<(int Chunk, uint Count, uint Entry)> Filled(int chunks, (uint First, uint Count, uint Entry)[] map)
+    {
+        for (var m = 0; m < map.Length; m++)
+        {
+            var last = m + 1 < map.Length ? Math.Min(map[m + 1].First - 1, chunks) : chunks;
+            for (long c = map[m].First - 1; c < last; c++) yield return ((int)c, map[m].Count, map[m].Entry);
+        }
+    }
+
     /// <summary>Adds the samples of a fragmented file, such as a recording that was cut short.</summary>
     internal void Append(List<long> offsets, List<int> sizes, List<long> times, List<int> shifts, List<bool> keys, long end)
     {
@@ -384,6 +456,7 @@ public sealed class Track
     internal void Finish(uint movieScale)
     {
         if (Count == 0) return;
+        Rate = Times[^1] > Times[0] ? Count * (double)Timescale / (Times[^1] - Times[0]) : 0;
         long first = long.MaxValue, final = long.MinValue, last = 0;
         for (var i = 0; i < Count; i++)
         {
@@ -417,7 +490,7 @@ internal static class Fragment
 {
     internal readonly record struct Defaults(uint Entry, uint Duration, uint Size, uint Flags);
 
-    internal static void Append(List<Track> tracks, Dictionary<int, Defaults> defaults, List<(long At, byte[] Data)> fragments)
+    internal static void Append(List<Track> tracks, Dictionary<int, Defaults> defaults, List<(long At, byte[] Data)> fragments, long bytes)
     {
         var added = tracks.ToDictionary(t => t.Id, t => (Offsets: new List<long>(), Sizes: new List<int>(), Times: new List<long>(), Shifts: new List<int>(), Keys: new List<bool>(), End: t.Times[^1]));
         foreach (var (at, d) in fragments)
@@ -430,7 +503,7 @@ internal static class Fragment
                 var id = 0;
                 long origin = follow, time = -1;
                 var standard = default(Defaults);
-                foreach (var (x, s, _) in Box.In(d, start, end))
+                foreach (var (x, s, e) in Box.In(d, start, end))
                 {
                     if (x == "tfhd")
                     {
@@ -455,9 +528,19 @@ internal static class Fragment
                         uint? firstFlags = null;
                         if ((flags & 0x4) != 0) { firstFlags = Box.U32(d, p); p += 4; }
                         if (time < 0) time = to.End;
+                        // A row for each sample, with as many numbers as the flags say. Without any, all samples are alike.
+                        var each = 4 * System.Numerics.BitOperations.PopCount(flags & 0xF00);
+                        var alike = standard;
+                        if (n < 0 || (each > 0 ? p + (long)n * each > e : n * (long)Math.Max(1, alike.Size) > bytes)) throw Box.Damaged();
+                        if (each == 0 && n > 0 && alike.Duration == 1 && tracks.Find(t => t.Id == id) is { Kind: "soun" } sound)
+                        {
+                            sound.Loose = true;
+                            alike = alike with { Duration = (uint)n, Size = (uint)Math.Min(int.MaxValue, n * (long)alike.Size) };
+                            n = 1;
+                        }
                         for (var i = 0; i < n; i++)
                         {
-                            uint duration = standard.Duration, size = standard.Size, f = i == 0 && firstFlags is { } first ? first : standard.Flags;
+                            uint duration = alike.Duration, size = alike.Size, f = i == 0 && firstFlags is { } first ? first : alike.Flags;
                             var shift = 0;
                             if ((flags & 0x100) != 0) { duration = Box.U32(d, p); p += 4; }
                             if ((flags & 0x200) != 0) { size = Box.U32(d, p); p += 4; }
@@ -493,6 +576,16 @@ internal static class Box
     internal static uint U32(byte[] d, int at) => BinaryPrimitives.ReadUInt32BigEndian(d.AsSpan(at));
     internal static int I32(byte[] d, int at) => BinaryPrimitives.ReadInt32BigEndian(d.AsSpan(at));
     internal static long I64(byte[] d, int at) => BinaryPrimitives.ReadInt64BigEndian(d.AsSpan(at));
+
+    internal static InvalidDataException Damaged() => new("The video's index is damaged.");
+
+    /// <summary>How many rows a table says it has, checked, because a damaged one can claim billions.</summary>
+    /// <param name="head">Where the rows begin. The number of them comes right before.</param>
+    internal static int Rows(byte[] d, int start, int end, int head, int each)
+    {
+        var n = U32(d, start + head - 4);
+        return start + head + (long)n * each <= end ? (int)n : throw Damaged();
+    }
 
     /// <summary>The boxes between two places, each with where its content starts and ends.</summary>
     internal static IEnumerable<(string Type, int Start, int End)> In(byte[] d, int from, int to)

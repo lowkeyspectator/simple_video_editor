@@ -89,7 +89,9 @@ public sealed class ExportChoice : Observable
     public bool Converts => Height != 0;
     public bool HasShape => Shape != Shape.Automatic;
     public IEnumerable<int> Heights => ExportSettings.Heights.Where(h => h <= Math.Max(1080, reel.ShortSide));
+    /// <summary>The frame rate it has unless another one is chosen, and what to call that choice.</summary>
     public int Usual => reel.Rate;
+    public string UsualName => reel.Recorded == Usual ? $"Same as footage ({Usual})" : $"Best for this footage ({Usual})";
 
     public ExportSettings Settings => Height == 0 ? ExportSettings.Original : new()
     {
@@ -125,9 +127,19 @@ public sealed class ExportChoice : Observable
                     ? $"Original isn't available because “{title}” has {why}."
                     : $"Original isn't available because “{title}” has {why}, and {more} more {(more == 1 ? "clip doesn't" : "clips don't")} match either.");
             }
-            if (Height == 0) lines.Add("Fastest. Copies your picture and sound as they are, and only makes a few pictures next to each cut again. Some phones and apps may not play it.");
-            else if (Fps > Usual) lines.Add($"Your footage is {Usual} fps, so {Fps} fps repeats frames and won't look smoother.");
-            if (Height != 0 && Smaller && CanBeSmaller) lines.Add("Uses HEVC, which older devices and some apps can't play.");
+            if (Height == 0)
+            {
+                lines.Add("Fastest. Copies your picture and sound as they are, and only makes a few pictures next to each cut again.");
+                if (reel.Rare is { } kind) lines.Add($"It stays {kind} like your footage, which older devices and some apps can't play.");
+                return string.Join(" ", lines);
+            }
+            if (Fps > reel.Recorded) lines.Add($"Your footage is {reel.Recorded} fps, so {Fps} fps repeats frames and won't look smoother.");
+            if (Smaller && CanBeSmaller) lines.Add("Uses HEVC, which older devices and some apps can't play.");
+            if (reel.Silent.Count > 0)
+            {
+                var who = reel.Silent.Count == 1 ? $"“{reel.Silent[0].Title}”" : $"{reel.Silent.Count} clips";
+                lines.Add($"{who} will have no sound, because this PC can't play {string.Join(" or ", reel.Silent.Select(s => s.Kind).Distinct())}.{(AllowsOriginal ? " Original keeps it." : "")}");
+            }
             return string.Join(" ", lines);
         }
     }

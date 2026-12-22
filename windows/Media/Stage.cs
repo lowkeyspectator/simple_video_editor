@@ -16,8 +16,10 @@ internal sealed unsafe class Stage(Gpu gpu) : IDisposable
     private int turn;
 
     public Gpu Gpu => gpu;
-    /// <summary>In real pixels, and how many of them make one of XAML's.</summary>
+    /// <summary>Of the element that shows it, in real pixels, and how many of them make one of XAML's.</summary>
     public (int Width, int Height, double Scale) Size { get; private set; }
+    /// <summary>Of what is painted. Windows stretches that to the size of the element.</summary>
+    public (int Width, int Height) Drawn { get; private set; }
     public nint Chain => chain is null ? 0 : (nint)chain.Ptr;
     /// <summary>What was painted last. Null when everything is black.</summary>
     public Decoded? Picture { get; private set; }
@@ -30,26 +32,45 @@ internal sealed unsafe class Stage(Gpu gpu) : IDisposable
     /// <summary>Takes on another size, with the same picture. The first one makes the chain.</summary>
     public void Fit((int Width, int Height, double Scale) size)
     {
-        canvas?.Dispose();
-        canvas = null;
-        if (chain is null) chain = Make(size.Width, size.Height);
-        else if ((size.Width, size.Height) != (Size.Width, Size.Height))
-        {
-            // Windows only lets go of the old images once nothing waits to be drawn into them.
-            gpu.Flush();
-            chain.Ptr->ResizeBuffers(0, (uint)size.Width, (uint)size.Height, DXGI_FORMAT.DXGI_FORMAT_UNKNOWN, 0);
-        }
-        using (var back = Back()) canvas = Canvas.Over(gpu, back, size.Width, size.Height);
-        // XAML stretches everything by the scale of the screen, but these are real pixels already. Some versions of Windows
-        // don't admit to the interface that introduced this, only to the one after it.
-        using (var three = chain.As<IDXGISwapChain3>())
-        {
-            var shrink = new DXGI_MATRIX_3X2_F { _11 = (float)(1 / size.Scale), _22 = (float)(1 / size.Scale) };
-            if (three is not null) three.Ptr->SetMatrixTransform(&shrink);
-        }
         Size = size;
+        Stretch();
         if (Picture is null) Black(); else Paint(Picture);
         Present();
+    }
+
+    /// <summary>
+    /// Makes the images as large as the element. A graphics chip enlarges pictures better than Windows does. But without
+    /// one, that takes the processor several times longer than everything else together. So there the images only get as
+    /// large as the video needs, and Windows stretches them while it draws the window.
+    /// </summary>
+    private void Stretch()
+    {
+        var (width, height) = (Size.Width, Size.Height);
+        if (!gpu.Real && Video is not null)
+        {
+            var part = Math.Min(1, Video.Width / Reel.Place(Video, (width, height), fill: false).Width);
+            (width, height) = (Math.Max(1, (int)Math.Round(width * part)), Math.Max(1, (int)Math.Round(height * part)));
+        }
+        if (Drawn != (width, height))
+        {
+            canvas?.Dispose();
+            canvas = null;
+            if (chain is null) chain = Make(width, height);
+            else
+            {
+                // Windows only lets go of the old images once nothing waits to be drawn into them.
+                gpu.Flush();
+                chain.Ptr->ResizeBuffers(0, (uint)width, (uint)height, DXGI_FORMAT.DXGI_FORMAT_UNKNOWN, 0);
+            }
+            using var back = Back();
+            canvas = Canvas.Over(gpu, back, width, height);
+            Drawn = (width, height);
+        }
+        // XAML counts in its own pixels, but these are real ones. Some versions of Windows don't admit to the interface that
+        // introduced this, only to the one after it. It counts from the next picture on.
+        using var three = chain!.As<IDXGISwapChain3>();
+        var stretch = new DXGI_MATRIX_3X2_F { _11 = (float)(Size.Width / Size.Scale / width), _22 = (float)(Size.Height / Size.Scale / height) };
+        if (three is not null) three.Ptr->SetMatrixTransform(&stretch);
     }
 
     private Com<IDXGISwapChain1> Make(int width, int height)
@@ -89,13 +110,15 @@ internal sealed unsafe class Stage(Gpu gpu) : IDisposable
         // Until somebody says how big it should be, there is nothing to paint on.
         if (canvas is null) return;
         Picture = null;
+        var alike = (video.Width, video.Height) == (Video?.Width, Video?.Height);
         (this.turn, Video, Time) = (turn, video, time);
+        if (!alike) Stretch();
         Paint(picture);
         Picture = picture;
     }
 
     // The painter keeps what it painted last, so it can do that again after the picture itself was let go.
-    private void Paint(Decoded picture) => painter.Paint(picture, turn, Reel.Place(Video!, (Size.Width, Size.Height), fill: false), canvas!);
+    private void Paint(Decoded picture) => painter.Paint(picture, turn, Reel.Place(Video!, Drawn, fill: false), canvas!);
 
     public void Clear()
     {
@@ -140,11 +163,12 @@ internal sealed unsafe class Stage(Gpu gpu) : IDisposable
 internal sealed unsafe class Beat
 {
     private long last;
+    private int waits;
 
     /// <summary>From one to the next, in ticks of the Stopwatch.</summary>
     public long Length { get; private set; } = Stopwatch.Frequency / 60;
 
-    /// <summary>Asks again how often the screen refreshes. Windows get moved from one screen to another.</summary>
+    /// <summary>Asks again how often the screen refreshes.</summary>
     public void Look()
     {
         var info = new DWM_TIMING_INFO { cbSize = (uint)sizeof(DWM_TIMING_INFO) };
@@ -158,6 +182,9 @@ internal sealed unsafe class Beat
     {
         // Without a screen, or while it is off, Windows may not wait at all.
         if (PInvoke.DwmFlush().Failed || Stopwatch.GetElapsedTime(last).TotalMilliseconds < 1.5) Thread.Sleep(4);
-        return last = Stopwatch.GetTimestamp();
+        last = Stopwatch.GetTimestamp();
+        // The window may move to another screen, and some screens refresh less often to save power.
+        if (++waits % 64 == 0) Look();
+        return last;
     }
 }

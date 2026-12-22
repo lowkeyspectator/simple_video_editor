@@ -57,7 +57,8 @@ public sealed partial record ClipName
             name = name.Remove(id.Index, id.Length);
         }
         if (QualityPart().Match(name) is { Success: true } quality) name = name.Remove(quality.Index, quality.Length);
-        Title = name.Trim();
+        // Some files are named by nothing but an ID.
+        Title = name.Trim() is { Length: > 0 } title ? title : Path.GetFileNameWithoutExtension(path);
     }
 
     private static double Seconds(string text)

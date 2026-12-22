@@ -8,16 +8,33 @@ public sealed partial class MainView
 {
     private void KeyPressed(object sender, KeyRoutedEventArgs e)
     {
-        if (dialogs.Any || Typing) return;
+        if (dialogs.Any || MenuOpen) return;
         bool ctrl = Native.Down(VirtualKey.Control), shift = Native.Down(VirtualKey.Shift), alt = Native.Down(VirtualKey.Menu);
         var again = e.KeyStatus.WasKeyDown;
         if (e.Key == VirtualKey.Tab) cinema?.KeyboardUsed();
         if (ctrl && alt) return;        // how some keyboards type a bracket
+        if (Typing)
+        {
+            if (e.Key == VirtualKey.Escape) { SearchBox.Text = ""; Focus(FocusState.Programmatic); e.Handled = true; return; }
+            // The rest belongs to the text.
+            if (ctrl ? e.Key is not (VirtualKey.E or VirtualKey.O) : e.Key is not (VirtualKey.F1 or VirtualKey.F5 or VirtualKey.F11)) return;
+        }
         e.Handled = ctrl ? Combined(e.Key, shift, again) : alt ? WithAlt(e.Key) : Plain(e.Key, shift, again);
     }
 
     private static bool OnMedia(Showing s) => s.Screen != Screen.Library;
     private bool Typing => FocusManager.GetFocusedElement(XamlRoot) is TextBox;
+    /// <summary>A menu needs its keys itself, though they come by here first.</summary>
+    private bool MenuOpen => VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Any(p => p.Child is MenuFlyoutPresenter);
+
+    /// <summary>A finger can leave the focus on something that has gone, and then no key would arrive here.</summary>
+    private void KeepFocus()
+    {
+        if (dialogs.Any || MenuOpen || FocusManager.GetFocusedElement(XamlRoot) is UIElement at && at.XamlRoot is not null && MainWindow.Shown(at)) return;
+        TakeFocus();
+    }
+
+    private void TakeFocus() => (cinema is { Active: true } ? cinema : (Control)this).Focus(FocusState.Programmatic);
 
     /// <summary>A control the person went to with the keyboard keeps the keys it needs itself.</summary>
     private bool Kept(VirtualKey key)
@@ -88,7 +105,7 @@ public sealed partial class MainView
     /// <summary>Letters and signs, wherever they are on the person's keyboard.</summary>
     private void LetterTyped(UIElement sender, CharacterReceivedRoutedEventArgs e)
     {
-        if (dialogs.Any || Typing || Native.Down(VirtualKey.Control) && !Native.Down(VirtualKey.Menu)) return;
+        if (dialogs.Any || MenuOpen || Typing || Native.Down(VirtualKey.Control) && !Native.Down(VirtualKey.Menu)) return;
         var letter = char.ToLowerInvariant(e.Character);
         if (letter == 'e') { editor.PlayEnding(); e.Handled = true; return; }
         if (!OnMedia(editor.Showing)) return;

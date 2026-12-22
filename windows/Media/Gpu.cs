@@ -14,8 +14,8 @@ internal sealed unsafe class Gpu : IDisposable
     public Com<ID3D11DeviceContext> Context { get; }
     /// <summary>Lets Windows decode and compress video on the chip. Null when it can't do that.</summary>
     public Com<IMFDXGIDeviceManager>? Manager { get; }
-    /// <summary>False for Windows' stand-in, which leaves the work to the processor.</summary>
-    public bool Real { get; }
+    /// <summary>False for Windows' stand-in, which leaves the work to the processor. Tests can claim otherwise.</summary>
+    public bool Real { get; init; }
 
     private readonly Com<ID3D11Multithread> gate;
 

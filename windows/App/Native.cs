@@ -31,6 +31,23 @@ internal static partial class Native
     /// <summary>A cloaked window is there in every way, only nobody can see it.</summary>
     public static void Cloak(nint window, bool on) => DwmSetWindowAttribute(window, 13, on ? 1 : 0, sizeof(int));
 
+    [LibraryImport("comctl32")] [return: MarshalAs(UnmanagedType.Bool)]
+    private static unsafe partial bool SetWindowSubclass(nint window, delegate* unmanaged<nint, uint, nint, nint, nuint, nuint, nint> run, nuint id, nuint data);
+    [LibraryImport("comctl32")] private static partial nint DefSubclassProc(nint window, uint message, nint w, nint l);
+
+    private static bool frameless;
+    /// <summary>Right before the window fills the screen, or stops doing so. Windows would keep a dark line on three sides, where a normal window has its frame.</summary>
+    public static unsafe void Frameless(nint window, bool on)
+    {
+        frameless = on;
+        SetWindowSubclass(window, &Answer, 1, 0);       // more than once is the same as once
+        DwmSetWindowAttribute(window, 34, on ? -2 : -1, sizeof(int));
+    }
+
+    [UnmanagedCallersOnly]
+    private static nint Answer(nint window, uint message, nint w, nint l, nuint id, nuint data) =>
+        message == 0x83 && w != 0 && frameless ? 0 : DefSubclassProc(window, message, w, l);        // WM_NCCALCSIZE: how much of it is frame
+
     private static bool hidden;
     /// <summary>Hides the pointer over our own window while a video plays undisturbed.</summary>
     public static void HidePointer(bool hide)

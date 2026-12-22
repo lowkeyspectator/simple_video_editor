@@ -24,6 +24,7 @@ public sealed partial class VideoCard : Button
         Heading.Style = (Style)Application.Current.Resources[hero ? "TitleLargeTextBlockStyle" : "BodyStrongTextBlockStyle"];
         Details.Style = (Style)Application.Current.Resources[hero ? "BodyTextBlockStyle" : "CaptionTextBlockStyle"];
         if (hero) CornerRadius = new(12);
+        Art.Big = hero;
         Heading.IsTextTrimmedChanged += (_, _) => Explain();
     }
 

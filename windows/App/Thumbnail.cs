@@ -23,6 +23,9 @@ public sealed partial class Thumbnail : Grid
         Motion.Grow(face, 0.22);
     }
 
+    /// <summary>For a picture that takes up most of the window.</summary>
+    public bool Big { set => missing.FontSize = value ? 56 : 20; }
+
     /// <summary>The picture itself, once it is there.</summary>
     public ImageSource? Source => (face.Fill as ImageBrush)?.ImageSource;
 

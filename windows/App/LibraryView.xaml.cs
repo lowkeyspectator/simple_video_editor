@@ -17,7 +17,6 @@ public sealed partial class LibraryView : UserControl
     {
         InitializeComponent();
         HeroPlace.Child = hero;
-        Motion.Appear(this, scale: 1.03f);
         editor.PropertyChanged += Changed;
         Fill();
     }

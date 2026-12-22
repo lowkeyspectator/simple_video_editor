@@ -18,6 +18,10 @@ public sealed class Engine : IMedia, IDisposable
     public Task<MediaInfo> OpenAsync(string file, CancellationToken cancel = default) => Task.Run(() => MediaInfo.From(Movie.Read(file)) ?? throw EditorException.NoVideo(Path.GetFileName(file)));
     public async Task<IReadOnlyList<double>> MomentsAsync(string file, CancellationToken cancel = default) { await Task.Delay(1500, cancel); return [18, 47, 80]; }
 
+    public Task<float[][]?> LevelsAsync(string file, int first, int blocks, CancellationToken cancel = default) =>
+        Task.FromResult<float[][]?>([.. Enumerable.Range(first, blocks).Select(b => Enumerable.Range(0, Levels.Count).Select(i => Loud(b * Levels.Seconds + i / (double)Levels.Rate)).ToArray())]);
+    private static float Loud(double t) => (float)Math.Min(1, 0.03 + 0.09 * Math.Abs(Math.Sin(t * 11) * Math.Sin(t * 1.3)) + new[] { 18, 47, 80 }.Sum(c => 0.7 * Math.Exp(-Math.Pow(t - c - 1.2, 2) / 1.5) * (0.7 + 0.3 * Math.Sin(t * 37))));
+
     public async Task ExportAsync(Reel reel, ExportSettings settings, string destination, IProgress<double>? progress = null, CancellationToken cancel = default)
     {
         for (var i = 0; i <= 40; i++) { progress?.Report(i / 40.0); await Task.Delay(100, cancel); }

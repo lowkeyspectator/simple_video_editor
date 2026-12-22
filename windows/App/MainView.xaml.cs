@@ -27,18 +27,30 @@ public sealed partial class MainView : UserControl
         Stage.Visibility = Visibility.Collapsed;
         // Also when a button under the pointer handles the press itself.
         Root.AddHandler(PointerPressedEvent, new PointerEventHandler(Pressed), handledEventsToo: true);
+        foreach (var end in (RoutedEvent[])[PointerReleasedEvent, PointerCanceledEvent, PointerCaptureLostEvent])
+            Root.AddHandler(end, new PointerEventHandler((_, _) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, KeepFocus)), handledEventsToo: true);
         editor.PropertyChanged += Changed;
         Library.Filled += () => filled.TrySetResult();
         Look.Desktop.TextScaleFactorChanged += (_, _) => DispatcherQueue.TryEnqueue(Fit);
         SizeChanged += (_, _) => Fit();
         LibraryCommands.SizeChanged += (_, _) => Fit();
         AppName.SizeChanged += (_, _) => Fit();
-        Loaded += (_, _) => { Fit(); Focus(FocusState.Programmatic); };
+        Loaded += (_, _) =>
+        {
+            XamlRoot.Changed += (_, _) => Fit();        // the window went to a screen with another scale
+            Fit();
+            Focus(FocusState.Programmatic);
+        };
     }
 
     private readonly TaskCompletionSource filled = new();
     /// <summary>Done once there is something to see.</summary>
     public Task Filled => filled.Task;
+
+    protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new AreaPeer(this);
+
+    /// <summary>The window has an animation of its own when it opens. Ours only begin after that.</summary>
+    public void Appeared() => Motion.Appear(Library, scale: 1.03f);
 
     public void TitleBarMoved(Windows.Foundation.Point point) => cinema?.Moved(point);
 
@@ -124,7 +136,7 @@ public sealed partial class MainView : UserControl
             if (Browsing == value) return;
             Clips.RequestedTheme = editor.Showing.Screen == Screen.Library ? ElementTheme.Default : ElementTheme.Dark;
             Clips.Visibility = Beside.Visibility = Look.When(value);
-            if (value) Clips.Arrive(); else (cinema is { Active: true } ? cinema : (Control)this).Focus(FocusState.Programmatic);
+            if (value) Clips.Arrive(); else TakeFocus();
             cinema?.Update();
         }
     }
@@ -184,6 +196,7 @@ public sealed partial class MainView : UserControl
     {
         var width = ActualWidth;
         var right = window.ButtonsWidth;
+        Bar.Height = Drag.Height = window.ButtonsHeight;
         // Bigger text needs a wider window for the same words.
         var roomy = width / Look.TextScale;
         LibraryCommands.Margin = new(0, 0, right + 8, 0);
@@ -193,6 +206,7 @@ public sealed partial class MainView : UserControl
         double from = AppName.ActualWidth + 60, to = width - right - LibraryCommands.ActualWidth - 20;
         SearchBox.Width = Math.Clamp(to - from, 120, 360);
         SearchBox.Margin = new(Math.Clamp((width - SearchBox.Width) / 2, from, Math.Max(from, to - SearchBox.Width)), 0, 0, 0);
+        Clips.Width = Math.Min(340 * (1 + (Look.TextScale - 1) / 2), Math.Max(280, width - 24));
         cinema?.Fit(width, right);
     }
 

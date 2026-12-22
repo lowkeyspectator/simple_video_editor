@@ -98,14 +98,13 @@ DwmFlush
 DwmGetCompositionTimingInfo
 IMMDeviceEnumerator
 IMMDevice
-IMMDeviceCollection
 IAudioClient
 IAudioRenderClient
 IAudioClock
-IAudioStreamVolume
 WAVEFORMATEXTENSIBLE
-AUDCLNT_STREAMFLAGS_*
-AUDCLNT_E_*
+AUDCLNT_STREAMFLAGS_EVENTCALLBACK
+AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
+AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY
 CoCreateInstance
 AvSetMmThreadCharacteristics
 AvRevertMmThreadCharacteristics

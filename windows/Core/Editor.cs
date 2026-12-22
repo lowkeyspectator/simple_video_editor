@@ -1,3 +1,5 @@
+using SimpleVideoEditor.Mp4;
+
 namespace SimpleVideoEditor;
 
 /// <summary>A video in the library.</summary>
@@ -62,22 +64,36 @@ public sealed partial class Editor : Observable, IDisposable
     public Editor(Store store, Settings settings, IMedia media, IPlayer player)
     {
         (this.store, this.settings, this.media, this.player) = (store, settings, media, player);
+        Waveform = new(media);
         player.Changed += PlayerChanged;
-        player.Failed += e => Fail(e);
+        player.Failed += e =>
+        {
+            stuck = true;
+            Fail(e);
+        };
         var saved = settings.Current;
         Jump = Array.IndexOf(Jumps, saved.Jump) >= 0 ? saved.Jump : 0.25;
         Quick = Array.IndexOf(QuickLengths, saved.Quick) >= 0 ? saved.Quick : 8;
         folder = saved.Folder ?? StartingFolder();
     }
 
+    /// <summary>The open video's sound, for the trim strip.</summary>
+    public Waveform Waveform { get; }
+
+    private bool started, closed;
+    private Task tidying = Task.CompletedTask;
+
     /// <summary>Opens the saved list and looks through the video folder.</summary>
     public void Start()
     {
+        started = true;
         var (list, problem) = store.Load();
         if (problem is not null) Problem = new(problem);
         foreach (var s in list) if (s.Copy is { } copy) made[s.Id] = [copy];
+        // New copies wait for this, so that none of them is taken for one that nobody needs any more.
+        tidying = Task.Run(() => store.Tidy(list));
         Shots = list;
-        _ = Task.Run(() => store.Tidy(list));
+        if (problem is not null && list.Count > 0) Save();      // they come from the backup
         Refresh();
         if (list.Count == 0) _ = SuggestAsync();
     }
@@ -91,9 +107,13 @@ public sealed partial class Editor : Observable, IDisposable
 
     public void Dispose()
     {
+        closed = true;
         watcher?.Dispose();
         loading?.Cancel();
+        moments?.Cancel();
         exporting?.Cancel();
+        waiting.Clear();
+        copying?.Cancel.Cancel();
         player.Close();
     }
 
@@ -101,16 +121,28 @@ public sealed partial class Editor : Observable, IDisposable
 
     public Problem? Problem { get; private set => Set(ref field, value); }
 
+    // What is on screen couldn't be opened, or stopped working for good.
+    private bool stuck;
+
     /// <summary>The person has read about the problem. Leaves a screen that has nothing to show.</summary>
     public void Dismiss()
     {
         Problem = null;
-        if (Duration > 0 || Showing.Screen == Screen.Library) return;
+        if (!stuck || Showing.Screen == Screen.Library) return;
         if (IsLibraryVideo) GoHome(); else Close();
     }
     public Toast? Toast { get; private set => Set(ref field, value); }
 
     private void Fail(Exception e) => Problem = Problem.From(e);
+
+    /// <summary>Why a file couldn't be written, and what may help. Windows can guard folders such as Videos, and then says "no" or that the new file wasn't found.</summary>
+    internal static string Why(Exception e)
+    {
+        for (var cause = e; cause is not null; cause = cause.InnerException)
+            if (cause is UnauthorizedAccessException or FileNotFoundException || (uint)cause.HResult == 0x80070005)
+                return $"{e.Message} If Windows Security guards your folders, allow simple_video_editor under “Controlled folder access”.";
+        return e.Message;
+    }
 
     private async void Say(string text, double seconds = 2.5, Guid? added = null, bool undoes = false)
     {
@@ -139,21 +171,27 @@ public sealed partial class Editor : Observable, IDisposable
         {
             if (!Set(ref folder, value)) return;
             settings.Change(p => p with { Folder = value });
-            if (!Scanning) Refresh();
+            if (started) Refresh();
         }
     }
+    // The folder that Videos is about.
+    private string? listed;
 
     /// <summary>Reads the folder in the background: a sleeping disk or a network folder shouldn't freeze the window.</summary>
     public async void Refresh()
     {
         var token = ++scan;
         var place = folder;
-        var list = await Task.Run(() => Scan(place));
+        var reading = Task.Run(() => Scan(place));
+        // When another folder takes its time, the videos of the one before shouldn't pass for its own.
+        if (place != listed && await Task.WhenAny(reading, Task.Delay(300)) != reading && token == scan) (Scanning, Videos) = (true, []);
+        var list = await reading;
         if (token != scan) return;
+        listed = place;
         Scanning = false;
         Watch(place);
-        if (list.SequenceEqual(Videos)) return;
-        Videos = list;
+        if (!list.SequenceEqual(Videos)) Videos = list;
+        // A drive may have come back, or gone.
         if (Shots.Count > 0) Locate();
     }
 
@@ -165,13 +203,13 @@ public sealed partial class Editor : Observable, IDisposable
             return [.. new DirectoryInfo(folder).EnumerateFiles("*", options).Where(f => IsVideo(f.Name) && f.Length > 0)
                 .OrderByDescending(f => f.LastWriteTimeUtc).Select(f => new Video(f.FullName, f.LastWriteTimeUtc))];
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or System.Security.SecurityException) { return []; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException) { return []; }
     }
 
     /// <summary>New downloads and recordings appear by themselves, once nothing has been written for a moment.</summary>
     private void Watch(string folder)
     {
-        if (watcher?.Path == folder) return;
+        if (closed || watcher?.Path == folder) return;
         watcher?.Dispose();
         watcher = null;
         if (SynchronizationContext.Current is not { } ui) return;
@@ -179,16 +217,32 @@ public sealed partial class Editor : Observable, IDisposable
         {
             var next = new FileSystemWatcher(folder) { NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size };
             var quiet = new Timer(_ => ui.Post(_ => { if (watcher == next) Refresh(); }, null));
-            void Touched(object sender, FileSystemEventArgs e) { if (IsVideo(e.Name ?? "")) quiet.Change(1500, Timeout.Infinite); }
+            var over = false;
+            void Touched(object sender, FileSystemEventArgs e)
+            {
+                if (IsVideo(e.Name ?? "") || e is RenamedEventArgs { OldName: { } old } && IsVideo(old))
+                    lock (quiet) if (!over) quiet.Change(1500, Timeout.Infinite);
+            }
             next.Created += Touched;
             next.Changed += Touched;
             next.Deleted += Touched;
             next.Renamed += Touched;
-            next.Disposed += (_, _) => quiet.Dispose();
+            next.Error += (_, _) => ui.Post(_ => { if (watcher == next) WatchAgain(); }, null);
+            next.Disposed += (_, _) => { lock (quiet) { over = true; quiet.Dispose(); } };
             next.EnableRaisingEvents = true;
             watcher = next;
         }
         catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException) { }    // it still refreshes when the window is used again
+    }
+
+    private int losses;
+    /// <summary>The drive is gone, or more happened at once than Windows could tell. Some network folders can't be watched for long, so it waits longer each time.</summary>
+    private async void WatchAgain()
+    {
+        watcher?.Dispose();
+        watcher = null;
+        await Task.Delay(TimeSpan.FromSeconds(Math.Min(600, 3 << Math.Min(losses++, 8))));
+        if (watcher is null && !closed) Refresh();
     }
 
     private async Task SuggestAsync()
@@ -250,24 +304,39 @@ public sealed partial class Editor : Observable, IDisposable
     public IReadOnlyDictionary<Guid, Footage> Located { get; private set => Set(ref field, value); } = new Dictionary<Guid, Footage>();
 
     private int locating;
-    /// <summary>The footage is being looked for, so a clip that isn't in Located may still turn up.</summary>
+    // Looked for the last time, and not found.
+    private HashSet<Guid> lost = [];
+    /// <summary>Some footage is being looked for the first time, so a clip that isn't in Located may still turn up.</summary>
     public bool Looking { get; private set => Set(ref field, value); }
 
     private async void Locate()
     {
         var token = ++locating;
         var list = Shots;
-        Looking = list.Count > 0;
-        var places = await Task.Run(() => store.Locate(list));
+        var videos = Videos;
+        Looking = list.Any(s => !Located.ContainsKey(s.Id) && !lost.Contains(s.Id));
+        var (places, mended) = await Task.Run(() =>
+        {
+            var found = store.Locate(list);
+            return (found, Store.Mended(list, found, videos.Select(v => v.File)));
+        });
         if (token != locating) return;
+        if (mended is not null)
+        {
+            // A repair, not a change, so there is nothing to undo. Setting the list looks for everything again.
+            Shots = mended;
+            Save();
+            return;
+        }
+        lost = [.. list.Select(s => s.Id).Where(id => !places.Found.ContainsKey(id))];
         if (places.Found.Count != Located.Count || places.Found.Any(p => !Located.TryGetValue(p.Key, out var old) || old != p.Value)) Located = places.Found;
         Looking = false;
         foreach (var s in list)
             if (!places.Safe.Contains(s.Id) && places.Found.ContainsKey(s.Id) && !securing.Contains(s.Id) && !refused.Contains(s.Id)) Protect(s.Id);
     }
 
-    // Footage waiting to be copied, one at a time and in order.
-    private readonly List<Guid> waiting = [];
+    // Footage waiting to be copied, one at a time and in order, and since when.
+    private readonly List<(Guid Id, long Since)> waiting = [];
     private readonly HashSet<Guid> securing = [];
     // Copying failed, for instance because the disk is full. Not tried again until the clip changes.
     private readonly HashSet<Guid> refused = [];
@@ -278,27 +347,32 @@ public sealed partial class Editor : Observable, IDisposable
 
     /// <summary>Footage is being copied, so the originals are still needed.</summary>
     public bool Securing => securing.Count > 0;
-    public bool Unfinished => Looking || securing.Count > 0 || !saving.IsCompleted;
+    /// <summary>The newest list isn't on the disk yet. It takes a moment, or it can't be written at all.</summary>
+    public bool Unsaved => !saving.IsCompleted;
+    public bool Unfinished => Looking || Securing || Unsaved;
 
     /// <summary>Keeps our own copy of the footage, so the original can be deleted later.</summary>
     private void Protect(Guid id)
     {
         refused.Remove(id);
-        waiting.Remove(id);
-        waiting.Add(id);
-        if (copying is { } now && now.Id == id) now.Cancel.Cancel();
+        waiting.RemoveAll(w => w.Id == id);
+        waiting.Add((id, Environment.TickCount64));
+        // Files that can't be cut are copied whole. That takes long, and goes on because it will do for any part of them.
+        if (copying is { } now && now.Id == id && Find(id) is { } shot && Movie.Knows(shot.Path)) now.Cancel.Cancel();
         if (securing.Add(id)) Changed(nameof(Securing));
         if (copies.IsCompleted) copies = CopyAsync();
     }
 
     private async Task CopyAsync()
     {
+        await tidying.ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+        var failed = new List<(string Title, Exception Reason)>();
         while (waiting.Count > 0)
         {
+            var (id, since) = waiting[0];
             // A clip that was only just made is often trimmed or undone right away.
-            await Task.Delay(400);
-            if (waiting.Count == 0) break;
-            var id = waiting[0];
+            var rest = since + 400 - Environment.TickCount64;
+            if (rest > 0) { await Task.Delay((int)rest); continue; }
             waiting.RemoveAt(0);
             if (Find(id) is { } shot)
             {
@@ -307,7 +381,7 @@ public sealed partial class Editor : Observable, IDisposable
                 try
                 {
                     var copy = await Task.Run(() => store.Protect(shot, null, cancel.Token));
-                    if (copy is not null && !waiting.Contains(id) && Find(id) is { } now && now.Copy != copy)
+                    if (copy is not null && !waiting.Exists(w => w.Id == id) && Find(id) is { } now && now.Copy != copy)
                     {
                         if (!made.TryGetValue(id, out var all)) made[id] = all = [];
                         all.Add(copy);
@@ -316,16 +390,23 @@ public sealed partial class Editor : Observable, IDisposable
                     }
                 }
                 catch (OperationCanceledException) { }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException or EditorException or InvalidDataException)
+                catch (Exception e)
                 {
                     refused.Add(id);
-                    Problem = new($"Couldn't keep a safe copy of “{shot.Title}”. Don't delete the original video. ({e.Message})");
+                    failed.Add((shot.Title, e));
                 }
                 copying = null;
             }
-            if (!waiting.Contains(id)) securing.Remove(id);
+            if (!waiting.Exists(w => w.Id == id)) securing.Remove(id);
             Changed(nameof(Securing));
         }
+        // Told once for all of them: a full disk stops every copy.
+        if (failed.Count == 0) return;
+        var names = failed.Select(f => $"“{f.Title}”").Distinct().ToList();
+        var list = names.Count switch { 1 => names[0], 2 => $"{names[0]} and {names[1]}", _ => $"{names[0]}, {names[1]} and {names.Count - 2} more" };
+        Problem = new(names.Count == 1
+            ? $"Couldn't keep a safe copy of {list}. Don't delete the original video. ({Why(failed[0].Reason)})"
+            : $"Couldn't keep safe copies of {list}. Don't delete the original videos. ({Why(failed[0].Reason)})");
     }
 
     private IReadOnlyList<Shot>? unsaved;
@@ -340,13 +421,27 @@ public sealed partial class Editor : Observable, IDisposable
 
     private async Task WriteAsync()
     {
-        while (unsaved is { } list)
+        for (var failures = 0; unsaved is { } list && !closed;)
         {
-            unsaved = null;
-            try { await Task.Run(() => store.Save(list)); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Problem = new($"Couldn't save your highlights list. {e.Message}"); }
+            try
+            {
+                await Task.Run(() => store.Save(list));
+                if (ReferenceEquals(unsaved, list)) unsaved = null;
+                if (failures >= Patience) Say("Your highlights list is saved again");
+                failures = 0;
+            }
+            catch (Exception e)
+            {
+                // Something else may only have the file for a moment, so this isn't told at once.
+                if (++failures == Patience) Problem = new($"Your highlights list can't be saved right now. {Why(e)} The app keeps trying.");
+                await Task.Delay(RetryAfter);
+            }
         }
     }
+
+    /// <summary>How often saving may fail before anyone is told, and the milliseconds between two tries.</summary>
+    private const int Patience = 3;
+    internal int RetryAfter { get; init; } = 1500;
 
     /// <summary>Waits for unfinished copies and saving. False when they are still not done by then.</summary>
     public async Task<bool> FinishAsync(TimeSpan patience)
@@ -404,12 +499,14 @@ public sealed partial class Editor : Observable, IDisposable
         if (Showing.Screen == Screen.Reel) Show(Showing.Library);
         else if (Showing.Screen == Screen.Clip)
         {
-            if (Editing is { } shot)
+            if (Editing is not { } shot) Show(Showing.Library);
+            // The footage on screen may still be opening, or be a copy that doesn't reach that far.
+            else if (shot.Start - offset < -0.03 || shot.End - offset > Duration + 0.06) Show(Showing);
+            else
             {
-                Selection = new(shot.Start - offset, shot.End - offset);
+                Selection = new(Math.Max(0, shot.Start - offset), Math.Min(Duration, shot.End - offset));
                 Applied(shot);
             }
-            else Show(Showing.Library);
         }
     }
 }

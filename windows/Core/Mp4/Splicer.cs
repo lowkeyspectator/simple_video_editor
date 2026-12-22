@@ -55,10 +55,11 @@ public static class Splicer
 
     /// <summary>Writes the ranges one after another into a new MP4 file. Throws if they can't be joined untouched.</summary>
     /// <param name="remake">Makes the few pictures next to each cut again. Without it, players may flicker there.</param>
-    public static void Join(IReadOnlyList<Cut> cuts, string output, IProgress<double>? progress = null, CancellationToken cancel = default, Remake? remake = null)
+    /// <param name="read">Gives the index of a file, for those who have it already.</param>
+    public static void Join(IReadOnlyList<Cut> cuts, string output, IProgress<double>? progress = null, CancellationToken cancel = default, Remake? remake = null, Func<string, Movie>? read = null)
     {
         if (cuts.Count == 0) throw EditorException.Empty();
-        var movies = cuts.Select(c => c.File).Distinct().ToDictionary(f => f, Movie.Read);
+        var movies = cuts.Select(c => c.File).Distinct().ToDictionary(f => f, f => read?.Invoke(f) is { Whole: true } known ? known : Movie.Read(f));
         var heard = cuts.Select(c => movies[c.File]).FirstOrDefault(m => m.Sound is not null);
         foreach (var m in movies.Values)
             if (Obstacle(movies[cuts[0].File], m, heard) is { } why) throw new EditorException($"“{new ClipName(m.Path).Title}” has {why}, so it can't be joined untouched.");
