@@ -228,6 +228,23 @@ internal static class PlayerTests
         }
     }
 
+    /// <summary>How many pictures nobody could have shown, because the screen didn't refresh while it was their turn.</summary>
+    private static int Impossible(List<Sight> seen, List<(double Time, int Number)> wanted, double rate)
+    {
+        List<long> times;
+        lock (refreshes) times = [.. refreshes.Where(t => t > seen[0].At && t <= seen[^1].At)];
+        int k = 0, last = -1, count = 0;
+        foreach (var t in times)
+        {
+            while (k + 1 < seen.Count && seen[k + 1].At <= t) k++;
+            var time = seen[k].Clock + (t - seen[k].At) / (double)Stopwatch.Frequency * rate;
+            var i = wanted.FindLastIndex(w => w.Time <= time);
+            if (last >= 0 && i > last) count += i - last - 1;
+            last = Math.Max(last, i);
+        }
+        return count;
+    }
+
     /// <summary>Compares what was seen with what should have been, and tells how punctual it was.</summary>
     /// <param name="missing">How many of the pictures may be left out, from 0 to 1, apart from those that are up for hardly longer than a refresh.</param>
     private static void Judge(IEnumerable<Sight> sights, List<(double Time, int Number)> wanted, double rate, double missing = 0.03, double late = 20)
@@ -251,14 +268,17 @@ internal static class PlayerTests
         Check.That(seen.Count > 5, $"only {seen.Count} pictures were seen");
         if (seen.Count < 6) return;
         var pace = Pace(seen[0].Sight.At, seen[^1].Sight.At);
-        var fleeting = wanted.Take(next).Zip(wanted.Skip(1)).Select(w => (w.Second.Time - w.First.Time) / rate / pace).Where(r => r < 1.5).Sum(r => Math.Max(0, 1 - r) + 0.1);
-        Check.That(left <= missing * next + fleeting, $"{left} of {next} pictures were left out instead of {missing * next + fleeting:0}: {string.Join(", ", holes.Take(12))}");
-
+        // When pictures come as often as refreshes, some of them come just at the wrong moment.
+        var fleeting = wanted.Take(next).Zip(wanted.Skip(1)).Count(w => (w.Second.Time - w.First.Time) / rate / pace < 1.5);
         // The first one was there before the sound.
+        var impossible = Impossible([.. seen.Skip(1).Select(s => s.Sight)], wanted, rate);
+        var fine = missing * next + 0.1 * fleeting + impossible;
+        Check.That(left <= fine, $"{left} of {next} pictures were left out instead of {fine:0}, and {impossible} had to be, because the screen didn't refresh: {string.Join(", ", holes.Take(12))}");
+
         var off = seen.Skip(1).Select(s => (s.Sight.Clock - s.Sight.Time) / rate * 1000).ToList();
         var rhythm = seen.Skip(1).Zip(seen.Skip(2)).Select(p => Ms(p.Second.Sight.At - p.First.Sight.At) - (p.Second.Sight.Time - p.First.Sight.Time) / rate * 1000).ToList();
         var order = off.Order().ToList();
-        Check.Note($"{seen.Count} pictures, {left} left out; handed to Windows {-off.Average():0.0} ms before they are due, 5% less than {-order[(int)(order.Count * 0.95)]:0.0}, 5% more than {-order[order.Count / 20]:0.0}, from {-order[^1]:0.0} to {-order[0]:0.0}; " +
+        Check.Note($"{seen.Count} pictures, {left} left out, and {impossible} had to be, because the screen didn't refresh; handed to Windows {-off.Average():0.0} ms before they are due, 5% less than {-order[(int)(order.Count * 0.95)]:0.0}, 5% more than {-order[order.Count / 20]:0.0}, from {-order[^1]:0.0} to {-order[0]:0.0}; " +
             $"the rhythm is {Math.Sqrt(rhythm.Average(r => r * r)):0.0} ms off, {rhythm.Max(Math.Abs):0.0} at most; the screen refreshed every {pace * 1000:0.0} ms");
         Check.That(order[order.Count / 20] > -60, $"5% come more than {-order[order.Count / 20]:0} ms too early");
         Check.That(order[(int)(order.Count * 0.95)] < late, $"5% come more than {order[(int)(order.Count * 0.95)]:0} ms too late");
@@ -1073,6 +1093,13 @@ internal static class PlayerTests
             Check.That(times.Count > 5, "it hardly ever tells");
             Check.That(times.All(t => t.Said > 0 && t.Said < t.Seen * 1.05), "it says more than there was");
         }
+
+        // The player asks this with every refresh.
+        var before = Stopwatch.GetTimestamp();
+        for (var i = 0; i < 1000; i++) Check.That(!gpu.Lost, "it is lost");
+        var each = Ms(Stopwatch.GetTimestamp() - before);
+        Check.Note($"to find out that it isn't lost takes {each:0.0} µs");
+        Check.That(each < 200, "that is too long");
     }
 
     /// <summary>
