@@ -22,7 +22,7 @@ Pick the best moments out of long videos and join them into one highlights video
 
 **Without installing:** take the zip for your processor instead, `x64` for Intel and AMD or `arm64` for Arm. Unpack it anywhere and open `simple_video_editor.exe`.
 
-**Updates:** the app never goes online, so it can't tell you about new versions. Look for them on this page and install them over the old version. Your highlights stay, even if you remove the app.
+**Updates:** the app never goes online, so it can't tell you about new versions. Look for them on this page and install them over the old version. To remove the app, open Windows Settings and look under Apps. Your highlights stay in both cases.
 
 ## What it does
 
