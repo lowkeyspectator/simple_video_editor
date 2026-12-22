@@ -13,6 +13,29 @@ internal sealed partial class Session
         Film(name, seconds, Desktop.Bounds(Window));
     }
 
+    /// <summary>What Windows wrote down about programs that ended by a mistake.</summary>
+    public static string Crashes(DateTime since)
+    {
+        Thread.Sleep(3000);     // it takes a moment
+        using var log = new EventLog("Application");
+        var found = new List<string>();
+        for (var i = log.Entries.Count - 1; i >= 0 && log.Entries[i] is var entry && entry.TimeGenerated >= since; i--)
+            if (entry.Message.Contains("simple_video_editor")) found.Add($"{entry.TimeGenerated:HH:mm:ss} {entry.Source}: {entry.Message[..Math.Min(1500, entry.Message.Length)]}");
+        var left = Process.GetProcessesByName("simple_video_editor").Length;
+        return $"        {left} of the app still running. {(found.Count == 0 ? "Windows noted no crash." : string.Join("\n", found))}";
+    }
+
+    /// <summary>How long it takes until the app's window can be seen, in milliseconds.</summary>
+    public static Task<double> Appears(Process app, Stopwatch clock) => Task.Run(() =>
+    {
+        for (; clock.Elapsed.TotalSeconds < 15; Thread.Sleep(2))
+        {
+            app.Refresh();
+            if (app.MainWindowHandle is not 0 and var window && !Desktop.Cloaked(window)) return clock.Elapsed.TotalMilliseconds;
+        }
+        return double.NaN;
+    });
+
     /// <summary>Whether the window's own title becomes this.</summary>
     public bool Titled(string title, double seconds = 6)
     {

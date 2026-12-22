@@ -90,7 +90,8 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
     {
         0x80070070 or 0x80070027 => new("There isn't enough free space on the disk.", problem),
         0x80070020 or 0x80070021 => new("The file you want to replace is open in another app. Close it there, or choose another name.", problem),
-        0x80070005 => new($"Files can't be saved in “{Path.GetFileName(folder)}”. Choose another folder.", problem),
+        // Windows can guard some folders. Then it says that they don't exist.
+        0x80070005 or 0x80070002 or 0x80070003 => new($"Files can't be saved in “{Path.GetFileName(folder)}”. Choose another folder.", problem),
         _ => new(problem is IOException or UnauthorizedAccessException ? problem.Message : $"Windows couldn't make the video (0x{problem.HResult:X8}).", problem),
     };
 
@@ -120,7 +121,7 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
         var size = reel.Size(settings);
         // Every PC can make H.264, but some can't make HEVC, or not at every size.
         var hevc = PInvoke.MFVideoFormat_HEVC;
-        var smaller = settings.Smaller && (Encoder.InSoftware(hevc, size.Height) || chip && Encoder.OnChip(hevc, gpu));
+        var smaller = settings.Smaller && (Encoder.InSoftware(hevc, size) || chip && Encoder.OnChip(hevc, gpu));
         var kind = smaller ? hevc : PInvoke.MFVideoFormat_H264;
         Write(draft, gpu, chip && Encoder.OnChip(kind, gpu), new(kind, size.Width, size.Height, reel.Timing(settings), Colours.Usual, false,
             (settings with { Smaller = smaller }).PictureBits(size.Width, size.Height, reel.RateFor(settings), reel.Flow), Sound: reel.HasSound));
@@ -240,6 +241,8 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
         using var glance = new Glance(gpu, size.Width, size.Height);
         using var pictures = new PictureReader(made, gpu);
         using var readers = new Readers(gpu);
+        // Some encoders round sizes and leave a strip at the edge.
+        if (!settings.IsOriginal && pictures.At(0, 0, cancel)?.Format.Shown.Size is { } shown && (shown.Width, shown.Height) != reel.Size(settings)) throw new Broken("the wrong size", $"{shown}");
         var end = reel.Pieces[^1];
         foreach (var (at, piece, time) in marks.TakeLast(3).Append((made.Frames.Last, end, end.Start + (made.Frames.Last - end.At) * end.Shot.Pace)))
         {
@@ -247,7 +250,7 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
             var place = settings.IsOriginal ? (0, 0, size.Width, size.Height) : Reel.Place(piece.Source, size, settings.Fill);
             var wanted = glance.Take(readers.For(piece.Source), Math.Min(time, piece.End), place, cancel);
             var found = glance.Take(pictures, at, (0, 0, size.Width, size.Height), cancel);
-            if (Glance.Difference(wanted, found) is > 20 and var off) throw new Broken("wrong pictures", $"The one at {at:0.0000} is {off:0.0} of 255 off.");
+            if (Glance.Difference(wanted, found) is > 20 and var off) throw new Broken("wrong pictures", $"The one at {at:0.0000} is {off:0.0} of 255 off: {Glance.Average(found)} instead of {Glance.Average(wanted)}.");
         }
     }
 }
@@ -275,6 +278,9 @@ internal sealed class Glance(Gpu gpu, int width, int height) : IDisposable
         for (var i = 0; i < a.Length; i++) sum += Math.Abs(a[i] - b[i]);
         return sum / (a.Length * 0.75);     // the fourth value is always the same
     }
+
+    /// <summary>Red, green and blue.</summary>
+    public static string Average(byte[] a) => string.Join("/", new[] { 2, 1, 0 }.Select(c => $"{a.Where((_, i) => i % 4 == c).Average(v => (double)v):0}"));
 
     public void Dispose() { canvas.Dispose(); painter.Dispose(); }
 }

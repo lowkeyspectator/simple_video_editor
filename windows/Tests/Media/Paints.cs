@@ -16,6 +16,7 @@ internal static class Paints
     {
         await Check.Run("Colours come out right", Ordinary);
         await Check.Run("HDR pictures look sensible", Bright);
+        await Check.Run("HDR footage is as bright in an export as on the screen", Footage);
         await Check.Run("Pictures on the graphics chip are the same as in memory", Textures);
     }
 
@@ -101,7 +102,18 @@ internal static class Paints
         (int R, int G, int B) Grey(MFVideoTransferFunction curve, double signal)
         {
             using var picture = Flat(Store((signal, signal, signal), 0.2627, 0.0593, false, true), new(MFVideoTransferMatrix_BT2020_10, curve, MFVideoPrimaries_BT2020, MFNominalRange_16_235), deep: true);
-            return OnScreen(painter, screen, picture);
+            var seen = OnScreen(painter, screen, picture);
+            // Smaller, as it is, and bigger.
+            foreach (var side in new[] { Side, 2 * Side, 3 * Side })
+            {
+                using var film = new Canvas(gpu, side, side, whole: false);
+                painter.Paint(picture, 0, (0, 0, side, side), film);
+                var stored = new byte[side * side * 3 / 2];
+                film.Read(stored, side);
+                var (y, u, v) = (stored[side * side / 2 + side / 2], stored[side * side * 5 / 4 + side / 2], stored[side * side * 5 / 4 + side / 2 + 1]);
+                Check.That(Math.Abs(y - (16 + 219 * seen.G / 255.0)) < 2 && Math.Abs(u - 128) < 3 && Math.Abs(v - 128) < 3, $"{signal:0.0} is {seen} on the screen, but stored as ({y}, {u}, {v}) at {side} x {side}");
+            }
+            return seen;
         }
         foreach (var (name, curve, paper) in new[] { ("HLG", MFVideoTransFunc_HLG, 0.75), ("PQ", MFVideoTransFunc_2084, 0.5807) })
         {
@@ -111,6 +123,32 @@ internal static class Paints
             Check.That(steps.Append(white).All(s => Math.Abs(s.R - s.G) < 4 && Math.Abs(s.B - s.G) < 4), $"{name}: grey has a tint: {string.Join(" ", steps)}");
             Check.That(steps.Zip(steps.Skip(1)).All(p => p.Second.G >= p.First.G) && steps[0].G < 3 && steps[^1].G > 250, $"{name}: dark and bright are mixed up");
             Check.Near(white.G, 233, 4, name + ": white paper");
+        }
+    }
+
+    private static void Footage()
+    {
+        if (!Mf.Has(PInvoke.MFT_CATEGORY_VIDEO_DECODER, PInvoke.MFVideoFormat_HEVC, input: true)) throw new NotHere("This PC has no decoder for it.");
+        using var gpu = new Gpu();
+        using var reader = new PictureReader(Films.Open(Films.At("hdr.mp4")), gpu);
+        using var painter = new Painter(gpu);
+        var picture = reader.At(3.5)!;
+        Check.Note($"{picture.Format}, turned by {reader.Turn}");
+        double? first = null;
+        foreach (var (width, height) in new[] { (640, 360), (854, 480), (320, 180), (128, 72) })
+        {
+            using Canvas screen = new(gpu, width, height, whole: true), film = new(gpu, width, height, whole: false);
+            painter.Paint(picture, reader.Turn, (0, 0, width, height), screen);
+            painter.Paint(picture, reader.Turn, (0, 0, width, height), film);
+            byte[] seen = new byte[width * height * 4], stored = new byte[width * height * 3 / 2];
+            screen.Read(seen, width * 4);
+            film.Read(stored, width);
+            double Half(int half) => Enumerable.Range(0, width * height).Where(i => i % width * 2 / width == half).Average(i => (double)stored[i]);
+            var colour = stored.Skip(width * height).Average(v => (double)v);
+            Check.Note($"{width} x {height}: {Glance.Average(seen)} on the screen, stored as {Half(0):0} on the left, {Half(1):0} on the right, colour {colour:0}");
+            var green = seen.Where((_, i) => i % 4 == 1).Average(v => (double)v);
+            Check.Near((Half(0) + Half(1)) / 2, 16 + 219 / 255.0 * green, 3, "brightness");
+            Check.Near(green, first ??= green, 6, "brightness at another size");
         }
     }
 

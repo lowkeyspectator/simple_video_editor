@@ -64,6 +64,7 @@ public sealed partial class MainWindow : Window
             (layouts, frames, slowest) = (0, 0, 0);
         };
         each.Start();
+        FocusManager.GotFocus += (_, e) => File.AppendAllText(Path.Combine(App.Home, "focus.txt"), $"{e.NewFocusedElement?.GetType().Name ?? "nothing"} ");
 #endif
         Closed += (_, _) =>
         {

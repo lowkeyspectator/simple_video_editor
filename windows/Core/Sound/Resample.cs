@@ -1,6 +1,6 @@
 namespace SimpleVideoEditor.Sound;
 
-/// <summary>Turns sound of any sample rate and number of channels into 48 kHz stereo.</summary>
+/// <summary>Turns sound of any sample rate and number of channels into stereo, at 48 kHz unless told otherwise.</summary>
 public sealed class Resample
 {
     public const int Rate = 48000, Channels = 2;
@@ -14,12 +14,13 @@ public sealed class Resample
     private int filled;                     // frames
     private double at;                      // where the next finished frame lies in it
 
-    public Resample(int rate, int channels)
+    /// <param name="to">The rate it is turned into.</param>
+    public Resample(int rate, int channels, int to = Rate)
     {
         this.channels = channels;
-        step = rate / (double)Rate;
+        step = rate / (double)to;
         mix = Mix(channels);
-        if (rate == Rate) return;
+        if (rate == to) return;
         // A low-pass just under the lower of the two rates, stored at 512 positions between samples.
         var cut = Math.Min(1, 1 / step) * 0.94;
         filter = new float[(Phases + 1) * Taps];

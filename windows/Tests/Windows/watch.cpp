@@ -11,9 +11,11 @@
 #include <wincodec.h>
 #include <propvarutil.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <thread>
 #include <vector>
 #include <wrl/client.h>
 #include <wrl/implements.h>
@@ -50,10 +52,21 @@ static std::string runs(const std::vector<Seen>& s) {
 static UINT cells = 16; static double row = 0.125;
 static int number(const BYTE* p, LONG stride, UINT w, UINT h, int bytes) { int n = 0; UINT cell = w / cells; for (UINT i = 0; i < cells; i++) n = n * 2 + (p[(LONG)(h * row) * stride + (LONG)(i * cell + cell / 2) * bytes] > 128); return n; }
 
+// Windows' reader sometimes waits forever, also in videos that aren't ours. This says where, instead of holding up all the others.
+static std::atomic<unsigned> reads; static char doing[100] = "opening it";
+static void watchdog() {
+    std::thread([] {
+        unsigned last = 0;
+        for (int quiet = 0; quiet < 40; Sleep(500)) { unsigned now = reads; quiet = now == last ? quiet + 1 : 0; last = now; }
+        printf("  HANGS while %s\n", doing); TerminateProcess(GetCurrentProcess(), 3);
+    }).detach();
+}
+
 static bool next(IMFSourceReader* r, Seen& s, double* length = nullptr) {
     for (;;) {
         DWORD stream, flags; LONGLONG time; ComPtr<IMFSample> sample;
         if (bad(r->ReadSample(Video, 0, &stream, &flags, &time, &sample), "read") || (flags & MF_SOURCE_READERF_ENDOFSTREAM)) return false;
+        reads++;
         if (!sample) continue;
         ComPtr<IMFMediaType> type; r->GetCurrentMediaType(Video, &type);
         UINT32 w = 0, h = 0; MFGetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, &w, &h);
@@ -83,7 +96,7 @@ static std::vector<Seen> pictures(const wchar_t* path, bool jumping) {
     ComPtr<IMFMediaType> native; if (SUCCEEDED(r->GetNativeMediaType(Video, 0, &native))) { UINT32 a = 0, b = 0; MFGetAttributeRatio(native.Get(), MF_MT_FRAME_RATE, &a, &b); UINT32 bits = 0; native->GetUINT32(MF_MT_AVG_BITRATE, &bits); printf(", frame rate %u/%u, %u bits/s", a, b, bits); }
     printf("\n");
     if (!decode(r.Get())) return {};
-    std::vector<Seen> all; std::vector<double> lengths; Seen s; double length;
+    std::vector<Seen> all; std::vector<double> lengths; Seen s; double length; reads++; snprintf(doing, sizeof doing, "reading from the start");
     while (next(r.Get(), s, &length)) { all.push_back(s); lengths.push_back(length); }
     auto seen = visible(all);
     int odd = 0; for (size_t i = 0; i + 1 < all.size(); i++) if (all[i + 1].time - all[i].time > 0.0005 && std::abs(lengths[i] - (all[i + 1].time - all[i].time)) > 0.002) odd++;
@@ -93,7 +106,7 @@ static std::vector<Seen> pictures(const wchar_t* path, bool jumping) {
     // Jumping: read on from wherever Windows starts to the picture on screen at that time.
     int wrong = 0, jumps = 0; srand(5); double slowest = 0;
     for (int i = 0; i < 25 && !seen.empty(); i++) {
-        size_t k = (size_t)rand() % seen.size(); double want = seen[k].time + 0.002; LARGE_INTEGER a, b, f; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a);
+        size_t k = (size_t)rand() % seen.size(); double want = seen[k].time + 0.002; snprintf(doing, sizeof doing, "going to %.4f, jump %d", want, i + 1); LARGE_INTEGER a, b, f; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a);
         PROPVARIANT z; InitPropVariantFromInt64((LONGLONG)(want * 1e7), &z); if (bad(r->SetCurrentPosition(GUID_NULL, z), "jump")) break;
         Seen now{ -1, -1 }, after; while (next(r.Get(), after) && after.time <= want) now = after;
         QueryPerformanceCounter(&b); slowest = max(slowest, (double)(b.QuadPart - a.QuadPart) / f.QuadPart); jumps++;
@@ -109,10 +122,11 @@ static void sound(const wchar_t* path) {
     ComPtr<IMFMediaType> t; MFCreateMediaType(&t); t->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio); t->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM); t->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
     if (bad(r->SetCurrentMediaType(Audio, nullptr, t.Get()), "decode sound")) return;
     ComPtr<IMFMediaType> c; r->GetCurrentMediaType(Audio, &c); UINT32 rate = 1, ch = 1; c->GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, &rate); c->GetUINT32(MF_MT_AUDIO_NUM_CHANNELS, &ch);
-    LONGLONG total = 0; int quiet = 48000, n = 0; double first = -1, worst = 0; std::string beeps;
+    LONGLONG total = 0; int quiet = 48000, n = 0; double first = -1, worst = 0; std::string beeps; snprintf(doing, sizeof doing, "reading the sound");
     for (;;) {
         DWORD i, flags; LONGLONG time; ComPtr<IMFSample> s;
         if (bad(r->ReadSample(Audio, 0, &i, &flags, &time, &s), "read sound") || (flags & MF_SOURCE_READERF_ENDOFSTREAM)) break;
+        reads++;
         if (!s) continue;
         if (first < 0) first = time / 1e7;
         worst = max(worst, std::abs(time / 1e7 - first - (double)total / rate));
@@ -169,7 +183,7 @@ static void play(const wchar_t* path, const std::vector<Seen>& seen, double seco
 int wmain(int c, wchar_t** v) {
     setvbuf(stdout, nullptr, _IONBF, 0); CoInitializeEx(nullptr, COINIT_MULTITHREADED); if (c < 3 || bad(MFStartup(MF_VERSION), "MFStartup")) return 1;
     if (wcscmp(v[1], L"list") == 0) { setvbuf(stdout, nullptr, _IOFBF, 1 << 16); list(v[2]); sound(v[2]); return 0; }
-    bool playing = wcscmp(v[1], L"play") == 0;
+    bool playing = wcscmp(v[1], L"play") == 0; if (!playing) watchdog();
     for (int i = 2; i < c; i++) {
         wchar_t full[MAX_PATH]; GetFullPathNameW(v[i], MAX_PATH, full, nullptr); const wchar_t* name = wcsrchr(full, L'\\') + 1;
         bool apple = wcsncmp(name, L"apple", 5) == 0; cells = apple ? 10 : 16; row = apple ? 0.9 : 0.125;

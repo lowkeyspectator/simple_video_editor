@@ -72,12 +72,21 @@ internal sealed class Projector(Gpu gpu, Programme show, bool plain) : IDisposab
     public double Time => show.TimeAt(part, Picture!.Time);
 
     /// <summary>Gets the exact picture for a time, however long that takes.</summary>
-    public void Find(double time, CancellationToken cancel)
+    /// <param name="passing">Called for every picture on the way there. It is the current one meanwhile.</param>
+    public void Find(double time, CancellationToken cancel, Action? passing = null)
     {
         wanted = show.PartAt(time);
         var source = show.SourceAt(wanted, time);
         Enter(wanted, source, cancel);
-        Take(reader!.At(source, 0, cancel));
+        Take(reader!.At(source, 0, cancel, passing is null ? null : Pass));
+
+        void Pass(Decoded picture)
+        {
+            // What was cut off before the part must not be seen.
+            if (picture.Time < show.Parts[part].Start) return;
+            (Picture, ended) = (picture, false);
+            passing?.Invoke();
+        }
     }
 
     /// <summary>Moves on to the following picture if its time has come. It was decoded before, so this takes no time.</summary>

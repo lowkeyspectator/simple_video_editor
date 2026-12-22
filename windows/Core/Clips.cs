@@ -40,6 +40,7 @@ public sealed record Shot
 public sealed record SafeCopy(string File, double Offset, double Duration)
 {
     public bool Covers(Shot s) => Offset <= s.Start + 0.03 && Offset + Duration >= s.End - 0.06;
+    [JsonExtensionData] public Dictionary<string, JsonElement>? Other { get; set; }
 }
 
 /// <summary>Where a clip's footage is right now. Source time is file time plus the offset.</summary>
@@ -54,6 +55,7 @@ public readonly record struct Selection(double Start, double End)
 public sealed record Project
 {
     public List<Shot> Shots { get; set; } = [];
+    /// <summary>What another version saved for the highlights as a whole, such as a Mac's music and fades.</summary>
     [JsonExtensionData] public Dictionary<string, JsonElement>? Other { get; set; }
 }
 

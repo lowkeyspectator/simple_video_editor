@@ -13,6 +13,8 @@ aac="-c:a aac -b:a 96k"
   from -i x264.mp4 -c copy -movflags frag_keyframe+empty_moov+default_base_moof fragmented.mp4 &
   from -i x264.mp4 -c copy x264.mkv &
   from -i x264.mp4 -c copy x264.mov &
+  # Many cameras don't compress the sound.
+  from -i x264.mp4 -c:v copy -c:a pcm_s16le camera.mov &
   # Cut without re-encoding, as phones do: the file still holds the pictures before the cut.
   from -ss 3.5 -i x264.mp4 -c copy trimmed.mp4 &
   # The sound begins half a second late.

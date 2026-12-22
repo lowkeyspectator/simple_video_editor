@@ -9,5 +9,6 @@
   <ItemGroup>
     <InternalsVisibleTo Include="SimpleVideoEditor.Core.Tests" />
     <InternalsVisibleTo Include="SimpleVideoEditor.Media" />
+    <InternalsVisibleTo Include="SimpleVideoEditor.Media.Tests" />
   </ItemGroup>
 </Project>

@@ -4,7 +4,6 @@ MFCreateAttributes
 MFCreateMediaType
 MFCreateSample
 MFCreateMemoryBuffer
-MFCreate2DMediaBuffer
 MFCreateDXGIDeviceManager
 MFCreateSourceReaderFromURL
 MFCreateSinkWriterFromURL
@@ -12,7 +11,6 @@ MFCreateVideoSampleAllocatorEx
 MFTEnumEx
 IMFSourceReader
 IMFSinkWriter
-IMFSinkWriterEx
 IMFMediaType
 IMFAttributes
 IMFSample
@@ -22,7 +20,6 @@ IMFDXGIBuffer
 IMFDXGIDeviceManager
 IMFVideoSampleAllocatorEx
 IMFActivate
-IMFTransform
 MF_SOURCE_READER_FLAG
 MFVideoArea
 MFVideoPrimaries
@@ -42,7 +39,6 @@ MF_SINK_WRITER_*
 MF_READWRITE_*
 MF_TRANSCODE_CONTAINERTYPE
 MFTranscodeContainerType_MPEG4
-MF_MPEG4SINK_*
 MF_SA_*
 MFMediaType_Video
 MFMediaType_Audio
@@ -50,12 +46,12 @@ MFVideoFormat_*
 MFAudioFormat_PCM
 MFAudioFormat_Float
 MFAudioFormat_AAC
-MFSampleExtension_CleanPoint
-MFSampleExtension_DecodeTimestamp
+MFAudioFormat_Dolby_AC3
+MFAudioFormat_Dolby_DDPlus
+MFAudioFormat_DTS
 MFSampleExtension_Interlaced
 MFT_CATEGORY_VIDEO_ENCODER
 MFT_CATEGORY_VIDEO_DECODER
-MFT_CATEGORY_AUDIO_DECODER
 MFT_ENUM_FLAG
 MFT_REGISTER_TYPE_INFO
 MFT_FRIENDLY_NAME_Attribute
@@ -108,3 +104,5 @@ AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY
 CoCreateInstance
 AvSetMmThreadCharacteristics
 AvRevertMmThreadCharacteristics
+CoInitializeEx
+CoUninitialize

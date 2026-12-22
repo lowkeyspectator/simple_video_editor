@@ -23,7 +23,7 @@ internal sealed unsafe class Opener(string cache)
             // Decoding some of it is the only sure sign that this PC can play it.
             try { Show(info, gpus.Fast, cancel); }
             catch (Exception e) when (e is not OperationCanceledException) { Show(info, gpus.Slow, cancel); }
-            return info.HasSound && !Plays(info) ? info with { HasSound = false } : info;
+            return info.HasSound && !Plays(info) ? info with { HasSound = false, Unheard = Sound(info) } : info;
         }
         catch (Exception e) when (e is not OperationCanceledException) { throw Explain(e, file); }
     }
@@ -38,6 +38,18 @@ internal sealed unsafe class Opener(string cache)
     {
         try { using var sound = new SoundReader(info.Playable, info.SoundLead); return true; }
         catch (Exception) { return false; }
+    }
+
+    /// <summary>What people call the kind of sound that this PC has no decoder for.</summary>
+    private static string Sound(MediaInfo info)
+    {
+        using var reader = Mf.Open(info.Playable);
+        using var type = Mf.Native(reader, Mf.Sound);
+        var kind = type is null ? default : Mf.Kind(type);
+        var codec = info.Movie?.Sound?.Codec ?? "";
+        if (codec == "ac-3" || kind == PInvoke.MFAudioFormat_Dolby_AC3) return "Dolby Digital";
+        if (codec == "ec-3" || kind == PInvoke.MFAudioFormat_Dolby_DDPlus) return "Dolby Digital Plus";
+        return codec.StartsWith("dts", StringComparison.Ordinal) || kind == PInvoke.MFAudioFormat_DTS ? "DTS" : "its kind of sound";
     }
 
     // MARK: Files with an index
@@ -63,7 +75,8 @@ internal sealed unsafe class Opener(string cache)
     public static MediaInfo Measure(MediaInfo info, Movie movie)
     {
         var lead = Lead(info.Playable, Mf.Video, movie.Video!) ?? 0;
-        return info with { Lead = lead, SoundLead = movie.Sound is { } sound ? Lead(info.Playable, Mf.Sound, sound) ?? lead : lead };
+        // Uncompressed sound has no packets of its own that could be compared.
+        return info with { Lead = lead, SoundLead = movie.Sound is { Loose: false } sound ? Lead(info.Playable, Mf.Sound, sound) ?? lead : lead };
     }
 
     /// <summary>How much later than its index says Windows plays a track.</summary>
@@ -220,6 +233,10 @@ internal sealed unsafe class Opener(string cache)
         var name = new ClipName(file).Title;
         if (Lacking(file) is { } codec) return new MissingCodecException(name, codec.Name, codec.Store);
         if (problem is IOException or UnauthorizedAccessException) return new($"“{name}” can't be read. {problem.Message}", problem);
+        // The file's own index often tells what is wrong with it, for example that its end is missing.
+        try { if (Movie.Knows(file)) Movie.Read(file); }
+        catch (InvalidDataException e) { return new($"“{name}” can't be opened. {e.Message}", e); }
+        catch (Exception) { }
         return problem as EditorException ?? new(EditorException.NoVideo(name).Message, problem);
     }
 

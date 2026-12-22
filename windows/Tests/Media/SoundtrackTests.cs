@@ -1,7 +1,11 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
 using SimpleVideoEditor.Sound;
+using Windows.Win32;
 using Windows.Win32.Media.Audio;
+using Windows.Win32.System.Com;
 
 namespace SimpleVideoEditor.Media.Tests;
 
@@ -23,10 +27,13 @@ internal static class SoundtrackTests
         await Check.Run("Stand-in for a sound device: volume while playing", ChangesVolume);
         await Check.Run("Stand-in for a sound device: unplugged, and another one chosen", Moves);
         await Check.Run("Stand-in for a sound device: one that takes long to start", StartsLate);
+        await Check.Run("Stand-in for a sound device: one that takes a lot in one go", TakesALot);
         await Check.Run("Stand-in for a sound device: after a short hang", Hangs);
         await Check.Run("Stand-in for a sound device: a broken recording", BreaksOff);
         await Check.Run("Stand-in for a sound device: a slow disk", WaitsForDisk);
-        await Check.Run("Stand-in for Windows' own sound objects", CallsWindows);
+        await Check.Run("Stand-in for Windows' own sound objects: playing, moving to another device, and none", CallsWindows);
+        await Check.Run("Stand-in for Windows' own sound objects: devices that only take their own format", FitsTheDevice);
+        await Check.Run("Stand-in for Windows' own sound objects: unplugged at any single call", DiesAnywhere);
         await Check.Run("Playing without sound, and without a sound device", PlaysSilently);
         await Check.Run("Files are let go after playing", LetsGo);
         await Check.Run("Nothing runs on when the app closes", EndsWithTheApp);
@@ -39,6 +46,10 @@ internal static class SoundtrackTests
         var next = 0;
         return new(() => next < speakers.Length ? speakers[next++] : null, Listen);
     }
+
+    /// <summary>The app's own code that talks to Windows, but the objects that answer it are made up.</summary>
+    private static unsafe Soundtrack On(FakeWindows windows) =>
+        new(() => Speaker.Open(new Com<IMMDeviceEnumerator>((IMMDeviceEnumerator*)windows.Hand(windows, typeof(IDevices).GUID))), Listen);
 
     // MARK: Recordings
 
@@ -354,6 +365,18 @@ internal static class SoundtrackTests
         watch.Judge(0.004);
     }
 
+    private static void TakesALot()
+    {
+        // As some do that have no cable: 30 ms each time.
+        var speaker = new FakeSpeaker { Period = 1440 };
+        using var track = Track(speaker);
+        track.Play([new("hum", 0, 90)], Recording, 1, 1);
+        Thread.Sleep(900);
+        track.Stop();
+        Until(() => speaker.Runs is [.., { Ended: true }], "it goes on after Stop");
+        speaker.Smooth(1);
+    }
+
     private static void Hangs()
     {
         var speaker = new FakeSpeaker();
@@ -458,11 +481,11 @@ internal static class SoundtrackTests
     /// The code that talks to Windows, as it ships, but the objects that answer are made up here. They do what
     /// Microsoft's documentation says, and refuse what it forbids.
     /// </summary>
-    private static unsafe void CallsWindows()
+    private static void CallsWindows()
     {
         FakeSpeaker a = new(), b = new() { Speed = 1.0005 }, c = new();
         var windows = new FakeWindows { Chosen = a };
-        using (var track = new Soundtrack(() => Speaker.Open(new Com<IMMDeviceEnumerator>((IMMDeviceEnumerator*)windows.Hand(windows, typeof(IDevices).GUID))), Listen))
+        using (var track = On(windows))
         {
             track.Play([new("ruler", 0, 90)], Recording, 3, 1);
             var watch = new Watch(track, a, _ => null);
@@ -497,11 +520,107 @@ internal static class SoundtrackTests
         foreach (var speaker in new[] { a, b, c }) speaker.Dispose();
     }
 
+    /// <summary>
+    /// Should Windows ever refuse to turn our sound into what a device needs, the app does that itself. Every sample here
+    /// tells its own time, whatever the device makes of it.
+    /// </summary>
+    private static void FitsTheDevice()
+    {
+        foreach (var (rate, channels, bytes, real) in new[] { (48000, 2, 4, true), (44100, 2, 4, true), (96000, 6, 4, true), (192000, 8, 4, true), (44100, 1, 2, false), (48000, 2, 3, false), (88200, 4, 4, false) })
+        {
+            // It holds as little as Windows usually gives when it may decide.
+            var speaker = new FakeSpeaker { Rate = rate, Period = rate / 100, Room = rate * 22 / 1000, Own = (channels, bytes, real) };
+            var windows = new FakeWindows { Chosen = speaker };
+            var off = double.NaN;
+            using (var track = On(windows))
+            {
+                track.Play([new("ruler", 0, 90)], Recording, 3, 1);
+                Thread.Sleep(600);
+                lock (speaker.Gate)
+                    if (speaker.Runs is [.., var playing] && Stopwatch.GetTimestamp() is var now) off = track.At(now) - 3 - playing.At(now) / rate;
+                track.Stop();
+                Until(() => speaker.Runs is [.., { Ended: true }], "it goes on after Stop");
+            }
+            var what = $"{rate} Hz, {channels} channels, {bytes} bytes of {(real ? "floating point" : "whole")} numbers";
+            Check.That(windows.Wrong.Count == 0, $"{what}: it doesn't follow the documentation: " + string.Join(", ", windows.Wrong.Distinct()));
+            Check.Near(windows.Kept(), 0, 0, $"{what}: how many references to Windows' objects it still holds");
+            Check.That(speaker.Runs.Length > 0, $"{what}: nothing is played");
+            if (speaker.Runs.Length == 0) continue;
+            speaker.Smooth(1);
+            var run = speaker.Runs[0];
+            // Not while it fades in or out.
+            var wrong = Enumerable.Range(rate / 20, Math.Max(1, run.Taken - rate / 10)).Max(i => Math.Abs(run.Sound[2 * i] * 100.0 - 3 - i / (double)rate));
+            Check.Note($"{what}: every sample within {wrong * 1000:0.00} ms of its place, the clock {off * 1000:0.0} ms off");
+            // With 16 bits a sample can't tell its time any better than that.
+            Check.That(wrong < (bytes == 2 ? 0.004 : 0.0005), $"{what}: the sound is wrong");
+            Check.That(Math.Abs(off) < 0.01, $"{what}: the clock is wrong");
+            speaker.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Every call can be the first one that fails because the device is gone. Each time the sound has to move to the next
+    /// device, at the right place, and nothing of the old one may be kept.
+    /// </summary>
+    private static void DiesAnywhere()
+    {
+        const int playing = 40, stopping = 10;
+        var problems = new ConcurrentQueue<string>();
+        var offs = new ConcurrentQueue<double>();
+        foreach (var some in Enumerable.Range(0, playing + stopping).Chunk(10))
+        {
+            var threads = some.Select(i => new Thread(() =>
+            {
+                try { Once(i); }
+                catch (Exception e) { problems.Enqueue($"{i}: {e.Message}"); }
+            })).ToList();
+            foreach (var thread in threads) thread.Start();
+            foreach (var thread in threads) thread.Join();
+        }
+        foreach (var problem in problems) Check.That(false, problem);
+        Check.Note($"unplugged at {playing} calls while it was opened and played, and at {stopping} after Stop; on the next device the clock is off by {offs.DefaultIfEmpty().Max() * 1000:0.0} ms at most");
+
+        void Once(int i)
+        {
+            var stops = i >= playing;
+            var what = stops ? $"unplugged {i - playing} calls after Stop" : $"unplugged after {i} calls";
+            // Half of them want their own format, because that takes other calls.
+            FakeSpeaker a = i % 2 == 0 ? new() : new() { Own = (6, 4, true) }, b = new();
+            var windows = new FakeWindows { Chosen = a, Spare = b, Trouble = i % 7 == 6 ? 2 : 0 };
+            Part[] parts = [new("ruler", 0, 90)];
+            using (var track = On(windows))
+            {
+                if (!stops) a.Lasts = i;
+                track.Play(parts, Recording, 3, 1);
+                if (stops)
+                {
+                    if (!SpinWait.SpinUntil(() => a.Runs is [{ Taken: > 2400 }], 3000)) problems.Enqueue($"{what}: it never began");
+                    a.Lasts = i - playing;
+                    track.Stop();
+                    Thread.Sleep(80);
+                    track.Play(parts, Recording, 3, 1);
+                }
+                if (!SpinWait.SpinUntil(() => b.Runs is [.., { Taken: > 9600 }], 3000)) problems.Enqueue($"{what}: no sound on the next device");
+                else lock (b.Gate)
+                {
+                    var (now, run) = (Stopwatch.GetTimestamp(), b.Runs[^1]);
+                    var off = Math.Abs(track.At(now) - run.Sound[2 * (int)run.At(now)] * 100.0);
+                    offs.Enqueue(off);
+                    if (off > 0.02) problems.Enqueue($"{what}: the clock is off by {off * 1000:0.0} ms");
+                }
+            }
+            if (windows.Wrong.Count > 0) problems.Enqueue($"{what}: it doesn't follow the documentation: {string.Join(", ", windows.Wrong.Distinct())}");
+            if (windows.Kept() is not 0 and var kept) problems.Enqueue($"{what}: it still holds {kept} references to Windows' objects");
+            a.Dispose();
+            b.Dispose();
+        }
+    }
+
     /// <summary>With nothing made up, just as the app does it.</summary>
     private static void PlaysHere()
     {
         var film = Films.Open(Films.At("x264.mp4"));
-        using (var hurry = Speaker.Hurry()) Check.Note(hurry is null ? "Windows doesn't put the thread that plays sound first here" : "Windows puts the thread that plays sound first");
+        using (var ready = Speaker.Prepare()) Check.Note(ready.First ? "Windows runs the thread that plays sound before others" : "Windows doesn't run the thread that plays sound before others here");
         using var track = new Soundtrack();
         for (var i = 0; i < 3; i++)
         {
@@ -520,14 +639,22 @@ internal static class SoundtrackTests
 
     private static void UsesTheDevice()
     {
-        const string unheard = "So nobody has heard this app yet. Everything about sound was only tried on the stand-ins above.";
+        const string unproven = """
+            Nobody has heard this app yet. Only a PC with a sound device can prove
+                  that Windows takes our format or, when it refuses that, the device's own one,
+                  that it asks for sound every hundredth of a second and its clock tells what is heard,
+                  that the sound is clean and as loud as it should be,
+                  how long it takes to open a real device and to start it, and
+                  that a real one fails like the stand-ins when somebody pulls it out.
+            """;
+        Check.Note(Devices());
         ISpeaker? device;
         var asked = Stopwatch.GetTimestamp();
         try { device = Speaker.Open(); }
-        catch (Exception e) { throw new NotHere($"Windows can't play sound here: {e.Message} (0x{e.HResult:X8}, after {Seconds(Stopwatch.GetTimestamp() - asked) * 1000:0} ms). {unheard}"); }
-        if (device is null) throw new NotHere($"This machine has no sound device, and Windows took {Seconds(Stopwatch.GetTimestamp() - asked) * 1000:0} ms to say so. {unheard}");
-        Check.Note($"opened in {Seconds(Stopwatch.GetTimestamp() - asked) * 1000:0} ms");
+        catch (Exception e) { throw new NotHere($"Windows can't play sound here: {e.Message} (0x{e.HResult:X8}). {unproven}"); }
+        if (device is null) throw new NotHere($"This machine has no sound device. {unproven}");
         using var speaker = device;
+        Check.Note($"opened in {Seconds(Stopwatch.GetTimestamp() - asked) * 1000:0} ms{(((Speaker)speaker).Fits ? ", but only in its own format" : "")}; it can hold {speaker.Room} frames and takes {speaker.Period} in one go");
         Check.That(!speaker.Outdated, "it is outdated at once");
         for (var turn = 0; turn < 2; turn++)
         {
@@ -537,7 +664,7 @@ internal static class SoundtrackTests
             var (places, wakes) = (new List<(double Place, long When)>(), 0);
             while (given < 48000 * 3)
             {
-                var room = 480 * 8 - speaker.Waiting;
+                var room = Math.Min(480 * 8, speaker.Room) - speaker.Waiting;
                 if (room > 0) { speaker.Give(hum.AsSpan(0, room * 2)); given += room; }
                 if (began == 0) { began = Stopwatch.GetTimestamp(); speaker.Start(); }
                 if (speaker.Hungry.WaitOne(100)) wakes++;
@@ -562,6 +689,32 @@ internal static class SoundtrackTests
     }
 
     // MARK: Help
+
+    /// <summary>What Windows itself says about sound devices here, whether they can be used or not.</summary>
+    private static unsafe string Devices()
+    {
+        var services = new[] { "AudioEndpointBuilder", "Audiosrv" }.Select(name =>
+        {
+            using var ask = Process.Start(new ProcessStartInfo("sc.exe", ["query", name]) { RedirectStandardOutput = true })!;
+            return $"{name} {(ask.StandardOutput.ReadToEnd().Contains("RUNNING") ? "runs" : "doesn't run")}";
+        }).ToList();
+        Guid type = new("BCDE0395-E52F-467C-8E3D-C4579291692E"), side = typeof(IDevices).GUID;
+        void* made;
+        PInvoke.CoCreateInstance(&type, null, CLSCTX.CLSCTX_ALL, &side, &made).ThrowOnFailure();
+        var wrappers = new StrategyBasedComWrappers();
+        // For playing and recording, in all four states.
+        Marshal.ThrowExceptionForHR(((IDevices)wrappers.GetOrCreateObjectForComInstance((nint)made, CreateObjectFlags.None)).EnumAudioEndpoints(2, 15, out var list));
+        var devices = (IDeviceList)wrappers.GetOrCreateObjectForComInstance(list, CreateObjectFlags.None);
+        Marshal.ThrowExceptionForHR(devices.GetCount(out var count));
+        var states = new List<string>();
+        for (uint i = 0; i < count; i++)
+        {
+            Marshal.ThrowExceptionForHR(devices.Item(i, out var one));
+            Marshal.ThrowExceptionForHR(((IDevice)wrappers.GetOrCreateObjectForComInstance(one, CreateObjectFlags.None)).GetState(out var state));
+            states.Add(state switch { 1 => "active", 2 => "switched off", 4 => "not there", 8 => "unplugged", _ => $"state {state}" });
+        }
+        return $"{string.Join(", ", services)}. Windows lists {count} sound devices, whatever state they are in{(count > 0 ? ": " + string.Join(", ", states) : "")}";
+    }
 
     private static double Seconds(long ticks) => ticks / (double)Stopwatch.Frequency;
 

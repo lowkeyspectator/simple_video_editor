@@ -286,7 +286,8 @@ public class StoreTests
         Directory.CreateDirectory(bench.Home);
         File.WriteAllText(bench.List, """
             { "future": { "a": 1 }, "shots": [
-              { "id": "6F9619FF-8B86-D011-B42D-00CF4FC964FF", "path": "/x/a.mp4", "title": "A", "start": 1.5, "end": 4, "sourceDuration": 10, "sourceSize": 7, "colour": "red" },
+              { "id": "6F9619FF-8B86-D011-B42D-00CF4FC964FF", "path": "/x/a.mp4", "title": "A", "start": 1.5, "end": 4, "sourceDuration": 10, "sourceSize": 7, "colour": "red",
+                "copy": { "file": "a.mp4", "offset": 0, "duration": 10, "sum": "c0ffee" } },
               { "id": "7F9619FF-8B86-D011-B42D-00CF4FC964FF", "path": "", "title": "broken", "start": 1, "end": 4 } ] }
             """);
         var store = new Store(bench.Home);
@@ -298,6 +299,7 @@ public class StoreTests
         var text = File.ReadAllText(bench.List);
         Assert.Contains("\"future\"", text);
         Assert.Contains("\"colour\": \"red\"", text);
+        Assert.Contains("\"sum\": \"c0ffee\"", text);
         Assert.Contains("\"speed\": 2", text);
         Assert.DoesNotContain("volume", text);
     }

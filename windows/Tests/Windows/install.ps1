@@ -3,6 +3,7 @@
 param($From)
 $ErrorActionPreference = 'Stop'
 . $PSScriptRoot\desk.ps1
+[Desk]::Limit(300)
 $failed = 0
 function Check($what, $so) { if ($so) { "ok      $what" } else { "FAILED  $what"; $script:failed++ } }
 
@@ -33,11 +34,11 @@ Get-Process $window.Program | Stop-Process
 [Desk]::Dark($false)
 $window = Open-Setup
 Save-Picture 'setup' $window
-Invoke-Click $window 'Install'
 $began = [Diagnostics.Stopwatch]::StartNew()
-Start-Sleep -Milliseconds 700
+$clicks = Invoke-Click $window 'Install'
+Start-Sleep -Milliseconds 400
 Save-Picture 'setup-installs' $window
-Check 'one click on Install is enough, and the app opens' (Wait-For { App } 90)
+Check 'one click on Install is enough, and the app opens' ((Wait-For { App } 90) -and $clicks -eq 1)
 '        after {0:0.0} s' -f $began.Elapsed.TotalSeconds
 Check 'the installer has closed itself' (Wait-For { !([Desk]::Windows() | Where-Object Kind -EQ TWizardForm) } 10)
 if ($failed) { Save-Picture 'failed'; [Desk]::Windows() | ForEach-Object { "        $_" } }
@@ -85,10 +86,10 @@ Start-Process "$folder\unins000.exe"
 $question = Wait-For { [Desk]::Windows() | Where-Object Title -Match 'Uninstall' }
 Start-Sleep 1
 Save-Picture 'remove' $question
-Invoke-Click $question 'Yes'
+Invoke-Click $question 'Yes' | Out-Null
 $done = Wait-For { [Desk]::Windows() | Where-Object { $_.Title -match 'Uninstall' -and $_.Handle -ne $question.Handle -and (Find-Part $_ 'OK') } } 40
 Check 'it says that it is done' $done
-if ($done) { Save-Picture 'removed' $done; Invoke-Click $done 'OK' } else { Save-Picture 'failed'; [Desk]::Windows() | ForEach-Object { "        $_" } }
+if ($done) { Save-Picture 'removed' $done; Invoke-Click $done 'OK' | Out-Null } else { Save-Picture 'failed'; [Desk]::Windows() | ForEach-Object { "        $_" } }
 Check 'the running app was closed' $running.HasExited
 Check 'nothing of the program is left' (Wait-For { !(Test-Path $folder) -and !(Test-Path $link) -and !(Test-Path $entry) -and !(Test-Path $listed) } 15)
 Get-ChildItem $folder -Recurse -ErrorAction Ignore | ForEach-Object { "        left: $($_.FullName)" }

@@ -92,9 +92,10 @@ public sealed partial class MainView
     {
         var picker = new FileOpenPicker(window.AppWindow.Id)
         {
-            CommitButtonText = button, SuggestedStartLocation = PickerLocationId.VideosLibrary, ViewMode = PickerViewMode.Thumbnail, SettingsIdentifier = purpose,
+            CommitButtonText = button, SuggestedStartFolder = editor.Folder, SuggestedStartLocation = PickerLocationId.VideosLibrary,
+            ViewMode = PickerViewMode.Thumbnail, SettingsIdentifier = purpose,
         };
-        foreach (var kind in Editor.Kinds) picker.FileTypeFilter.Add(kind);
+        picker.FileTypeChoices.Add("Videos", [.. Editor.Kinds]);
         return picker;
     }
 

@@ -15,7 +15,7 @@ public sealed class Player : IPlayer, IDisposable
 
     /// <summary>After closing, the last picture stays this long, in case another video opens right away. In milliseconds.</summary>
     private const int Linger = 300;
-    /// <summary>A PC that is too slow for a video shows fewer pictures, but at least one this often. In seconds.</summary>
+    /// <summary>A PC that is too slow for a video shows fewer pictures, but at least one this often, also while it looks for one. In seconds.</summary>
     private const double Rarely = 0.1;
 
     private readonly IMedia media;
@@ -330,8 +330,10 @@ public sealed class Player : IPlayer, IDisposable
     /// <summary>Shows the exact picture, however long it takes to find.</summary>
     private void Find(Order now)
     {
+        var begun = Stopwatch.GetTimestamp();
         // When everything had to be made again while it played, the sound went on. The pictures are a little ahead of it.
-        projector!.Find(now.Waiting is null && heard == now.Number ? Math.Max(moment, sound.At(Stopwatch.GetTimestamp())) : now.From, now.Cancel);
+        var place = now.Waiting is null && heard == now.Number ? Math.Max(moment, sound.At(begun)) : now.From;
+        projector!.Find(place, now.Cancel, now.Waiting is null ? null : Pass);
         lock (gate)
         {
             if (order != now.Number) return;
@@ -346,6 +348,14 @@ public sealed class Player : IPlayer, IDisposable
             (waiting, opening) = (null, false);
         }
         now.Waiting?.TrySetResult();
+
+        // Some videos can only be entered every few seconds, and it takes a while to decode everything from there on. So
+        // that something happens, a picture on the way is shown now and then if it is nearer than the one on the screen.
+        void Pass()
+        {
+            if (Stopwatch.GetElapsedTime(Math.Max(begun, painted)).TotalSeconds < Rarely) return;
+            if (stage!.Picture is null || Math.Abs(projector!.Time - place) < Math.Abs(stage.Time - place)) Show();
+        }
     }
 
     /// <summary>With every refresh of the screen: shows the picture whose time has come, and decodes the one after it.</summary>

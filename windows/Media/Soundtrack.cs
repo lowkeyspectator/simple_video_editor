@@ -11,7 +11,7 @@ namespace SimpleVideoEditor.Media;
 internal sealed class Soundtrack : IDisposable
 {
     private const int Ahead = Resample.Rate;            // frames mixed in advance
-    private const int Reach = Resample.Rate / 25;       // frames the device has in advance. A pause or a new volume is heard after them
+    private const int Reach = Resample.Rate / 25;       // frames the device usually has in advance. A pause or a new volume is heard after them
     private const int Enough = Reach / 2;               // frames to begin with
     private const int Fade = Resample.Rate / 200;       // frames in which sound dies away
 
@@ -215,7 +215,7 @@ internal sealed class Soundtrack : IDisposable
 
     private void Playing()
     {
-        using var hurry = Speaker.Hurry();
+        using var ready = Speaker.Prepare();
         ISpeaker? speaker = null;
         Voice? voice = null;
         long look = 0, opened = 0;      // when to look for a device again, and when that last happened
@@ -311,7 +311,10 @@ internal sealed class Soundtrack : IDisposable
     private sealed class Voice(Soundtrack track, Mix mix, ISpeaker speaker, long shift)
     {
         private readonly WaitHandle[] news = [track.wake, speaker.Hungry];
-        private readonly float[] block = new float[Reach * Resample.Channels];
+        // Some devices take more in one go than others, and some can hold less.
+        private readonly int reach = Math.Min(Math.Max(Reach, 3 * speaker.Period), speaker.Room);
+        private readonly int least = Math.Max(Enough / 2, speaker.Period);
+        private readonly float[] block = new float[Math.Max(Reach, 3 * speaker.Period) * Resample.Channels];
         private float level = shift == 0 ? (float)track.Volume : 0;     // the mix fades in at its beginning, but not anywhere else
         private long given, taken;      // frames handed over, and how many of them the device has begun to play
         private long moved;             // when that last went up
@@ -349,26 +352,33 @@ internal sealed class Soundtrack : IDisposable
                 var last = block.AsSpan(0, 2 * Fade * Resample.Channels);
                 last[(n * Resample.Channels)..].Clear();
                 for (var i = 0; i < n * Resample.Channels; i++) last[i] = Math.Clamp(last[i] * level * (n - 1 - i / Resample.Channels) / n, -1, 1);
-                speaker.Give(last);
-                var begun = Stopwatch.GetTimestamp();
-                while (speaker.Waiting > 0 && Stopwatch.GetElapsedTime(begun).TotalSeconds < 0.2) speaker.Hungry.WaitOne(20);
+                if (Down(speaker.Room - 2 * Fade)) speaker.Give(last);
+                Down(0);
             }
             speaker.Stop();
         }
 
+        /// <summary>Waits until the device has only so many frames left. False when that takes too long.</summary>
+        private bool Down(int left)
+        {
+            for (var begun = Stopwatch.GetTimestamp(); speaker.Waiting > left; speaker.Hungry.WaitOne(20))
+                if (Stopwatch.GetElapsedTime(begun).TotalSeconds > 0.4) return false;
+            return true;
+        }
+
         private void Fill(int waiting)
         {
-            for (int n; waiting < Reach; waiting += n)
+            for (int n; waiting < reach; waiting += n)
             {
                 // When the mixing can't keep up, silence is played instead, and what comes too late is left out.
                 var late = shift + given - mix.Taken;
                 if (late > 0) late -= track.Take(mix, late);
-                n = late == 0 ? track.Take(mix, Reach - waiting, block) : 0;
+                n = late == 0 ? track.Take(mix, reach - waiting, block) : 0;
                 var sound = n > 0;
                 if (!sound)
                 {
-                    if (late >= 0 && (mix.Done || !started || waiting > Enough / 2)) return;
-                    n = (int)Math.Min(Reach - waiting, late < 0 ? -late : Resample.Rate / 100);
+                    if (late >= 0 && (mix.Done || !started || waiting > least)) return;
+                    n = (int)Math.Min(reach - waiting, late < 0 ? -late : Resample.Rate / 100);
                     block.AsSpan(0, n * Resample.Channels).Clear();
                     level = 0;
                 }

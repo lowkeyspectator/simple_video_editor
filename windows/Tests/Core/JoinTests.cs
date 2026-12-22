@@ -41,6 +41,32 @@ public class JoinTests(ITestOutputHelper log) : Joining(log)
     public void JoinsAVideoMadeByTheMacApp(bool made) => Check("from-mac.mp4", [new(Samples.Get("macreel.mp4"), 0, 4.5)],
         [.. Expected(Samples.Get("count30.mp4"), 3.5, 5, 0), .. Expected(Samples.Get("count30.mp4"), 10.2, 12.2, 1.5), .. Expected(Samples.Get("count30.mp4"), 7, 8, 3.5)], [0.5, 2.3, 3.3, 3.5], With(made), hidden: 4);
 
+    /// <summary>Windows' own encoder and some cameras begin every picture with a mark. Data in front of it makes two pictures of one for Windows.</summary>
+    [Theory, InlineData("x264.mp4"), InlineData("hevc.mp4")]
+    public void NothingIsPutInFrontOfAMark(string name)
+    {
+        var hevc = name == "hevc.mp4";
+        var marked = Samples.Output("marked-" + name);
+        string[] codec = hevc ? ["-c:v", "libx265", "-preset", "superfast", "-x265-params", "log-level=none:aud=1:keyint=60:bframes=2", "-tag:v", "hvc1"]
+            : ["-c:v", "libx264", "-preset", "veryfast", "-x264-params", "aud=1:keyint=60:bframes=2"];
+        Samples.Run("ffmpeg", ["-v", "error", "-nostdin", "-y", "-i", Samples.Get(name), "-t", "8", "-c:a", "copy", .. codec, marked]);
+        var mark = hevc ? 35 : 9;
+        // Or this would prove nothing. Only the very first picture has none.
+        Assert.All(Kinds(marked).Pictures.Skip(1), p => Assert.Equal(mark, p[0]));
+
+        Check("marks-" + name, [new(Samples.Get(name), 3.5, 5), new(marked, 4.1, 7.1), new(Samples.Get(name), 7.1, 8)], remake: Samples.Remake);
+        var (track, pictures) = Kinds(Samples.Output("made-marks-" + name));
+        Assert.All(pictures, p => Assert.DoesNotContain(mark, p.Skip(1)));
+        // The start-up data is there, though, wherever decoding can begin.
+        Assert.All(pictures.Where((_, i) => track.IsKey(i)), p => Assert.Equal(hevc ? 32 : 7, p[0]));
+    }
+
+    private static (Track Track, List<List<int>> Pictures) Kinds(string file)
+    {
+        var (track, pictures) = Pieces(file);
+        return (track, pictures.ConvertAll(p => p.ConvertAll(x => track.Codec.StartsWith('h') ? x[0] >> 1 & 63 : x[0] & 31)));
+    }
+
     [Fact]
     public void StartsAndEndsOnTheRightPicture()
     {
@@ -122,6 +148,8 @@ public class JoinTests(ITestOutputHelper log) : Joining(log)
 /// <summary>Checks every picture and beep of a joined video with ffmpeg.</summary>
 public abstract class Joining(ITestOutputHelper log)
 {
+    protected ITestOutputHelper Log { get; } = log;
+
     /// <summary>Three ranges out of order, cut between key pictures, and never inside a beep.</summary>
     protected static (double Start, double End)[] Ranges(string name) => name switch
     {
@@ -131,6 +159,20 @@ public abstract class Joining(ITestOutputHelper log)
     };
 
     protected static Remake? With(bool made) => made ? new Remake(Samples.Remake) : null;
+
+    /// <summary>What every stored picture is made of, with the start-up data that may come in front.</summary>
+    protected static (Track Track, List<List<byte[]>> Pictures) Pieces(string file)
+    {
+        var video = Movie.Read(file).Video!;
+        var data = File.ReadAllBytes(file);
+        return (video, [.. Enumerable.Range(0, video.Count).Select(i =>
+        {
+            var pieces = new List<byte[]>();
+            for (int at = (int)video.Offsets[i], end = at + video.Sizes[i]; at < end; at += 4 + pieces[^1].Length)
+                pieces.Add(data[(at + 4)..(at + 4 + System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(at)))]);
+            return pieces;
+        })]);
+    }
 
     protected static Cut[] Usual(string name) => [.. Ranges(name).Select(r => new Cut(Samples.Get(name), r.Start, r.End))];
 
@@ -175,7 +217,7 @@ public abstract class Joining(ITestOutputHelper log)
         var all = Samples.Pictures(output);
         var seen = Samples.Seen(output);
         var heard = Movie.Read(output).Sound is null ? [] : Samples.Beeps(output);
-        log.WriteLine($"{name}: {seen.Count} pictures and {all.Count - seen.Count} hidden ones in {took:0} ms; {Samples.Rate(output)}; beeps {string.Join(' ', heard.Select(b => b.ToString("0.000", CultureInfo.InvariantCulture)))}");
+        Log.WriteLine($"{name}: {seen.Count} pictures and {all.Count - seen.Count} hidden ones in {took:0} ms; {Samples.Rate(output)}; beeps {string.Join(' ', heard.Select(b => b.ToString("0.000", CultureInfo.InvariantCulture)))}");
 
         pictures ??= expected;
         Assert.Equal(pictures.Select(p => p.Number), seen.Select(p => p.Number));

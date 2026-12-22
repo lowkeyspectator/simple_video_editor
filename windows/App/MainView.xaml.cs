@@ -136,8 +136,8 @@ public sealed partial class MainView : UserControl
             if (Browsing == value) return;
             Clips.RequestedTheme = editor.Showing.Screen == Screen.Library ? ElementTheme.Default : ElementTheme.Dark;
             Clips.Visibility = Beside.Visibility = Look.When(value);
+            Fit();
             if (value) Clips.Arrive(); else TakeFocus();
-            cinema?.Update();
         }
     }
 
@@ -162,6 +162,11 @@ public sealed partial class MainView : UserControl
 
     private void FilesOver(object sender, DragEventArgs e)
     {
+#if DRIVE
+        var offer = $"{string.Join(", ", e.DataView.AvailableFormats)}\n";
+        var notes = Path.Combine(App.Home, "offered.txt");
+        if (!File.Exists(notes) || !File.ReadAllText(notes).EndsWith(offer)) File.AppendAllText(notes, offer);
+#endif
         if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
         e.AcceptedOperation = DataPackageOperation.Copy;
         e.DragUIOverride.IsCaptionVisible = false;
@@ -207,7 +212,10 @@ public sealed partial class MainView : UserControl
         SearchBox.Width = Math.Clamp(to - from, 120, 360);
         SearchBox.Margin = new(Math.Clamp((width - SearchBox.Width) / 2, from, Math.Max(from, to - SearchBox.Width)), 0, 0, 0);
         Clips.Width = Math.Min(340 * (1 + (Look.TextScale - 1) / 2), Math.Max(280, width - 24));
-        cinema?.Fit(width, right);
+        // The list of clips lies over the right side. What belongs in the middle moves over for it, if there is room.
+        var covered = Browsing && width - Clips.Width >= 572 ? Clips.Width + 12 : 0;
+        Message.Margin = new(16, 64, 16 + covered, 0);
+        cinema?.Fit(width, right, covered);
     }
 
     public void FullChanged(bool full)

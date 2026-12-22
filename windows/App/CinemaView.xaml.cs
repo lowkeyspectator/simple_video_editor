@@ -169,7 +169,9 @@ public sealed partial class CinemaView : UserControl
 
     private bool compact;
 
-    public void Fit(double width, double right)
+    /// <param name="right">Room for the window's buttons.</param>
+    /// <param name="covered">How much of the right side lies under the list of clips.</param>
+    public void Fit(double width, double right, double covered)
     {
         // Bigger text needs a wider window for the same buttons.
         width /= Look.TextScale;
@@ -180,8 +182,9 @@ public sealed partial class CinemaView : UserControl
         StartWords.Text = compact ? "Start" : "Start here";
         EndWords.Text = compact ? "End" : "End here";
         Collection.Brief = width < 900;
-        Dock.Margin = compact ? new(12, 0, 12, 12) : new(24, 0, 24, 24);
-        Dock.Fit(width);
+        Dock.Margin = compact ? new(12, 0, 12 + covered, 12) : new(24, 0, 24 + covered, 24);
+        Forwards.Margin = new(16, 0, 16 + covered, 0);
+        Dock.Fit(width - covered / Look.TextScale);
         Update();
     }
 

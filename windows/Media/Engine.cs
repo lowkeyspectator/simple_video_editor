@@ -54,6 +54,14 @@ public sealed class Engine : IMedia, IDisposable
         return video.HasSound ? Listener.Moments(video, cancel) : [];
     }, cancel);
 
+    public Task<float[][]?> LevelsAsync(string file, int first, int blocks, CancellationToken cancel = default) => Task.Run<float[][]?>(async () =>
+    {
+        var video = await OpenAsync(file, cancel);
+        if (!video.HasSound) return null;
+        using var sound = new SoundReader(video.Playable, video.SoundLead);
+        return Levels.Read(sound, first, blocks, cancel);
+    }, cancel);
+
     public Task ExportAsync(Reel reel, ExportSettings settings, string destination, IProgress<double>? progress = null, CancellationToken cancel = default) => Task.Factory.StartNew(() =>
     {
         var files = reel.Pieces.Select(p => p.Source).DistinctBy(s => s.File).ToDictionary(s => s.File);

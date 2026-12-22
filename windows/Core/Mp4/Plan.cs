@@ -211,8 +211,9 @@ internal sealed class Plan : IDisposable
 
     private static byte[] Entry(Track t, int sample) => t.Entries[Math.Min(t.EntryOf?[sample] ?? 0, t.Entries.Count - 1)];
 
-    private SafeFileHandle Open(Movie movie) => files.TryGetValue(movie.Path, out var file) ? file
-        : files[movie.Path] = File.OpenHandle(movie.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+    private SafeFileHandle Open(Movie movie) => Handle(movie.Path);
+    private SafeFileHandle Handle(string path) => files.TryGetValue(path, out var file) ? file
+        : files[path] = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
 
     // MARK: Pictures next to a cut
 
@@ -376,8 +377,19 @@ internal sealed class Plan : IDisposable
     private void RepeatStartUp()
     {
         if (Video.Kinds.Count < 2) return;
-        var data = Video.Kinds.ConvertAll(k => Picture.StartUp(k.Own));
-        foreach (ref var p in CollectionsMarshal.AsSpan(Video.Packets)) if (p.Key) p.Lead = data[p.Kind];
+        var most = Demand.Most(Video.Kinds.Select(k => k.Own));
+        for (var i = 0; i < Video.Entries.Count; i++) Video.Entries[i] = most.In(Video.Entries[i]);
+        var data = Video.Kinds.ConvertAll(k => Picture.StartUp(most.In(k.Own)));
+        foreach (ref var p in CollectionsMarshal.AsSpan(Video.Packets))
+        {
+            if (!p.Key) continue;
+            p.Lead = data[p.Kind];
+            // Windows takes a mark after that data for the start of another picture, one without a time.
+            if (p.File is null || Picture.Mark(Video.Kinds[p.Kind].Own, Handle(p.File), p.From, p.Length) is not (> 0 and var mark)) continue;
+            p.From += mark;
+            p.Length -= mark;
+            p.Changes = p.Changes is null ? null : [.. p.Changes.Select(c => (c.At - mark, c.Value))];
+        }
     }
 
     // MARK: Sound

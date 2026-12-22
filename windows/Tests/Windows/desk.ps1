@@ -85,7 +85,8 @@ public static class Desk
     [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(IntPtr window, int what, [Out] int[] value, int size);
     [DllImport("user32")] static extern IntPtr WindowFromPoint(Place point);
     [DllImport("user32")] static extern IntPtr GetAncestor(IntPtr window, uint which);
-    [DllImport("user32")] static extern bool ShowWindow(IntPtr window, int how);
+    [DllImport("user32")] static extern bool ShowWindowAsync(IntPtr window, int how);
+    [DllImport("user32")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint how);
     [DllImport("user32")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32")] static extern void mouse_event(uint what, int x, int y, int data, IntPtr extra);
 
@@ -116,35 +117,49 @@ public static class Desk
         return all;
     }
 
-    /// <summary>GitHub's machines are so new that Windows still asks its first questions, over every other window.</summary>
-    public static void Uncover()
-    {
-        for (var i = 0; i < 8; i++)
-        {
-            var window = GetAncestor(WindowFromPoint(new() { X = Width / 2, Y = Height / 2 }), 2);
-            if (window == IntPtr.Zero || Look(window).Kind is "Progman" or "WorkerW") return;
-            Console.WriteLine($"Hidden: {Look(window)}");
-            ShowWindow(window, 0);
-            System.Threading.Thread.Sleep(700);
-        }
-    }
+    /// <summary>Puts whatever lies in the middle of the screen out of sight. GitHub's machines are so new that Windows still asks its first questions there.</summary>
+    public static void Uncover() => Hide(Width / 2, Height / 2, top => Look(top).Kind is "Progman" or "WorkerW");
 
-    /// <summary>A real click. Whatever else lies over the window at that place is put out of sight first.</summary>
-    public static void Click(IntPtr window, int x, int y)
+    /// <summary>A real click, but only if it lands on that window. On a console it would stop the program inside, and one of them is GitHub's own.</summary>
+    public static bool Click(Shown window, int x, int y)
     {
-        for (var i = 0; i < 6; i++)
-        {
-            var top = GetAncestor(WindowFromPoint(new() { X = x, Y = y }), 2);
-            if (top == IntPtr.Zero || top == window || Look(top).Kind == Look(window).Kind) break;
-            Console.WriteLine($"Hidden: {Look(top)}");
-            ShowWindow(top, 0);
-            System.Threading.Thread.Sleep(400);
-        }
+        SetWindowPos(window.Handle, (IntPtr)(-1), 0, 0, 0, 0, 0x4013);      // above the others, without waiting for it
+        System.Threading.Thread.Sleep(200);
+        if (!Hide(x, y, top => top == window.Handle || Look(top).Kind == window.Kind)) return false;
         SetCursorPos(x, y);
         System.Threading.Thread.Sleep(80);
         mouse_event(2, 0, 0, 0, IntPtr.Zero);
         System.Threading.Thread.Sleep(40);
         mouse_event(4, 0, 0, 0, IntPtr.Zero);
+        return true;
+    }
+
+    /// <summary>Hides the windows at a place until the right one is on top.</summary>
+    static bool Hide(int x, int y, Func<IntPtr, bool> right)
+    {
+        for (var i = 0; i < 10; i++)
+        {
+            var top = GetAncestor(WindowFromPoint(new() { X = x, Y = y }), 2);
+            if (top == IntPtr.Zero) return false;
+            if (right(top)) return true;
+            Console.WriteLine($"Hidden: {Look(top)}");
+            ShowWindowAsync(top, 0);
+            System.Threading.Thread.Sleep(700);
+        }
+        return false;
+    }
+
+    /// <summary>Ends the script if it takes too long, and says what is on the screen then.</summary>
+    public static void Limit(int seconds)
+    {
+        void After(int time, Action what) => new System.Threading.Thread(() =>
+        {
+            System.Threading.Thread.Sleep(time * 1000);
+            what();
+            System.Diagnostics.Process.GetCurrentProcess().Kill();
+        }) { IsBackground = true }.Start();
+        After(seconds, () => Console.WriteLine($"Stopped after {seconds} s. On the screen:\n  {string.Join("\n  ", Windows())}"));
+        After(seconds + 10, () => { });
     }
 
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr w, string l, uint flags, uint time, out IntPtr result);
@@ -219,10 +234,15 @@ function Find-Part($window, $name) {
     $all | Where-Object { ($_.Current.Name -replace '&') -eq $name } | Select-Object -Last 1
 }
 
-# A real click, so it only works on what can be seen.
+# Clicks on something until it has gone, as every button here goes when it is pressed. Gives the number of clicks.
 function Invoke-Click($window, $name) {
-    $part = Wait-For { Find-Part $window $name } 5
-    if (!$part) { throw "There is no $name in $window" }
-    $place = $part.Current.BoundingRectangle
-    [Desk]::Click($window.Handle, $place.X + $place.Width / 2, $place.Y + $place.Height / 2)
+    foreach ($click in 1..4) {
+        $part = Wait-For { Find-Part $window $name } 5
+        if (!$part) { break }
+        $place = $part.Current.BoundingRectangle
+        if (![Desk]::Click($window, $place.X + $place.Width / 2, $place.Y + $place.Height / 2)) { break }
+        if (Wait-For { try { !(Find-Part $window $name) } catch { $true } } 4) { return $click }
+    }
+    Save-Picture 'no-click'
+    throw "Can't press $name in $window. On the screen:`n  $([Desk]::Windows() -join "`n  ")"
 }

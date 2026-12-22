@@ -18,6 +18,14 @@ internal static class Samples
         return Path.GetFullPath(Path.Combine(Folder!, name));
     }
 
+    /// <summary>Videos that other systems made. They are kept with the tests, because only those systems can make them.</summary>
+    public static string Other(string name)
+    {
+        for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
+            if (Path.Combine(folder.FullName, "videos", "others", name) is var file && File.Exists(file)) return file;
+        throw new FileNotFoundException(null, name);
+    }
+
     public static string Output(string name)
     {
         var folder = Keep ?? Path.Combine(Path.GetTempPath(), "simple_video_editor-tests");

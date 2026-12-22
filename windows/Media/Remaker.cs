@@ -11,6 +11,9 @@ namespace SimpleVideoEditor.Media;
 /// <param name="folder">Where to put them.</param>
 internal sealed unsafe class Remaker(Func<string, MediaInfo> find, string folder)
 {
+    /// <summary>For a test that compares.</summary>
+    internal bool Between { get; init; }
+
     /// <summary>See <see cref="Remake"/>.</summary>
     public IReadOnlyList<string>? Make(Movie like, IReadOnlyList<Patch> patches, IProgress<double>? progress, CancellationToken cancel)
     {
@@ -22,7 +25,7 @@ internal sealed unsafe class Remaker(Func<string, MediaInfo> find, string folder
             try
             {
                 using var gpu = new Gpu(software: !chip);
-                if (chip ? !Encoder.OnChip(kind, gpu) : !Encoder.InSoftware(kind, like.Video!.Stored.Height)) continue;
+                if (chip ? !Encoder.OnChip(kind, gpu) : !Encoder.InSoftware(kind, like.Video!.Stored)) continue;
                 return Make(kind, like, patches, gpu, progress, cancel);
             }
             catch (Exception e) when (e is not OperationCanceledException) { }
@@ -47,7 +50,7 @@ internal sealed unsafe class Remaker(Func<string, MediaInfo> find, string folder
                     cancel.ThrowIfCancellationRequested();
                     var picture = readers.For(find(source)).At(time, 0, cancel) ?? throw new InvalidOperationException("A picture is missing.");
                     var format = picture.Format;
-                    encoder ??= new(file, new(kind, format.Shown.Width, format.Shown.Height, (30, 1), format.Colours, format.Deep, Bits(like, format), 90), gpu.Manager);
+                    encoder ??= new(file, new(kind, format.Shown.Width, format.Shown.Height, (30, 1), format.Colours, format.Deep, Bits(like, format), 90, Between: Between), gpu.Manager);
                     using var blank = encoder.Blank(cancel);
                     if (!Copy(picture, blank, gpu)) throw new InvalidOperationException("Only one of the pictures is on the graphics chip.");
                     encoder.Add(blank);
