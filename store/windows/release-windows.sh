@@ -49,5 +49,5 @@ cat << END
 
 Nothing has been published. To publish it:
 
-  gh release create windows-v$V $OUT/files/* --repo $REPO --target $COMMIT --title "simple_video_editor $V for Windows" --notes-file notes-windows-$V.md
+  gh release create windows-v$V $OUT/files/* --repo $REPO --target $COMMIT --title "simple_video_editor $V for Windows" --latest=false --notes-file notes-windows-$V.md
 END
