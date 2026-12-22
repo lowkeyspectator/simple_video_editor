@@ -63,8 +63,14 @@ public sealed partial class App : Application
         Open(Environment.GetCommandLineArgs());
         AppInstance.GetCurrent().Activated += (_, e) =>
         {
-            if (e.Data is ILaunchActivatedEventArgs launch)
-                Window.DispatcherQueue.TryEnqueue(() => Open(Words().Matches(launch.Arguments).Select(m => m.Value.Trim('"'))));
+            // Read right here, because this belongs to the other copy of the app, which ends once this returns.
+            string[] words = e.Data switch
+            {
+                IFileActivatedEventArgs files => [.. files.Files.Select(f => f.Path)],      // from the Microsoft Store
+                ILaunchActivatedEventArgs launch => [.. Words().Matches(launch.Arguments).Select(m => m.Value.Trim('"'))],
+                _ => []
+            };
+            Window.DispatcherQueue.TryEnqueue(() => Open(words));
         };
     }
 

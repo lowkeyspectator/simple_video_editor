@@ -25,6 +25,7 @@ internal static class PlayerTests
         await Check.Run("Player: plays parts as one", () => Parts(engine));
         await Check.Run("Player: pauses on the picture on screen", () => Pauses(engine));
         await Check.Run("Player: stops at the end", () => Ends(engine));
+        await Check.Run("Player: keeps the screen on while it plays", () => Stays(engine));
         await Check.Run("Player: jumps while it plays", () => Leaps(engine));
         await Check.Run("Player: keeps its speed and its place", () => Orders(engine));
         await Check.Run("Player: does what was said last while it opens", () => Early(engine));
@@ -202,8 +203,21 @@ internal static class PlayerTests
         return all[Math.Max(0, all.FindLastIndex(w => w.Time <= from + 0.0005))..];
     }
 
-    /// <summary>How long it takes from one refresh to the next, in seconds. Measured first, because Windows leaves some out on these machines.</summary>
-    private static double refresh = 1 / 60.0;
+    /// <summary>
+    /// When the screen refreshed. Somebody watches that all the time, because the machines that run this have no real
+    /// screen, and Windows leaves out more refreshes at one time than at another. Nobody can show a picture then.
+    /// </summary>
+    private static readonly List<long> refreshes = [];
+
+    /// <summary>How long it took from one refresh to the next on average, in seconds.</summary>
+    private static double Pace(long from, long until)
+    {
+        lock (refreshes)
+        {
+            var count = refreshes.Count(t => t > from && t <= until);
+            return count < 10 ? 1 / 60.0 : Stopwatch.GetElapsedTime(from, until).TotalSeconds / count;
+        }
+    }
 
     /// <summary>Compares what was seen with what should have been, and tells how punctual it was.</summary>
     /// <param name="missing">How many of the pictures may be left out, from 0 to 1, apart from those that are up for hardly longer than a refresh.</param>
@@ -227,7 +241,8 @@ internal static class PlayerTests
         Check.That(wrong.Count == 0, $"{wrong.Count} of {seen.Count} are wrong: {string.Join(", ", wrong.Take(8))}");
         Check.That(seen.Count > 5, $"only {seen.Count} pictures were seen");
         if (seen.Count < 6) return;
-        var fleeting = wanted.Take(next).Zip(wanted.Skip(1)).Select(w => (w.Second.Time - w.First.Time) / rate / refresh).Where(r => r < 1.5).Sum(r => Math.Max(0, 1 - r) + 0.1);
+        var pace = Pace(seen[0].Sight.At, seen[^1].Sight.At);
+        var fleeting = wanted.Take(next).Zip(wanted.Skip(1)).Select(w => (w.Second.Time - w.First.Time) / rate / pace).Where(r => r < 1.5).Sum(r => Math.Max(0, 1 - r) + 0.1);
         Check.That(left <= missing * next + fleeting, $"{left} of {next} pictures were left out instead of {missing * next + fleeting:0}: {string.Join(", ", holes.Take(12))}");
 
         // The first one was there before the sound.
@@ -235,23 +250,31 @@ internal static class PlayerTests
         var rhythm = seen.Skip(1).Zip(seen.Skip(2)).Select(p => Ms(p.Second.Sight.At - p.First.Sight.At) - (p.Second.Sight.Time - p.First.Sight.Time) / rate * 1000).ToList();
         var order = off.Order().ToList();
         Check.Note($"{seen.Count} pictures, {left} left out; handed to Windows {-off.Average():0.0} ms before they are due, 5% less than {-order[(int)(order.Count * 0.95)]:0.0}, 5% more than {-order[order.Count / 20]:0.0}, from {-order[^1]:0.0} to {-order[0]:0.0}; " +
-            $"the rhythm is {Math.Sqrt(rhythm.Average(r => r * r)):0.0} ms off, {rhythm.Max(Math.Abs):0.0} at most");
+            $"the rhythm is {Math.Sqrt(rhythm.Average(r => r * r)):0.0} ms off, {rhythm.Max(Math.Abs):0.0} at most; the screen refreshed every {pace * 1000:0.0} ms");
         Check.That(order[order.Count / 20] > -60, $"5% come more than {-order[order.Count / 20]:0} ms too early");
         Check.That(order[(int)(order.Count * 0.95)] < late, $"5% come more than {order[(int)(order.Count * 0.95)]:0} ms too late");
     }
 
     // MARK: Checks
 
-    private static void Refreshes()
+    private static async Task Refreshes()
     {
         var beat = new Beat();
         beat.Look();
-        beat.Wait();
-        var times = Enumerable.Range(0, 200).Select(_ => beat.Wait()).ToList();
+        new Thread(() =>
+        {
+            while (true)
+            {
+                var time = beat.Wait();
+                lock (refreshes) refreshes.Add(time);
+            }
+        }) { IsBackground = true, Priority = ThreadPriority.AboveNormal }.Start();
+        await Task.Delay(3500);
+        List<long> times;
+        lock (refreshes) times = [.. refreshes.Skip(1)];
         var gaps = times.Zip(times.Skip(1)).Select(p => Ms(p.Second - p.First)).Order().ToList();
         Check.Note($"Windows says {Stopwatch.Frequency / (double)beat.Length:0.00} refreshes a second. Waiting for one takes {gaps.Average():0.00} ms on average, 90% from {gaps[10]:0.00} to {gaps[^10]:0.00}, {gaps[^1]:0.00} at most");
         Check.That(gaps.Average() is > 1.5 and < 40, "that is no refresh");
-        refresh = gaps.Average() / 1000;
     }
 
     /// <summary>
@@ -261,6 +284,10 @@ internal static class PlayerTests
     private static async Task Costs(Engine engine)
     {
         using var gpu = new Gpu();
+        var about = gpu.About();
+        Check.Note($"{gpu.Name} (maker {about.VendorId:x}, kind {about.DeviceId:x}) counts as {(gpu.Real ? "a" : "no")} graphics chip");
+        // Its name is the same in every language. In the app, this decides who enlarges the pictures.
+        Check.That(gpu.Real != (gpu.Name == "Microsoft Basic Render Driver"), "Windows' stand-in isn't recognised");
         foreach (var name in new[] { "x264.mp4", "big.mp4" })
         {
             var video = await Film(engine, name);
@@ -298,7 +325,7 @@ internal static class PlayerTests
     private static void Load(Engine engine, MediaInfo video, bool real)
     {
         const int width = 1920, height = 1080;
-        using var cinema = new Cinema(engine, width, height, software => new(software) { Real = real });
+        using var cinema = new Cinema(engine, width, height, software => real ? new Gpu(software) { Real = true } : new Gpu(software));
         cinema.Open(video, 2).GetAwaiter().GetResult();
         using var window = new Display(cinema.Player.SwapChain, width, height);
         window.Rest(500);
@@ -478,7 +505,10 @@ internal static class PlayerTests
             for (var i = 1; i <= 30; i++) ahead.Add(await Go(at + i, video.Frames.At(at + i)));
             var back = new List<double>();
             for (var i = 29; i >= 0; i--) back.Add(await Go(at + i, video.Frames.At(at + i)));
-            Check.Note($"{name}: 40 jumps take {jumps.Average():0} ms on average, {jumps.Max():0} at most, and something nearer is there after {first.Average():0} ms, {first.Max():0} at most; a step ahead {ahead.Average():0.0} ms, back {back.Average():0} ms, {back.Max():0} at most");
+            // The further the last key picture is away, the longer it takes to go back. In these videos that is at the end.
+            var late = new List<double>();
+            for (var i = video.Frames.Count - 1; late.Count < 9; i--) late.Add(await Go(i, video.Frames.At(i)));
+            Check.Note($"{name}: 40 jumps take {jumps.Average():0} ms on average, {jumps.Max():0} at most, and something nearer is there after {first.Average():0} ms, {first.Max():0} at most; a step ahead {ahead.Average():0.0} ms, back {back.Average():0} ms, {back.Max():0} at most, and {late.Skip(1).Average():0} ms at the end of the video");
 
             async Task<double> Go(int n, double time)
             {
@@ -636,6 +666,38 @@ internal static class PlayerTests
         cinema.Player.Pause();
         await Task.Delay(60);
         Judge(cinema.Sights.Skip(before), Wanted(await Programme(engine, new Part(video.File, 18, video.Duration))), 1);
+    }
+
+    private static async Task Stays(Engine engine)
+    {
+        var video = await Film(engine, "count30.mp4");
+        using var cinema = new Cinema(engine);
+        await cinema.Open(video, 1);
+        var early = Asked() ?? throw new NotHere("Windows only tells administrators what keeps the screen on.");
+        Check.That(!early, "the screen is kept on before anything plays");
+        cinema.Player.Play(1);
+        await Task.Delay(300);
+        Check.That(Asked() == true, "the screen may go dark while it plays");
+        cinema.Player.Pause();
+        await Task.Delay(300);
+        Check.That(Asked() == false, "the screen is kept on during a pause");
+        _ = cinema.Player.SeekAsync(video.Duration - 0.5);
+        cinema.Player.Play(1);
+        await cinema.Finish(5);
+        await Task.Delay(300);
+        Check.That(Asked() == false, "the screen is kept on after the end");
+
+        // First comes everything that keeps the screen on, and after an empty line what keeps the PC itself awake.
+        static bool? Asked()
+        {
+            using var ask = Process.Start(new ProcessStartInfo("powercfg", "/requests") { RedirectStandardOutput = true })!;
+            var said = ask.StandardOutput.ReadToEnd().ReplaceLineEndings("\n").Trim();
+            ask.WaitForExit();
+            if (ask.ExitCode != 0) return null;
+            var screen = said.Split("\n\n")[0];
+            Check.Note(screen.Replace("\n", " | "));
+            return screen.Contains("Playing a video");
+        }
     }
 
     private static async Task Leaps(Engine engine)

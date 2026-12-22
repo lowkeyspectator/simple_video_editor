@@ -346,6 +346,9 @@ public class EditorTests
         editor.PlaySelection();
         await Ui.Until(() => bench.Player.Time == 100);
         Assert.True(editor.Head.Playing);
+        Assert.Equal((2, 10), (editor.Until(102), editor.Until(double.PositiveInfinity)));
+        editor.SetRate(2);
+        Assert.Equal((1, 5, 0), (editor.Until(102), editor.Until(500), editor.Until(90)));
         bench.Player.Time = 109.99;
         editor.Tick();
         Assert.True(editor.Head.Playing);
@@ -481,6 +484,20 @@ public class EditorTests
         await Ui.Until(() => editor.Videos.Count == 4);
         File.Move(fresh, Path.ChangeExtension(fresh, ".part"));
         await Ui.Until(() => editor.Videos.Count == 3);
+    });
+
+    [Fact]
+    public void AFolderNeverLooksEmptyWhileItIsRead() => Ui.Run(async () =>
+    {
+        using var bench = new Bench();
+        var editor = bench.Editor;
+        bench.Media.Make(bench.Footage, "Game.mkv");
+        var empty = false;
+        editor.PropertyChanged += (_, _) => empty |= !editor.Scanning && editor.Videos.Count == 0;
+        editor.Start();
+        await Ui.Until(() => !editor.Scanning);
+        Assert.Single(editor.Videos);
+        Assert.False(empty);
     });
 
     [Fact]

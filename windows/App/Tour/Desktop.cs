@@ -100,7 +100,9 @@ internal static unsafe partial class Desktop
         }
     }
 
-    private static bool Mine(nint window) { GetWindowThreadProcessId(window, out var id); return id == Environment.ProcessId; }
+    /// <summary>Another program that belongs to the test, while there is one.</summary>
+    public static uint Helper;
+    private static bool Mine(nint window) { GetWindowThreadProcessId(window, out var id); return id == Environment.ProcessId || id == Helper; }
     /// <summary>Whether a window is there but can't be seen.</summary>
     public static bool Cloaked(nint window) { int how; return DwmGetWindowAttribute(window, 14, &how, 4) == 0 && how != 0; }
 
@@ -267,7 +269,7 @@ internal static unsafe partial class Desktop
         *(int*)start = 104;
         var made = stackalloc nint[3];
         fixed (char* line = string.Join(' ', arguments.Prepend(program).Select(a => $"\"{a}\"")) + '\0')
-            Must(CreateProcessAsUserW(token, program, line, 0, 0, false, 0, 0, null, start, made));
+            Must(CreateProcessAsUserW(token, program, line, 0, 0, false, 0x08000000, 0, null, start, made));     // no console of its own
         var process = System.Diagnostics.Process.GetProcessById((int)made[2]);
         _ = process.SafeHandle;     // or its exit code can't be read later
         CloseHandle(made[0]);

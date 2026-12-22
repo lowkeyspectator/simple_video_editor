@@ -97,7 +97,7 @@ Watched Look(Session app, double seconds, Action begin)
     {
         begin();
         var seen = Numbers.Watch(seconds);
-        if (again == 2 || Desktop.Front(0)) return seen;
+        if (again == 5 || Desktop.Front(0)) return seen;
         Console.WriteLine("        another window came up, so once more");
         Desktop.Uncover();
         Desktop.Activate(app.Window);
@@ -129,6 +129,21 @@ Part("start", () =>
         app.Settle();
         Console.WriteLine($"        {app.Memory / 1048576} MB of memory");
         if (time == "first") app.Shot("library");
+        if (time == "third")
+        {
+            // Two copies in different folders would overwrite each other's list.
+            var folder = Path.Combine(home, "..", "another folder");
+            foreach (var file in Directory.EnumerateFiles(Path.GetDirectoryName(exe)!, "*", SearchOption.AllDirectories))
+            {
+                var copy = Path.Combine(folder, Path.GetRelativePath(Path.GetDirectoryName(exe)!, file));
+                Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+                File.Copy(file, copy);
+            }
+            using var second = Session.Launch(Path.Combine(folder, Path.GetFileName(exe)), home);
+            var gone = second.WaitForExit(15000);
+            Check(gone, "a copy of the app in another folder makes way for the one that is open");
+            if (!gone) second.Kill();
+        }
         app.Close();
     }
 });
@@ -189,6 +204,7 @@ Part("watch", () =>
         }
         jumps.Sort();
         Check(wrong.Count == 0, $"{film.Name}: the right picture after all of {looks} moves{(wrong.Count == 0 ? "" : $", except {string.Join("; ", wrong)}")}");
+        wrong.Clear();
         if (jumps.Count > 0) Console.WriteLine($"        the picture follows a click on the line after {jumps[jumps.Count / 2]:0} ms, at most {jumps[^1]:0} ms");
 
         foreach (var speed in (int[])[1, 2])

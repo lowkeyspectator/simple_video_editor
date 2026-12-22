@@ -15,8 +15,9 @@
             <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="#00FFFFFF" />
             <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="#00FFFFFF" />
             <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#00FFFFFF" />
-            <!-- Tinted dark, so white text stays readable over snow or a bright sky. -->
-            <AcrylicBrush x:Key="FloatingBrush" TintColor="#17171A" TintOpacity="0.5" TintLuminosityOpacity="0.78" FallbackColor="#F01C1C1F" />
+            <!-- Dark enough for white text over snow or a bright sky. Not acrylic: its blur would have to be worked out
+                 again for every picture of the video behind it. -->
+            <SolidColorBrush x:Key="FloatingBrush" Color="#E61A1A1D" />
             <SolidColorBrush x:Key="FloatingEdgeBrush" Color="#24FFFFFF" />
             <StaticResource x:Key="FlatHoverBrush" ResourceKey="SubtleFillColorSecondaryBrush" />
             <StaticResource x:Key="FlatPressedBrush" ResourceKey="SubtleFillColorTertiaryBrush" />
@@ -48,7 +49,7 @@
             <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="#1F000000" />
             <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="#1F000000" />
             <!-- Only ever used in parts that are always dark. -->
-            <AcrylicBrush x:Key="FloatingBrush" TintColor="#17171A" TintOpacity="0.5" TintLuminosityOpacity="0.78" FallbackColor="#F01C1C1F" />
+            <SolidColorBrush x:Key="FloatingBrush" Color="#E61A1A1D" />
             <SolidColorBrush x:Key="FloatingEdgeBrush" Color="#24FFFFFF" />
             <StaticResource x:Key="FlatHoverBrush" ResourceKey="SubtleFillColorSecondaryBrush" />
             <StaticResource x:Key="FlatPressedBrush" ResourceKey="SubtleFillColorTertiaryBrush" />
@@ -119,7 +120,7 @@
     <!-- A sound wave, 16 by 16. Windows' own icon for it looks like settings. -->
     <x:String x:Key="SoundShape">M0.8,6.7 A0.7,0.7 0 0 1 2.2,6.7 V9.3 A0.7,0.7 0 0 1 0.8,9.3 Z M4.05,3.7 A0.7,0.7 0 0 1 5.45,3.7 V12.3 A0.7,0.7 0 0 1 4.05,12.3 Z M7.3,1.7 A0.7,0.7 0 0 1 8.7,1.7 V14.3 A0.7,0.7 0 0 1 7.3,14.3 Z M10.55,4.7 A0.7,0.7 0 0 1 11.95,4.7 V11.3 A0.7,0.7 0 0 1 10.55,11.3 Z M13.8,6.7 A0.7,0.7 0 0 1 15.2,6.7 V9.3 A0.7,0.7 0 0 1 13.8,9.3 Z</x:String>
 
-    <!-- A dark surface that floats over the picture. Its shadow also needs a Translation, which a style can't set. -->
+    <!-- A dark surface that floats over the picture. The thin line sets it off, because a shadow costs too much over a video. -->
     <Style x:Key="FloatingStyle" TargetType="Grid">
         <Setter Property="Background" Value="{ThemeResource FloatingBrush}" />
         <Setter Property="BorderBrush" Value="{ThemeResource FloatingEdgeBrush}" />
@@ -127,12 +128,16 @@
         <Setter Property="CornerRadius" Value="12" />
     </Style>
 
-    <!-- A panel over the library or the picture, in the colours of what is below it. -->
+    <!-- A panel over the library, in the colours of what is below it. -->
     <Style x:Key="PanelStyle" TargetType="Grid">
         <Setter Property="Background" Value="{ThemeResource AcrylicInAppFillColorDefaultBrush}" />
         <Setter Property="BorderBrush" Value="{ThemeResource SurfaceStrokeColorFlyoutBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="12" />
+    </Style>
+
+    <Style x:Key="PanelOverVideoStyle" TargetType="Grid" BasedOn="{StaticResource PanelStyle}">
+        <Setter Property="Background" Value="{ThemeResource FloatingBrush}" />
     </Style>
 
     <Style x:Key="ActionButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">

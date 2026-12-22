@@ -48,7 +48,7 @@ public sealed partial class Dock : UserControl
         var finding = editor.FindingMoments;
         Find.IsEnabled = !finding;
         FindIcon.Visibility = Look.Unless(finding);
-        Finding.IsActive = finding;
+        Look.Spin(Finding, finding);
         FindWords.Text = finding ? "Listening…" : editor.Moments.Count == 0 ? "Find moments" : "Next";
         FindWords.Visibility = Look.Unless(brief);
         AutomationProperties.SetName(Find, finding ? "Listening for loud moments" : "Next loud moment");
@@ -86,6 +86,9 @@ public sealed partial class Dock : UserControl
         Length.Text = $"{tenths / 10.0:0.0} s";
         AutomationProperties.SetName(Preview, $"Preview, {Length.Text}");
     }
+
+    /// <summary>When something here looks different, if the video goes on from this moment.</summary>
+    public double NextChange(double time) => Line.Next(time);
 
     // MARK: Size
 

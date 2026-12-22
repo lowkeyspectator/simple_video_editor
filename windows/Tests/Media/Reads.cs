@@ -195,7 +195,7 @@ internal static class Reads
 
     private static async Task Strip(Engine engine)
     {
-        foreach (var name in new[] { "x264.mp4", "late.mp4", "trimmed.mp4", "macreel.mp4" })
+        foreach (var name in new[] { "x264.mp4", "late.mp4", "trimmed.mp4", "mono44.mp4" })
         {
             var video = await engine.OpenAsync(Films.At(name));
             var watch = Stopwatch.StartNew();

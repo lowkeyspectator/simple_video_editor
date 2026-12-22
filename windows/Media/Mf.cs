@@ -1,3 +1,4 @@
+using System.Drawing;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Direct3D11;
@@ -53,6 +54,14 @@ internal static unsafe class Mf
     public static (int First, int Second)? Pair(IMFMediaType* type, Guid key) =>
         ((IMFAttributes*)type)->GetUINT64(key, out var value).Succeeded ? ((int)(value >> 32), (int)value) : null;
     public static ulong Pair(int first, int second) => (ulong)(uint)first << 32 | (uint)second;
+
+    /// <summary>The part of a stored picture that is meant to be seen. Null when the type doesn't say.</summary>
+    public static Rectangle? Shown(IMFMediaType* type)
+    {
+        MFVideoArea area;
+        return ((IMFAttributes*)type)->GetBlob(PInvoke.MF_MT_MINIMUM_DISPLAY_APERTURE, new Span<byte>(&area, sizeof(MFVideoArea))).Succeeded
+            ? new(area.OffsetX.value, area.OffsetY.value, area.Area.cx, area.Area.cy) : null;
+    }
 
     /// <param name="convert">Let Windows turn unusual kinds of pictures into usual ones.</param>
     public static Com<IMFSourceReader> Open(string file, Com<IMFDXGIDeviceManager>? manager = null, bool convert = false)

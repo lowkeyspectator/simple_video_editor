@@ -36,8 +36,9 @@ internal sealed unsafe class Seen
                 var (stored, _) = Mf.Pair(now, PInvoke.MF_MT_FRAME_SIZE)!.Value;
                 if (Width == 0)
                 {
+                    // Video is stored in whole blocks, and the decoder knows how much of them is meant to be seen.
                     using var native = Mf.Native(reader, Mf.Video)!;
-                    (Width, Height) = Mf.Pair(native, PInvoke.MF_MT_FRAME_SIZE)!.Value;
+                    (Width, Height) = Mf.Shown(now) is { } shown ? (shown.Width, shown.Height) : Mf.Pair(native, PInvoke.MF_MT_FRAME_SIZE)!.Value;
                 }
                 using var pixels = new Pixels(sample, stored);
                 if (Pictures.Count == 0) Corners = (pixels.Data[2L * pixels.Pitch + 2], pixels.Data[(Height - 3L) * pixels.Pitch + Width - 3]);

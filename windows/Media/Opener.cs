@@ -75,8 +75,7 @@ internal sealed unsafe class Opener(string cache)
     public static MediaInfo Measure(MediaInfo info, Movie movie)
     {
         var lead = Lead(info.Playable, Mf.Video, movie.Video!) ?? 0;
-        // Uncompressed sound has no packets of its own that could be compared.
-        return info with { Lead = lead, SoundLead = movie.Sound is { Loose: false } sound ? Lead(info.Playable, Mf.Sound, sound) ?? lead : lead };
+        return info with { Lead = lead, SoundLead = movie.Sound is { } sound ? Lead(info.Playable, Mf.Sound, sound) ?? lead : lead };
     }
 
     /// <summary>How much later than its index says Windows plays a track.</summary>
@@ -110,13 +109,20 @@ internal sealed unsafe class Opener(string cache)
         var start = track.Timeline[0];
         using var reader = Mf.Open(file);
         if (!Mf.Only(reader, stream)) return times;
-        for (var i = 0; i < Math.Min(track.Count, Enough) && count > 0; i++)
+        // Uncompressed sound comes in other portions than the index lists, so only their size tells how long each one is.
+        using var type = track.Loose ? Mf.Native(reader, stream) : null;
+        double flow = type is null ? 0 : Mf.Number(type, PInvoke.MF_MT_AUDIO_AVG_BYTES_PER_SECOND) ?? 0, before = 0;
+        if (track.Loose && flow == 0) return times;
+        for (var i = 0; (track.Loose || i < track.Count) && i < Enough && count > 0; i++)
         {
             using var packet = Mf.Read(reader, stream, out var ticks, out _);
             if (packet is null) break;
-            var own = start.At + (track.ShownAt(i) - start.Media) / (double)track.Timescale;
+            var own = start.At + (track.ShownAt(track.Loose ? 0 : i) - start.Media) / (double)track.Timescale + before;
             times.Add((ticks / 1e7, own));
             if (own > Past) count--;
+            if (!track.Loose) continue;
+            packet.Ptr->GetTotalLength(out var bytes);
+            before += bytes / flow;
         }
         return times;
     }
@@ -172,8 +178,7 @@ internal sealed unsafe class Opener(string cache)
         using var type = Mf.Native(reader, Mf.Video) ?? throw EditorException.NoVideo(name);
         using var sound = Mf.Native(reader, Mf.Sound);
         var (width, height) = Mf.Pair(type, PInvoke.MF_MT_FRAME_SIZE) ?? throw EditorException.NoVideo(name);
-        MFVideoArea area;
-        if (((IMFAttributes*)type.Ptr)->GetBlob(PInvoke.MF_MT_MINIMUM_DISPLAY_APERTURE, new Span<byte>(&area, sizeof(MFVideoArea))).Succeeded) (width, height) = (area.Area.cx, area.Area.cy);
+        if (Mf.Shown(type) is { } shown) (width, height) = (shown.Width, shown.Height);
         if (Mf.Pair(type, PInvoke.MF_MT_PIXEL_ASPECT_RATIO) is ( > 0, > 0) and var (x, y)) width = (int)Math.Round(width * (double)x / y);
         if ((Mf.Number(type, PInvoke.MF_MT_VIDEO_ROTATION) ?? 0) % 180 != 0) (width, height) = (height, width);
 

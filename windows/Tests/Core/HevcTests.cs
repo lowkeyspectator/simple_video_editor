@@ -82,7 +82,7 @@ public partial class HevcTests(ITestOutputHelper log) : Joining(log)
         if (made) Assert.Subset(after, before); else Assert.Equal(before.Order(), after.Order());
     }
 
-    /// <summary>Every VPS and SPS of a video in words, without the numbers that joining raises.</summary>
+    /// <summary>Every VPS and SPS of a video in words, without the numbers that joining raises, and the zeros that fill up the last byte.</summary>
     private static IEnumerable<string> Words(string file)
     {
         var text = Samples.Text(Samples.Run("bash", "-c", "ffmpeg -v info -nostats -nostdin -i \"$0\" -map 0:v -c copy -bsf:v filter_units=pass_types=32-33,trace_headers -f null - 2>&1", file));
@@ -99,5 +99,5 @@ public partial class HevcTests(ITestOutputHelper log) : Joining(log)
     }
 
     [GeneratedRegex(@"^\[trace_headers[^\]]*\] (?:\d+ +(?<name>\S+) .*= (?<value>-?\d+)|(?<title>[A-Z].*?))\s*$", RegexOptions.Multiline)] private static partial Regex Word();
-    [GeneratedRegex("^(general_level_idc|[vs]ps_max_(dec_pic_buffering_minus1|num_reorder_pics).*)$")] private static partial Regex Raised();
+    [GeneratedRegex("^(general_level_idc|[vs]ps_max_(dec_pic_buffering_minus1|num_reorder_pics).*|rbsp_alignment_zero_bit)$")] private static partial Regex Raised();
 }

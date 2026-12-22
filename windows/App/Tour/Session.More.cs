@@ -13,6 +13,13 @@ internal sealed partial class Session
         Film(name, seconds, Desktop.Bounds(Window));
     }
 
+    /// <summary>Presses a button without the mouse, wherever it is.</summary>
+    public void Press(string name)
+    {
+        ((InvokePattern)Get(name, ControlType.Button).GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+        Rest(0.35);
+    }
+
     /// <summary>What Windows wrote down about programs that ended by a mistake.</summary>
     public static string Crashes(DateTime since)
     {
@@ -23,6 +30,23 @@ internal sealed partial class Session
             if (entry.Message.Contains("simple_video_editor")) found.Add($"{entry.TimeGenerated:HH:mm:ss} {entry.Source}: {entry.Message[..Math.Min(1500, entry.Message.Length)]}");
         var left = Process.GetProcessesByName("simple_video_editor").Length;
         return $"        {left} of the app still running. {(found.Count == 0 ? "Windows noted no crash." : string.Join("\n", found))}";
+    }
+
+    /// <summary>What the app is busy with, see there.</summary>
+    public string Busy(double seconds) => Tour.Busy.Look(process, seconds);
+
+    /// <summary>What the app costs for some seconds, and what Windows needs meanwhile to put the windows on the screen, both in parts of one processor core.</summary>
+    public string Cost(double seconds)
+    {
+        static TimeSpan Drawing()
+        {
+            try { return Process.GetProcessesByName("dwm").Aggregate(TimeSpan.Zero, (sum, p) => sum + p.TotalProcessorTime); }
+            catch (System.ComponentModel.Win32Exception) { return TimeSpan.Zero; }      // it belongs to Windows
+        }
+        var (work, drawing, clock) = (Work, Drawing(), Stopwatch.StartNew());
+        Rest(seconds);
+        var time = clock.Elapsed;
+        return $"{(Work - work) / time * 100:0.0} % of one processor core, and Windows' own drawing {(Drawing() - drawing) / time * 100:0} %";
     }
 
     /// <summary>How long it takes until the app's window can be seen, in milliseconds.</summary>
@@ -43,10 +67,11 @@ internal sealed partial class Session
         return false;
     }
 
-    /// <summary>Whether a yellow button can really be seen. Those that have faded away are still in the list of controls.</summary>
+    /// <summary>Whether a yellow button can really be seen. One that is fading away is still in the list of controls.</summary>
     public bool Yellow(string name)
     {
-        var r = Get(name, ControlType.Button).Current.BoundingRectangle;
+        if (Find(name, ControlType.Button, 0) is not { } button) return false;
+        var r = button.Current.BoundingRectangle;
         using var spot = Desktop.Capture(new((int)r.X + 6, (int)(r.Y + r.Height / 2), 1, 1));
         var c = spot.GetPixel(0, 0);
         return c is { R: > 200, G: > 160, B: < 120 };

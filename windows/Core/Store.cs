@@ -31,6 +31,7 @@ public sealed partial class Store(string home)
         if (Read(data) is { } project)
         {
             (opened, kept) = (data, project.Other);
+            Finish = Finish.From(kept);
             return (project.Shots, null);
         }
         unread = true;
@@ -39,13 +40,17 @@ public sealed partial class Store(string home)
         var where = aside is null ? "" : $" It was kept as {aside}.";
         var older = Read(Backup);
         kept = older?.Other;
+        Finish = Finish.From(kept);
         if (older is not { Shots.Count: > 0 }) return ([], $"Your saved highlights list couldn't be read.{where} A new list was started.");
         return (older.Shots, $"Your highlights list was damaged.{where} These are the clips you had when you opened the app the last time.");
     }
 
+    /// <summary>The music and fades of the list as it was read.</summary>
+    public Finish Finish { get; private set; } = Finish.None;
+
     // The list as it was read. Without one, nobody knows which copies are still needed.
     private byte[]? opened;
-    // Settings of the whole list that a newer version saved. Written back untouched.
+    // What the list had besides its clips. Written back untouched, but for music and fades that someone changed.
     private Dictionary<string, JsonElement>? kept;
     // There is a list nobody has read. It must never be written over.
     private bool unread;
@@ -108,10 +113,12 @@ public sealed partial class Store(string home)
         }
     }
 
-    public void Save(IReadOnlyList<Shot> shots)
+    /// <param name="finish">Without one, music and fades stay as they were read.</param>
+    public void Save(IReadOnlyList<Shot> shots, Finish? finish = null)
     {
         Directory.CreateDirectory(Home);
-        Write(List, JsonSerializer.SerializeToUtf8Bytes(new Project { Shots = [.. shots], Other = kept }, Json.Saved.Project), () => { if (unread && File.Exists(List)) SetAside(); });
+        var project = new Project { Shots = [.. shots], Other = finish is null || finish == Finish ? kept : finish.In(kept) };
+        Write(List, JsonSerializer.SerializeToUtf8Bytes(project, Json.Saved.Project), () => { if (unread && File.Exists(List)) SetAside(); });
     }
 
     /// <summary>Written next to the old file and then swapped in, so a power cut can't leave half a file.</summary>
@@ -228,6 +235,20 @@ public sealed partial class Store(string home)
         finally { Delete(fresh); }
     }
 
+    /// <summary>Copies a song into the app's own folder, so that the original can be moved or deleted.</summary>
+    public Music Keep(string song, CancellationToken cancel = default)
+    {
+        Directory.CreateDirectory(Copies);
+        var size = new FileInfo(song).Length;
+        // The name that the Mac app gives it, too. Versions that know nothing about music never tidy it away.
+        var name = $"music-{Guid.NewGuid().ToString().ToUpperInvariant()}{Path.GetExtension(song)}";
+        Make(name, size, fresh => CopyWhole(song, fresh, size, null, cancel));
+        return new() { File = name, Title = Path.GetFileNameWithoutExtension(song) };
+    }
+
+    /// <summary>Where the music is. Null when its file is gone.</summary>
+    public string? Find(Music music) => Path.Combine(Copies, music.File) is var file && File.Exists(file) ? file : null;
+
     private static long? Free(string folder)
     {
         try { return new DriveInfo(Path.GetFullPath(folder)).AvailableFreeSpace; }
@@ -255,31 +276,39 @@ public sealed partial class Store(string home)
         try { File.Delete(path); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    private const string Name = @"[0-9a-f]{16}\.\w+|[0-9A-Fa-f\-]{36}-\d+-\d+\.(mp4|mov)";
+    private const string Name = @"[0-9a-f]{16}\.\w+|[0-9A-Fa-f\-]{36}-\d+-\d+\.(mp4|mov)", Tune = @"music-[0-9A-Fa-f\-]{36}\.\w+";
     [GeneratedRegex(@$"^({Name}|\.tmp-.+)$")] private static partial Regex Ours();
-    [GeneratedRegex(Name)] private static partial Regex Mentioned();
+    [GeneratedRegex(@$"^({Tune})$")] private static partial Regex Tunes();
+    [GeneratedRegex($"{Tune}|{Name}")] private static partial Regex Mentioned();
 
     /// <summary>
     /// Keeps the list as it was when the app opened, in case something goes wrong later, and removes copies that neither
-    /// it nor the one before it uses any more. Never touches files it didn't make, such as the music a Mac put there, and
-    /// does nothing if there was no list.
+    /// it nor the one before it uses any more. Never touches files it didn't make, and does nothing if there was no list.
     /// </summary>
-    public void Tidy(IReadOnlyCollection<Shot> shots)
+    /// <param name="tunes">Songs that nobody uses any more go, too. A version that does nothing with music leaves them all alone.</param>
+    public void Tidy(IReadOnlyCollection<Shot> shots, bool tunes = false)
     {
         if (opened is null) return;
         try
         {
-            var used = shots.Select(s => s.Copy?.File).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Use(shots, kept);
             // An unreadable one means nobody can tell what is still needed, so everything stays.
-            var sure = !File.Exists(Backup) || Read(Backup) is { } before && Add(before.Shots.Select(s => s.Copy?.File).OfType<string>());
+            var sure = !File.Exists(Backup) || Read(Backup) is { } before && Use(before.Shots, before.Other);
             // Somebody may still want to rescue what is in a damaged list.
-            foreach (var old in Directory.EnumerateFiles(Home, "highlights-unreadable-*.json")) Add(Mentioned().Matches(File.ReadAllText(old)).Select(m => m.Value));
+            foreach (var old in Directory.EnumerateFiles(Home, "highlights-unreadable-*.json")) used.UnionWith(Mentioned().Matches(File.ReadAllText(old)).Select(m => m.Value));
             if (shots.Count > 0) Write(Backup, opened);
             if (!sure || !Directory.Exists(Copies)) return;
             foreach (var file in Directory.EnumerateFiles(Copies))
-                if (Path.GetFileName(file) is var name && !used.Contains(name) && Ours().IsMatch(name)) Delete(file);
+                if (Path.GetFileName(file) is var name && !used.Contains(name) && (Ours().IsMatch(name) || tunes && Tunes().IsMatch(name))) Delete(file);
 
-            bool Add(IEnumerable<string> names) { used.UnionWith(names); return true; }
+            bool Use(IEnumerable<Shot> clips, Dictionary<string, JsonElement>? other)
+            {
+                used.UnionWith(clips.Select(s => s.Copy?.File).OfType<string>());
+                // Taken from the text as it is, so that music in a form nobody knows here counts, too.
+                if (other?.TryGetValue("music", out var music) == true) used.UnionWith(Mentioned().Matches(music.GetRawText()).Select(m => m.Value));
+                return true;
+            }
         }
         // Another program has one of the files. There is always a next time.
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }

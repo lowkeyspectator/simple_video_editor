@@ -84,6 +84,9 @@ public sealed partial class Timeline : UserControl
         Elapsed.Text = number < 0 ? Clock.Text(-number - 1) : Clock.Exact(time);
     }
 
+    /// <summary>When something here looks different, if the video goes on from this moment: another second in the text, or a step along the line.</summary>
+    public double Next(double time) => Math.Min(Math.Min(Math.Floor(time) + 1, line.Next(time)), Strip.Visibility == Visibility.Visible ? handles.Next(time) : double.PositiveInfinity);
+
     private void Arrange()
     {
         var choosing = editor.Selection is not null && editor.Duration > 0;

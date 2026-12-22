@@ -38,6 +38,7 @@ internal sealed partial class Session : IDisposable
     {
         var clock = Stopwatch.StartNew();
         process = Launch(exe, home, arguments);
+        Desktop.Owner = (uint)process.Id;       // from now on, so that nobody puts its window out of sight before it is found
         // The app only shows its window once there is something in it.
         while ((Window == 0 || Desktop.Cloaked(Window)) && clock.Elapsed.TotalSeconds < 40 && !process.HasExited)
         {
@@ -47,7 +48,7 @@ internal sealed partial class Session : IDisposable
         }
         Started = clock.Elapsed.TotalSeconds;
         if (Window == 0) throw new($"The app didn't open a window{(process.HasExited ? $", it ended with {process.ExitCode:X}" : "")}.");
-        (Desktop.Owner, Desktop.Main) = ((uint)process.Id, Window);
+        Desktop.Main = Window;
         try { Desktop.Activate(Window); }
         catch { Dispose(); throw; }     // or the next one would only wake this one up
         if (!Desktop.Front(0)) Check(false, "the app's window comes to the front");

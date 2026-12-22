@@ -1,4 +1,4 @@
-// Draws the sample videos that the tour of the app shows: swift make.swift <folder> (on a Mac).
+// Draws the sample videos that the tour of the app shows: swift make.swift <folder> [only these scenes] (on a Mac).
 // Simple landscapes, so the files stay tiny while the screenshots still look like someone's own videos.
 import AVFoundation
 import CoreGraphics
@@ -132,6 +132,8 @@ func sound(_ seconds: Int, _ cheers: [Int]) -> [Int16] {
 }
 
 func make(_ file: String, _ name: String, seconds: Int, size: (Int, Int) = (1280, 720), bits: Int = 100_000, cheers: [Int] = []) async throws {
+    let only = CommandLine.arguments.dropFirst(2)
+    guard only.isEmpty || only.contains(name) else { return }
     let url = out.appendingPathComponent(file + ".mp4"), fps: Int32 = 24
     try? FileManager.default.removeItem(at: url)
     let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
@@ -173,12 +175,13 @@ func make(_ file: String, _ name: String, seconds: Int, size: (Int, Int) = (1280
     print(file, (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as! Int) / 1000, "KB")
 }
 
-// The newest comes first in the library, so they are listed here from the oldest.
+// The newest comes first in the library, so they are listed here from the oldest. Those that end up in the highlights
+// have the same size, so they can be exported as they are.
 try await make("Cooking with grandma, the soup everyone keeps asking about and never writes down", "kitchen", seconds: 12)
 try await make("First snow", "snow", seconds: 14)
 try await make("Dancing in the hall", "dance", seconds: 14, size: (720, 1280))
-try await make("Beach day", "beach", seconds: 18)
-try await make("City at night", "city", seconds: 16)
-try await make("Final, second half [Ab3dEf6hIj_] 1080p [clip 39m37s-39m59s]", "pitch", seconds: 22, cheers: [6, 17])
-try await make("Riding over the pass", "ride", seconds: 24, bits: 150_000)
-try await make("Sunset on the lake", "lake", seconds: 95, bits: 55_000, cheers: [18, 47, 80])
+try await make("Beach day", "beach", seconds: 18, size: (1920, 1080), bits: 180_000)
+try await make("City at night", "city", seconds: 16, size: (1920, 1080), bits: 200_000)
+try await make("Final, second half [Ab3dEf6hIj_] 1080p [clip 39m37s-39m59s]", "pitch", seconds: 22, size: (1920, 1080), bits: 200_000, cheers: [6, 17])
+try await make("Riding over the pass", "ride", seconds: 24, size: (1920, 1080), bits: 260_000)
+try await make("Sunset on the lake", "lake", seconds: 95, size: (1920, 1080), bits: 160_000, cheers: [18, 47, 80])

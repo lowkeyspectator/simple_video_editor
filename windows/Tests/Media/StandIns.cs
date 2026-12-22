@@ -126,7 +126,7 @@ internal sealed class FakeSpeaker : ISpeaker
     {
         if (Runs[^1].Gaps == 0 && Runs.Length == starts) return;
         var what = $"{Runs[^1].Gaps} gaps, {Runs.Length} starts instead of {starts}";
-        if (stall > 0.03) Check.Note($"{what}, but this machine stood still for {stall * 1000:0} ms");
+        if (stall > Math.Min(0.03, 0.5 * Room / Rate)) Check.Note($"{what}, but this machine stood still for {stall * 1000:0} ms");
         else Check.That(false, what);
     }
 

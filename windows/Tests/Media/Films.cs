@@ -31,7 +31,8 @@ internal static class Films
     {
         var name = Path.GetFileName(video.File);
         if (!video.HasSound) return [];
-        if (name == "macreel.mp4") return [0.5, 2.3, 3.3, 3.5];
+        // The last one lost its first milliseconds where the video was put together.
+        if (name == "macreel.mp4") return [0.5, 2.3, 3.3, 3.5085];
         // Making sound twice as fast without changing its pitch moves it about a little.
         if (name is "fast60.mp4" or "big.mp4") return [0, 0.4874, 0.9884, 1.4854, 1.9868, 2.4827, 2.9892, 3.4801, 3.9894, 4.4897, 4.9867, 5.4871, 5.9840, 6.4880, 6.9814, 7.4903, 7.9909, 8.4880, 8.9884, 9.4854];
         // The note that its sound begins earlier was lost when it was cut into fragments.

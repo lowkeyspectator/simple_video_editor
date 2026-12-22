@@ -35,11 +35,10 @@ internal static class Exports
         await Test("Exports full HD", [new("big.mp4", 3.3, 5.8), new("big.mp4", 7.2, 8)], new() { Height = 1080 });
         if (engine.MakesSmaller)
         {
-            await Test("Exports HEVC", Usual, new() { Height = 720, Smaller = true });
-            await Test("Exports HEVC in full HD", [new("big.mp4", 3.5, 4.5)], new() { Height = 1080, Smaller = true });
-            await Test("Exports HEVC upright", [new("tall.mp4", 3.5, 4.5)], new() { Height = 720, Smaller = true });
-            // Windows' own encoder can't do these properly, so they become H.264.
-            await Test("Exports what is too wide for HEVC", [new("tall.mp4", 3.5, 4.5)], new() { Height = 1080, Smaller = true });
+            await Test("Exports HEVC", Usual, Small with { Smaller = true });
+            await Test("Exports HEVC in full HD", [new("big.mp4", 3.7, 4.7)], new() { Height = 1080, Smaller = true });
+            await Test("Exports HEVC upright", [new("tall.mp4", 3.5, 4.5)], new() { Height = 1080, Smaller = true });
+            // Windows' own encoder would crash, so this becomes H.264.
             await Test("Exports what is too tall for HEVC", [new("tall.mp4", 3.5, 4)], new() { Height = 2160, Smaller = true });
         }
         await Test("Exports HDR footage", [new("hdr.mp4", 3.5, 5)], Small);
@@ -207,7 +206,7 @@ internal static class Exports
         Check.That(Boxes.IndexFirst(file), "the index isn't in front");
         // Pictures with ten bits per colour can't be made again everywhere.
         if (original && Path.GetFileName(first.File) != "hdr.mp4") Check.That(shown.Count == seen.Pictures.Count, "the pictures at the cuts weren't made again");
-        if (!original) Check.That(movie.Video!.Codec == (settings.Smaller && reel.Size(settings) is (var wide, <= 3072) && wide % 16 == 0 ? "hvc1" : "avc1"), "another kind of video: " + movie.Video!.Codec);
+        if (!original) Check.That(movie.Video!.Codec == (settings.Smaller && reel.Size(settings).Height <= 3072 ? "hvc1" : "avc1"), "another kind of video: " + movie.Video!.Codec);
         Check.That(shown.Count == expected.Count, $"{shown.Count} pictures instead of {expected.Count}: {Facts.Ranges([.. shown.Select(p => p.Number)])}");
         if (!turned)
         {

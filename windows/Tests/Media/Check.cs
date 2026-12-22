@@ -10,8 +10,6 @@ internal static class Check
 {
     /// <summary>Run only the checks whose name contains this.</summary>
     public static string? Only;
-    /// <summary>This program was started by another one like it, for a single check.</summary>
-    public static bool Inside;
 
     private static readonly List<string> problems = [], failed = [];
     private static int passed, skipped;
@@ -33,29 +31,6 @@ internal static class Check
     }
 
     public static Task Run(string name, Action check) => Run(name, () => Task.Run(check));
-
-    /// <summary>Runs a check in a program of its own, because it could crash or never end.</summary>
-    public static Task Apart(string name, Action check) => Inside ? Run(name, check) : Run(name, async () =>
-    {
-        using var child = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, [Films.Folder, name, "inside"]) { RedirectStandardOutput = true, RedirectStandardError = true })!;
-        var here = true;
-        child.OutputDataReceived += (_, e) => Tell(e.Data);
-        child.ErrorDataReceived += (_, e) => Tell(e.Data);
-        child.BeginOutputReadLine();
-        child.BeginErrorReadLine();
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-        try { await child.WaitForExitAsync(limit.Token); }
-        catch (OperationCanceledException) { child.Kill(); That(false, "it never ended"); return; }
-        That(child.ExitCode == 0, $"it ended with 0x{child.ExitCode:X8}");
-        if (!here) throw new NotHere("See above.");
-
-        void Tell(string? line)
-        {
-            if (line is null or "") return;
-            here &= !line.StartsWith("NOT TESTED HERE", StringComparison.Ordinal);
-            Console.WriteLine("   |  " + line.TrimStart());
-        }
-    });
 
     public static void That(bool right, string otherwise) { if (!right) problems.Add(otherwise); }
     public static void Near(double found, double wanted, double slack, string what) => That(Math.Abs(found - wanted) <= slack, $"{what}: {found:0.0000} instead of {wanted:0.0000}");

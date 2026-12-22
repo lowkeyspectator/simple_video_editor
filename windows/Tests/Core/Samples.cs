@@ -22,8 +22,8 @@ internal static class Samples
     public static string Other(string name)
     {
         for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
-            if (Path.Combine(folder.FullName, "videos", "others", name) is var file && File.Exists(file)) return file;
-        throw new FileNotFoundException(null, name);
+            if (Path.Combine(folder.FullName, "Tests", "videos", "others", name) is var file && File.Exists(file)) return file;
+        throw new FileNotFoundException("It isn't above " + AppContext.BaseDirectory, name);
     }
 
     public static string Output(string name)

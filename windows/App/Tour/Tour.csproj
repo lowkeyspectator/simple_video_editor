@@ -10,7 +10,6 @@
     <AssemblyName>tour</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Remove="Standin/**" />
     <Using Include="System.IO" />
     <Using Include="System.Windows.Automation" />
     <Using Remove="System.Windows.Forms" />

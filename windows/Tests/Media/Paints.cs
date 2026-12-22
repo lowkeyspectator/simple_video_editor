@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Windows.Win32;
 using Windows.Win32.Media.MediaFoundation;
 using static Windows.Win32.Media.MediaFoundation.MFNominalRange;
@@ -18,6 +19,8 @@ internal static class Paints
         await Check.Run("HDR pictures look sensible", Bright);
         await Check.Run("HDR footage is as bright in an export as on the screen", Footage);
         await Check.Run("Pictures on the graphics chip are the same as in memory", Textures);
+        await Check.Run("The faster ways to draw give the same pictures", Shortcuts);
+        await Check.Run("How long drawing takes", Speed);
     }
 
     /// <summary>What a video stores for a colour. Everything is between 0 and 1, apart from the result.</summary>
@@ -26,6 +29,14 @@ internal static class Paints
         var y = red * c.R + (1 - red - blue) * c.G + blue * c.B;
         double u = (c.B - y) / (2 - 2 * blue), v = (c.R - y) / (2 - 2 * red), step = deep ? 4 : 1, most = deep ? 1023 : 255;
         return full ? (y * most, 128 * step + u * most, 128 * step + v * most) : ((16 + 219 * y) * step, (128 + 224 * u) * step, (128 + 224 * v) * step);
+    }
+
+    /// <summary>The same colour in the red, green and blue of a camera that can record richer ones.</summary>
+    private static (double R, double G, double B) Rich((double R, double G, double B) c)
+    {
+        double r = Math.Pow(c.R, 2.4), g = Math.Pow(c.G, 2.4), b = Math.Pow(c.B, 2.4);
+        return (Mix(0.6274, 0.3293, 0.0433), Mix(0.0691, 0.9195, 0.0114), Mix(0.0164, 0.0880, 0.8956));
+        double Mix(double x, double y, double z) => Math.Pow(x * r + y * g + z * b, 1 / 2.4);
     }
 
     /// <summary>A decoded picture of one colour.</summary>
@@ -70,14 +81,17 @@ internal static class Paints
         {
             ("BT.709", MFVideoTransferMatrix_BT709, 0.2126, 0.0722, false, false), ("BT.601", MFVideoTransferMatrix_BT601, 0.299, 0.114, false, false),
             ("BT.709, full range", MFVideoTransferMatrix_BT709, 0.2126, 0.0722, true, false), ("BT.601, full range", MFVideoTransferMatrix_BT601, 0.299, 0.114, true, false),
-            ("BT.709, ten bits", MFVideoTransferMatrix_BT709, 0.2126, 0.0722, false, true),
+            ("BT.709, ten bits", MFVideoTransferMatrix_BT709, 0.2126, 0.0722, false, true), ("BT.2020", MFVideoTransferMatrix_BT2020_10, 0.2627, 0.0593, false, true),
         };
         var worst = 0.0;
         foreach (var kind in kinds)
             foreach (var color in new (double R, double G, double B)[] { (1, 1, 1), (0, 0, 0), (0.5, 0.5, 0.5), (1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0), (0.2, 0.6, 0.4), (0.9, 0.7, 0.6) })
             {
-                var colours = new Colours(kind.Matrix, MFVideoTransFunc_709, MFVideoPrimaries_BT709, kind.Full ? MFNominalRange_0_255 : MFNominalRange_16_235);
-                using var picture = Flat(Store(color, kind.Red, kind.Blue, kind.Full, kind.Deep), colours, kind.Deep);
+                var rich = kind.Matrix == MFVideoTransferMatrix_BT2020_10;
+                // At the very edge of what ordinary colours can be, rounding shows too much.
+                if (rich && color != (0, 0, 0) && Math.Min(color.R, Math.Min(color.G, color.B)) == 0) continue;
+                var colours = new Colours(kind.Matrix, MFVideoTransFunc_709, rich ? MFVideoPrimaries_BT2020 : MFVideoPrimaries_BT709, kind.Full ? MFNominalRange_0_255 : MFNominalRange_16_235);
+                using var picture = Flat(Store(rich ? Rich(color) : color, kind.Red, kind.Blue, kind.Full, kind.Deep), colours, kind.Deep);
                 var (r, g, b) = OnScreen(painter, screen, picture);
                 var off = Math.Max(Math.Abs(r - color.R * 255), Math.Max(Math.Abs(g - color.G * 255), Math.Abs(b - color.B * 255)));
                 Check.That(off <= 3, $"{kind.Name}: {color} is ({r}, {g}, {b}) on the screen");
@@ -123,6 +137,51 @@ internal static class Paints
             Check.That(steps.Append(white).All(s => Math.Abs(s.R - s.G) < 4 && Math.Abs(s.B - s.G) < 4), $"{name}: grey has a tint: {string.Join(" ", steps)}");
             Check.That(steps.Zip(steps.Skip(1)).All(p => p.Second.G >= p.First.G) && steps[0].G < 3 && steps[^1].G > 250, $"{name}: dark and bright are mixed up");
             Check.Near(white.G, 233, 4, name + ": white paper");
+        }
+    }
+
+    private static void Shortcuts()
+    {
+        using var gpu = new Gpu();
+        using Painter fast = new(gpu), thorough = new(gpu) { NeverEasy = true };
+        using var reader = new PictureReader(Films.Open(Films.At("x264.mp4")), gpu);
+        var picture = reader.At(3.5)!;
+        foreach (var (width, height) in new[] { (320, 180), (640, 360), (1280, 720) })
+            foreach (var whole in new[] { true, false })
+            {
+                using var canvas = new Canvas(gpu, width, height, whole);
+                var most = Take(fast).Zip(Take(thorough)).Max(p => Math.Abs(p.First - p.Second));
+                Check.That(most <= 1, $"{(whole ? "a screen" : "a video")} of {width} x {height}: {most} of 255 off somewhere");
+
+                byte[] Take(Painter painter)
+                {
+                    var bytes = new byte[whole ? width * height * 4 : width * height * 3 / 2];
+                    painter.Paint(picture, 0, (0, 0, width, height), canvas);
+                    canvas.Read(bytes, whole ? width * 4 : width);
+                    return bytes;
+                }
+            }
+    }
+
+    private static void Speed()
+    {
+        using var gpu = new Gpu();
+        using var painter = new Painter(gpu);
+        foreach (var (name, width, height) in new[] { ("big.mp4", 1920, 1080), ("big.mp4", 1280, 720), ("big.mp4", 960, 540), ("big.mp4", 320, 180), ("x264.mp4", 1920, 1080) })
+        {
+            using var reader = new PictureReader(Films.Open(Films.At(name)), gpu);
+            using var film = new Canvas(gpu, width, height, whole: false);
+            var stored = new byte[width * height * 3 / 2];
+            double took = 0;
+            for (var i = -2; i < 10; i++)
+            {
+                var picture = reader.At(1 + i / 30.0)!;
+                var from = Stopwatch.GetTimestamp();
+                painter.Paint(picture, 0, (0, 0, width, height), film);
+                film.Read(stored, width);
+                if (i >= 0) took += Stopwatch.GetElapsedTime(from).TotalMilliseconds / 10;
+            }
+            Check.Note($"{name} at {width} x {height}: {took:0.0} ms a picture");
         }
     }
 

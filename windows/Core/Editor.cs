@@ -90,8 +90,9 @@ public sealed partial class Editor : Observable, IDisposable
         var (list, problem) = store.Load();
         if (problem is not null) Problem = new(problem);
         foreach (var s in list) if (s.Copy is { } copy) made[s.Id] = [copy];
+        Take(store.Finish);
         // New copies wait for this, so that none of them is taken for one that nobody needs any more.
-        tidying = Task.Run(() => store.Tidy(list));
+        tidying = Task.Run(() => store.Tidy(list, Finishes));
         Shots = list;
         if (problem is not null && list.Count > 0) Save();      // they come from the backup
         Refresh();
@@ -188,9 +189,10 @@ public sealed partial class Editor : Observable, IDisposable
         var list = await reading;
         if (token != scan) return;
         listed = place;
+        // In this order, or a full folder would look empty for a moment.
+        if (!list.SequenceEqual(Videos)) Videos = list;
         Scanning = false;
         Watch(place);
-        if (!list.SequenceEqual(Videos)) Videos = list;
         // A drive may have come back, or gone.
         if (Shots.Count > 0) Locate();
     }
@@ -298,7 +300,7 @@ public sealed partial class Editor : Observable, IDisposable
     } = [];
 
     /// <summary>How long the highlights are.</summary>
-    public double Total => Shots.Sum(s => s.Duration);
+    public double Total => Arrangement.Lay([.. Shots.Select(s => s.Duration)], Finish.Fade).End;
 
     /// <summary>Where each clip's footage is. Missing clips aren't in here.</summary>
     public IReadOnlyDictionary<Guid, Footage> Located { get; private set => Set(ref field, value); } = new Dictionary<Guid, Footage>();
@@ -349,7 +351,7 @@ public sealed partial class Editor : Observable, IDisposable
     public bool Securing => securing.Count > 0;
     /// <summary>The newest list isn't on the disk yet. It takes a moment, or it can't be written at all.</summary>
     public bool Unsaved => !saving.IsCompleted;
-    public bool Unfinished => Looking || Securing || Unsaved;
+    public bool Unfinished => Looking || AddingMusic || Securing || Unsaved;
 
     /// <summary>Keeps our own copy of the footage, so the original can be deleted later.</summary>
     private void Protect(Guid id)
@@ -409,13 +411,16 @@ public sealed partial class Editor : Observable, IDisposable
             : $"Couldn't keep safe copies of {list}. Don't delete the original videos. ({Why(failed[0].Reason)})");
     }
 
-    private IReadOnlyList<Shot>? unsaved;
+    /// <summary>All that is saved: the clips, and what is added to them as a whole.</summary>
+    private sealed record Saved(IReadOnlyList<Shot> Shots, Finish Finish);
+
+    private Saved? unsaved;
     private Task saving = Task.CompletedTask;
 
     /// <summary>Written in the background, always the newest list last.</summary>
     private void Save()
     {
-        unsaved = Shots;
+        unsaved = new(Shots, finish);
         if (saving.IsCompleted) saving = WriteAsync();
     }
 
@@ -425,7 +430,7 @@ public sealed partial class Editor : Observable, IDisposable
         {
             try
             {
-                await Task.Run(() => store.Save(list));
+                await Task.Run(() => store.Save(list.Shots, list.Finish));
                 if (ReferenceEquals(unsaved, list)) unsaved = null;
                 if (failures >= Patience) Say("Your highlights list is saved again");
                 failures = 0;
@@ -453,7 +458,7 @@ public sealed partial class Editor : Observable, IDisposable
 
     // MARK: Undo
 
-    private readonly List<IReadOnlyList<Shot>> undo = [], redo = [];
+    private readonly List<Saved> undo = [], redo = [];
     public bool CanUndo => undo.Count > 0;
     public bool CanRedo => redo.Count > 0;
 
@@ -466,16 +471,23 @@ public sealed partial class Editor : Observable, IDisposable
 
     private void Change(IReadOnlyList<Shot> list)
     {
-        undo.Add(Shots);
-        if (undo.Count > 100) undo.RemoveAt(0);
-        redo.Clear();
-        Replace(list);
+        Remember();
+        Replace(new(list, finish));
         if (Showing.Screen == Screen.Reel) Show(Showing.Library);
     }
 
-    private void Replace(IReadOnlyList<Shot> list)
+    /// <summary>What is there now can be brought back.</summary>
+    private void Remember()
     {
-        Shots = list;
+        undo.Add(new(Shots, finish));
+        if (undo.Count > 100) undo.RemoveAt(0);
+        redo.Clear();
+    }
+
+    private void Replace(Saved list)
+    {
+        Take(list.Finish);
+        if (!ReferenceEquals(Shots, list.Shots)) Shots = list.Shots;
         if (copying is { } now && IndexOf(now.Id) < 0) now.Cancel.Cancel();
         Save();
         Changed(nameof(CanUndo));
@@ -486,17 +498,19 @@ public sealed partial class Editor : Observable, IDisposable
     public void Undo() => Restore(undo, redo);
     public void Redo() => Restore(redo, undo);
 
-    private void Restore(List<IReadOnlyList<Shot>> from, List<IReadOnlyList<Shot>> to)
+    private void Restore(List<Saved> from, List<Saved> to)
     {
         if (from.Count == 0) return;
-        var list = from[^1];
+        var last = from[^1];
         from.RemoveAt(from.Count - 1);
-        to.Add(Shots);
+        to.Add(new(Shots, finish));
+        // Copies made since then don't count. The clips are the same ones.
+        var same = last.Shots.Select(s => s with { Copy = null }).SequenceEqual(Shots.Select(s => s with { Copy = null }));
         // The list may be from before its footage was copied.
-        Replace([.. list.Select(s => s.Copy?.Covers(s) != true && made.TryGetValue(s.Id, out var all) && all.FindLast(c => c.Covers(s)) is { } copy ? s with { Copy = copy } : s)]);
+        Replace(last with { Shots = [.. last.Shots.Select(s => s.Copy?.Covers(s) != true && made.TryGetValue(s.Id, out var all) && all.FindLast(c => c.Covers(s)) is { } copy ? s with { Copy = copy } : s)] });
         Toast = null;
         foreach (var s in Shots) if (s.Copy?.Covers(s) != true) Protect(s.Id);
-        if (Showing.Screen == Screen.Reel) Show(Showing.Library);
+        if (Showing.Screen == Screen.Reel) { if (same) Replay(); else Show(Showing.Library); }
         else if (Showing.Screen == Screen.Clip)
         {
             if (Editing is not { } shot) Show(Showing.Library);

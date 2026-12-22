@@ -85,7 +85,7 @@ public sealed class ExportChoice : Observable
     public bool Smaller { get; set { if (Set(ref field, value)) Update(); } }
 
     public bool CanBeSmaller { get; }
-    public bool AllowsOriginal => reel.Obstacles.Count == 0;
+    public bool AllowsOriginal => reel.Obstacles.Count == 0 && reel.Extras is null;
     public bool Converts => Height != 0;
     public bool HasShape => Shape != Shape.Automatic;
     public IEnumerable<int> Heights => ExportSettings.Heights.Where(h => h <= Math.Max(1080, reel.ShortSide));
@@ -127,6 +127,8 @@ public sealed class ExportChoice : Observable
                     ? $"Original isn't available because “{title}” has {why}."
                     : $"Original isn't available because “{title}” has {why}, and {more} more {(more == 1 ? "clip doesn't" : "clips don't")} match either.");
             }
+            if (reel.Extras is { } extras)
+                lines.Add(lines.Count == 0 ? $"Original isn't available because an untouched copy can't hold {extras}." : $"An untouched copy can't hold {extras} either.");
             if (Height == 0)
             {
                 lines.Add("Fastest. Copies your picture and sound as they are, and only makes a few pictures next to each cut again.");

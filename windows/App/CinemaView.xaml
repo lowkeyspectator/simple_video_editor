@@ -12,7 +12,7 @@
 
         <Grid
             x:Name="Area" AutomationProperties.AccessibilityView="Raw" Background="Transparent"
-            Tapped="Clicked" DoubleTapped="ClickedTwice"
+            PointerPressed="Pressed" Tapped="Clicked" DoubleTapped="ClickedTwice"
             ManipulationDelta="Swiped" ManipulationMode="TranslateX,Scale" ManipulationStarted="SwipeBegins">
             <Grid.ContextFlyout>
                 <MenuFlyout Opening="AreaMenu" />
@@ -37,10 +37,7 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Grid x:Name="Leave" HorizontalAlignment="Left" VerticalAlignment="Center" Style="{StaticResource FloatingStyle}" Translation="0,0,32" PointerEntered="Holds" PointerExited="LetsGo">
-                    <Grid.Shadow>
-                        <ThemeShadow />
-                    </Grid.Shadow>
+                <Grid x:Name="Leave" HorizontalAlignment="Left" VerticalAlignment="Center" Style="{StaticResource FloatingStyle}" PointerEntered="Holds" PointerExited="LetsGo">
                     <Button x:Name="Back" Click="Leaving" Style="{StaticResource FlatButtonStyle}">
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -52,10 +49,7 @@
                         </Grid>
                     </Button>
                 </Grid>
-                <Grid x:Name="Tools" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FloatingStyle}" Translation="0,0,32" PointerEntered="Holds" PointerExited="LetsGo">
-                    <Grid.Shadow>
-                        <ThemeShadow />
-                    </Grid.Shadow>
+                <Grid x:Name="Tools" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FloatingStyle}" PointerEntered="Holds" PointerExited="LetsGo">
                     <StackPanel Orientation="Horizontal" Spacing="2">
                         <StackPanel x:Name="TrimTools" Orientation="Horizontal" Spacing="2" Visibility="Collapsed">
                             <Button x:Name="MarkStart" AutomationProperties.Name="Start here" Click="Starts" Style="{StaticResource FlatButtonStyle}" ToolTipService.ToolTip="Move the start here (I)">
@@ -73,18 +67,12 @@
                 </Grid>
             </Grid>
 
-            <Grid x:Name="Backwards" Margin="16,0" HorizontalAlignment="Left" VerticalAlignment="Center" CornerRadius="24" Style="{StaticResource FloatingStyle}" Translation="0,0,32" PointerEntered="Holds" PointerExited="LetsGo">
-                <Grid.Shadow>
-                    <ThemeShadow />
-                </Grid.Shadow>
+            <Grid x:Name="Backwards" Margin="16,0" HorizontalAlignment="Left" VerticalAlignment="Center" CornerRadius="24" Style="{StaticResource FloatingStyle}" PointerEntered="Holds" PointerExited="LetsGo">
                 <RepeatButton x:Name="StepBack" Width="48" Height="48" Click="Earlier" Delay="400" Interval="90" Style="{StaticResource FlatRepeatButtonStyle}">
                     <FontIcon FontSize="{StaticResource IconNormal}" Glyph="&#xE76B;" />
                 </RepeatButton>
             </Grid>
-            <Grid x:Name="Forwards" Margin="16,0" HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="24" Style="{StaticResource FloatingStyle}" Translation="0,0,32" PointerEntered="Holds" PointerExited="LetsGo">
-                <Grid.Shadow>
-                    <ThemeShadow />
-                </Grid.Shadow>
+            <Grid x:Name="Forwards" Margin="16,0" HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="24" Style="{StaticResource FloatingStyle}" PointerEntered="Holds" PointerExited="LetsGo">
                 <RepeatButton x:Name="StepForward" Width="48" Height="48" Click="Later" Delay="400" Interval="90" Style="{StaticResource FlatRepeatButtonStyle}">
                     <FontIcon FontSize="{StaticResource IconNormal}" Glyph="&#xE76C;" />
                 </RepeatButton>

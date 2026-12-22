@@ -12,7 +12,7 @@ namespace SimpleVideoEditor.Media;
 /// <param name="Deep">Ten bits for each number instead of eight.</param>
 /// <param name="Bits">For a second of pictures, on average.</param>
 /// <param name="Quality">From 1 to 100. Then it takes as many bits as it needs.</param>
-internal sealed record Recipe(Guid Kind, int Width, int Height, (int Count, int Seconds) Timing, Colours Colours, bool Deep, int Bits, int? Quality = null, bool Sound = false, bool Between = false);
+internal sealed record Recipe(Guid Kind, int Width, int Height, (int Count, int Seconds) Timing, Colours Colours, bool Deep, int Bits, int? Quality = null, bool Sound = false);
 
 /// <summary>Compresses pictures and sound into an MP4 file.</summary>
 internal sealed unsafe class Encoder : IDisposable
@@ -31,8 +31,6 @@ internal sealed unsafe class Encoder : IDisposable
 
     /// <summary>Windows' own encoder for HEVC crashes with taller pictures, and takes the app with it.</summary>
     private const int Tallest = 3072;
-    /// <summary>It also rounds the width up to a multiple of this, and doesn't say that the rest isn't part of the picture.</summary>
-    private const int Block = 16;
 
     private readonly Recipe recipe;
     private readonly Com<IMFSinkWriter> sink;
@@ -49,7 +47,7 @@ internal sealed unsafe class Encoder : IDisposable
     public static bool OnChip(Guid kind, Gpu gpu) => gpu.Manager is not null && Mf.Names(PInvoke.MFT_CATEGORY_VIDEO_ENCODER, kind, input: false, hardware: true).Count > 0;
 
     /// <summary>Whether the processor can. Every PC has what it takes for H.264.</summary>
-    public static bool InSoftware(Guid kind, (int Width, int Height) size) => (kind != PInvoke.MFVideoFormat_HEVC || size.Height <= Tallest && size.Width % Block == 0)
+    public static bool InSoftware(Guid kind, (int Width, int Height) size) => (kind != PInvoke.MFVideoFormat_HEVC || size.Height <= Tallest)
         && Mf.Names(PInvoke.MFT_CATEGORY_VIDEO_ENCODER, kind, input: false, hardware: false).Count > 0;
 
     /// <param name="chip">Encode on the graphics chip. The pictures are textures then.</param>
@@ -111,7 +109,7 @@ internal sealed unsafe class Encoder : IDisposable
         how.Ptr->SetUINT32(KeyEvery, (uint)Math.Round(2.0 * recipe.Timing.Count / recipe.Timing.Seconds));
         // Pictures that lean on later ones would save a few bits. But Windows' files then show every picture a little too
         // late for the sound, because they lack the note about it.
-        if (!recipe.Between) how.Ptr->SetUINT32(InBetween, 0);
+        how.Ptr->SetUINT32(InBetween, 0);
         if (wishes == 1) return how;
         how.Ptr->SetUINT32(RateMode, (uint)(recipe.Quality is null ? eAVEncCommonRateControlMode.eAVEncCommonRateControlMode_PeakConstrainedVBR : eAVEncCommonRateControlMode.eAVEncCommonRateControlMode_Quality));
         if (recipe.Quality is { } quality) how.Ptr->SetUINT32(Quality, (uint)quality);

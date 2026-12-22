@@ -55,8 +55,11 @@ public static class Desk
             if (!EnumDisplaySettingsW(null, i, ref mode)) break;
             if (mode.Bits == 32 && (long)mode.Width * mode.Height > (long)best.Width * best.Height) best = mode;
         }
-        if (best.Width > 0) ChangeDisplaySettingsW(ref best, 0);
-        System.Threading.Thread.Sleep(1500);
+        if (best.Width != Width || best.Height != Height)
+        {
+            ChangeDisplaySettingsW(ref best, 0);
+            System.Threading.Thread.Sleep(1500);
+        }
 
         // What Settings > Display does. Microsoft doesn't describe it, so nothing depends on it.
         int[] steps = { 100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500 };
@@ -68,8 +71,12 @@ public static class Desk
         int[] scale = { -3, 32, a, b, id, 0, 0, 0 };
         if (DisplayConfigGetDeviceInfo(scale) != 0) return $"{Width} x {Height}, scale unknown";
         int usual = -scale[5], most = usual + scale[7], wanted = Math.Min(4, most);
-        var error = DisplayConfigSetDeviceInfo(new[] { -4, 24, a, b, id, wanted - usual });
-        System.Threading.Thread.Sleep(2500);
+        var error = 0;
+        if (scale[6] != wanted - usual)
+        {
+            error = DisplayConfigSetDeviceInfo(new[] { -4, 24, a, b, id, wanted - usual });
+            System.Threading.Thread.Sleep(2500);
+        }
         return $"{Width} x {Height} at {steps[wanted]} % of at most {steps[most]} %" + (error == 0 ? "" : $", error {error}");
     }
 
@@ -160,6 +167,38 @@ public static class Desk
         }) { IsBackground = true }.Start();
         After(seconds, () => Console.WriteLine($"Stopped after {seconds} s. On the screen:\n  {string.Join("\n  ", Windows())}"));
         After(seconds + 10, () => { });
+    }
+
+    [StructLayout(LayoutKind.Sequential)] struct Memory { public uint Size, Load; public ulong Total, Free, Pages, FreePages, Virtual, FreeVirtual, Extra; }
+    [DllImport("kernel32")] static extern bool GlobalMemoryStatusEx(ref Memory memory);
+
+    /// <summary>Says what a program takes, and stops it before it brings the whole machine down.</summary>
+    public static void Guard(string name)
+    {
+        System.Diagnostics.Process.GetCurrentProcess().PriorityClass = System.Diagnostics.ProcessPriorityClass.High;
+        new System.Threading.Thread(() =>
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            double before = 0;
+            for (var busy = 0; ;)
+            {
+                System.Threading.Thread.Sleep(2000);
+                double time = 0, own = 0;
+                var all = System.Diagnostics.Process.GetProcessesByName(name);
+                foreach (var one in all) try { time += one.TotalProcessorTime.TotalSeconds; own += one.PrivateMemorySize64 / 1048576.0; } catch (Exception) { }
+                var share = 100 * Math.Max(0, time - before) / clock.Elapsed.TotalSeconds;
+                before = time;
+                clock.Restart();
+                if (all.Length == 0) continue;
+                var memory = new Memory { Size = 64 };
+                GlobalMemoryStatusEx(ref memory);
+                busy = share > 250 ? busy + 1 : 0;
+                Console.WriteLine($"        [{all.Length} x {name}: {own:0} MB, {share:0} % of a core. Free: {memory.Free >> 20} MB, {memory.FreePages >> 20} MB with the paging file]");
+                if (busy < 15 && memory.Free >> 20 > 1500 && memory.FreePages >> 20 > 1500) continue;
+                Console.WriteLine("        [That is too much, so it is stopped.]");
+                foreach (var one in all) try { one.Kill(); } catch (Exception) { }
+            }
+        }) { IsBackground = true, Priority = System.Threading.ThreadPriority.Highest }.Start();
     }
 
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr w, string l, uint flags, uint time, out IntPtr result);

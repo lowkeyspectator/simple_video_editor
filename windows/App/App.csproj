@@ -13,7 +13,6 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/icon.ico</ApplicationIcon>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
-    <DefineConstants Condition="'$(Standin)' == 'true'">$(DefineConstants);STANDIN</DefineConstants>
     <!-- For the tour: notes how much work drawing is. Not in the finished app. -->
     <DefineConstants Condition="'$(Drive)' == 'true'">$(DefineConstants);DRIVE</DefineConstants>
     <!-- For the few calls to Windows itself in Native.cs. -->
@@ -31,8 +30,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
     <ProjectReference Include="../Core/Core.csproj" />
-    <ProjectReference Include="../Media/Media.csproj" Condition="'$(Standin)' != 'true'" />
-    <ProjectReference Include="Tour/Standin/Standin.csproj" Condition="'$(Standin)' == 'true'" />
+    <ProjectReference Include="../Media/Media.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- For the window. As Content it would be listed twice, because it is also the program's icon. -->

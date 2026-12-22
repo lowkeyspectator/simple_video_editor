@@ -1,5 +1,7 @@
 using System.Drawing;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using Microsoft.Win32;
 
 namespace SimpleVideoEditor.Tour;
 
@@ -29,43 +31,71 @@ internal static unsafe partial class Desktop
         return made;
     }
 
-    /// <summary>Drags files out of a small window of our own, as out of File Explorer, and lets them go. Returns what the program they fell on made of it.</summary>
+    private static Rectangle Handout => new(Whole.Width - 260, Whole.Height - 220, 160, 100);
+
+    /// <summary>
+    /// Drags files out of a small window, as out of File Explorer, and lets them go. Returns what the program they fell
+    /// on made of it. The window belongs to a program with the rights that people usually have: the tour itself has more,
+    /// and Windows doesn't let other programs see what such a one offers them.
+    /// </summary>
     /// <param name="before">Called while they hang over the place.</param>
     /// <param name="plain">Only as a list of names, as some other programs do it.</param>
     public static string DropFiles(string[] files, double x, double y, Action before, bool plain = false)
     {
-        var data = new System.Windows.Forms.DataObject(System.Windows.Forms.DataFormats.FileDrop, files);
-        if (!plain) data.SetData("Shell IDList Array", Described(files));
-        var end = "the drag never began";
-        var answers = new List<string>();
-        var place = new Rectangle(Whole.Width - 260, Whole.Height - 220, 160, 100);
+        var note = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid()}.txt");
+        using var source = StartPlainly(Environment.ProcessPath!, ["offer", note, plain ? "names" : "files", .. files]);
+        Helper = (uint)source.Id;
+        try
+        {
+            int fromX = Handout.X + 80, fromY = Handout.Y + 50;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (!Mine(WindowFromPoint(new() { X = fromX, Y = fromY })))
+            {
+                if (clock.Elapsed.TotalSeconds > 10) return "the window to drag from never came";
+                Thread.Sleep(100);
+            }
+            Thread.Sleep(500);
+            Point(fromX, fromY);
+            Send(At(fromX, fromY, 0x2));
+            for (var i = 1; i <= 24; i++) { Thread.Sleep(20); Point(fromX + (x - fromX) * i / 24, fromY + (y - fromY) * i / 24); }
+            Thread.Sleep(500);
+            before();
+            Release(x, y);
+            return source.WaitForExit(5000) && File.Exists(note) ? File.ReadAllText(note) : "the drag never ended";
+        }
+        finally
+        {
+            if (!source.HasExited) source.Kill();
+            Helper = 0;
+            File.Delete(note);
+        }
+    }
+
+    /// <summary>The other program: shows the small window, and writes down how the drag ended.</summary>
+    public static void Offer(string note, bool plain, string[] files)
+    {
+        SetProcessDpiAwarenessContext(-4);
         var thread = new Thread(() =>
         {
+            var data = new System.Windows.Forms.DataObject(System.Windows.Forms.DataFormats.FileDrop, files);
+            if (!plain) data.SetData("Shell IDList Array", Described(files));
+            var answers = new List<string>();
             using var source = new System.Windows.Forms.Form
             {
-                FormBorderStyle = System.Windows.Forms.FormBorderStyle.None, StartPosition = System.Windows.Forms.FormStartPosition.Manual, Bounds = place, TopMost = true, ShowInTaskbar = false,
+                FormBorderStyle = System.Windows.Forms.FormBorderStyle.None, StartPosition = System.Windows.Forms.FormStartPosition.Manual, Bounds = Handout, TopMost = true, ShowInTaskbar = false,
             };
-            source.GiveFeedback += (_, e) => { if (answers.LastOrDefault() != e.Effect.ToString()) answers.Add(e.Effect.ToString()); };
+            source.GiveFeedback += (_, e) => { if (answers.LastOrDefault() != $"{e.Effect}") answers.Add($"{e.Effect}"); };
             source.MouseDown += (_, _) =>
             {
-                end = "the drag goes on";
-                end = source.DoDragDrop(data, System.Windows.Forms.DragDropEffects.Copy).ToString();
+                var end = source.DoDragDrop(data, System.Windows.Forms.DragDropEffects.Copy);
+                File.WriteAllText(note, $"on the way {string.Join(" / ", answers)}, in the end {end}");
                 source.Close();
             };
             System.Windows.Forms.Application.Run(source);
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        Thread.Sleep(1000);
-        double fromX = place.X + 80, fromY = place.Y + 50;
-        Point(fromX, fromY);
-        Send(At(fromX, fromY, 0x2));
-        for (var i = 1; i <= 24; i++) { Thread.Sleep(20); Point(fromX + (x - fromX) * i / 24, fromY + (y - fromY) * i / 24); }
-        Thread.Sleep(500);
-        before();
-        Release(x, y);
-        thread.Join(5000);
-        return $"on the way {string.Join(", ", answers)}, in the end {end}";
+        thread.Join();
     }
 
     /// <summary>Does something while a key is down.</summary>
@@ -168,6 +198,58 @@ internal static unsafe partial class Desktop
         return steps[wanted];
     }
 
+    /// <summary>Whether windows may be see-through, as in Settings. Returns what it was before.</summary>
+    public static bool SeeThrough(bool on)
+    {
+        using var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+        var was = key.GetValue("EnableTransparency") is not 0;
+        key.SetValue("EnableTransparency", on ? 1 : 0, RegistryValueKind.DWord);
+        Tell("ImmersiveColorSet");
+        Thread.Sleep(900);
+        return was;
+    }
+
+    /// <summary>Does something while a window of our own covers the whole screen.</summary>
+    public static void Covered(Action what)
+    {
+        System.Windows.Forms.Form cover = null!;
+        using var there = new ManualResetEventSlim();
+        var thread = new Thread(() =>
+        {
+            cover = new() { FormBorderStyle = System.Windows.Forms.FormBorderStyle.None, StartPosition = System.Windows.Forms.FormStartPosition.Manual, Bounds = Whole, TopMost = true, ShowInTaskbar = false };
+            cover.Shown += (_, _) => there.Set();
+            System.Windows.Forms.Application.Run(cover);
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        there.Wait();
+        try { what(); } finally { cover.Invoke(cover.Close); thread.Join(); }
+    }
+
+    // MARK: Windows bigger than the screen
+
+    [DllImport("user32")] private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint how);
+    [DllImport("user32")] private static extern bool PrintWindow(nint window, nint dc, uint how);
+
+    /// <summary>Gives a window any size. It isn't asked first, or it would insist on one that fits on the screen.</summary>
+    public static void Stretch(nint window, int x, int y, int width, int height) => SetWindowPos(window, 0, x, y, width, height, 0x414);
+
+    /// <summary>All of a window, also what is beyond the edge of the screen. Windows draws it once more for this.</summary>
+    public static Bitmap Print(nint window)
+    {
+        var r = stackalloc int[4];
+        GetWindowRect(window, r);
+        var visible = Bounds(window);
+        using var all = new Bitmap(r[2] - r[0], r[3] - r[1], PixelFormat.Format32bppRgb);
+        using (var g = Graphics.FromImage(all))
+        {
+            var dc = g.GetHdc();
+            PrintWindow(window, dc, 2);
+            g.ReleaseHdc(dc);
+        }
+        return all.Clone(new Rectangle(visible.X - r[0], visible.Y - r[1], visible.Width, visible.Height), PixelFormat.Format24bppRgb);
+    }
+
     // MARK: Files and windows
 
     [DllImport("kernel32", CharSet = CharSet.Unicode)] private static extern bool CreateHardLinkW(string name, string file, nint nothing);
@@ -177,7 +259,7 @@ internal static unsafe partial class Desktop
     [DllImport("user32")] private static extern bool GetClientRect(nint window, int* rect);
     [DllImport("user32")] private static extern bool ClientToScreen(nint window, Place* point);
 
-    /// <summary>Where a window is, and which part of it isn't frame.</summary>
+    /// <summary>Where a window is, which part of it isn't frame, and where the windows inside it are.</summary>
     public static string Frame(nint window)
     {
         int* all = stackalloc int[4], inside = stackalloc int[4];
@@ -185,7 +267,13 @@ internal static unsafe partial class Desktop
         GetWindowRect(window, all);
         GetClientRect(window, inside);
         ClientToScreen(window, &corner);
-        return $"window {all[0]}, {all[1]} to {all[2]}, {all[3]}, inside {corner.X}, {corner.Y} to {corner.X + inside[2]}, {corner.Y + inside[3]}";
+        var text = $"window {all[0]}, {all[1]} to {all[2]}, {all[3]}, inside {corner.X}, {corner.Y} to {corner.X + inside[2]}, {corner.Y + inside[3]}";
+        for (var part = FindWindowExW(window, 0, null, null); part != 0; part = FindWindowExW(window, part, null, null))
+        {
+            GetWindowRect(part, all);
+            text += $", {Kind(part)} {all[0]}, {all[1]} to {all[2]}, {all[3]}";
+        }
+        return text;
     }
 
     [DllImport("user32")] public static extern bool IsZoomed(nint window);

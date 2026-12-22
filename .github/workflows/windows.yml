@@ -20,6 +20,7 @@ jobs:
       joined: ${{ steps.look.outputs.joined }}
       package: ${{ steps.look.outputs.package }}
       setup: ${{ steps.look.outputs.setup }}
+      greeting: ${{ steps.look.outputs.greeting }}
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 50 }
@@ -35,6 +36,7 @@ jobs:
           part joined '^windows/(Core/Mp4|Tests/(Core|Windows/watch|videos))'
           part package '^windows/(Core/|Media/|App/([^T]|T[^o])|package|Directory|Tests/Whole/|Tests/Windows/(start|whole))|^LICENSE'
           part setup '^windows/(setup|Tests/Windows/(install|desk|greeting))'
+          part greeting '^windows/Tests/Windows/greeting'
           cat "$GITHUB_OUTPUT"
   videos:
     name: Test videos
@@ -222,7 +224,7 @@ jobs:
       fail-fast: false
       matrix: { os: [windows-latest, windows-11-vs2026-arm] }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -231,16 +233,32 @@ jobs:
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: Install-WindowsFeature Server-Media-Foundation | Format-List Success
-      - shell: pwsh
-        timeout-minutes: 6
-        run: windows/Tests/Windows/install.ps1 setup
+      - name: Install it by hand
+        shell: pwsh
+        timeout-minutes: 3
+        run: windows/Tests/Windows/install.ps1 setup install
+      - name: Open a video with it
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 3
+        run: windows/Tests/Windows/install.ps1 setup open
+      - name: Update it while it runs
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 3
+        run: windows/Tests/Windows/install.ps1 setup update
+      - name: Remove it while it runs
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 3
+        run: windows/Tests/Windows/install.ps1 setup remove
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: "install-${{ runner.arch }}", path: windows/artifacts/pictures, if-no-files-found: ignore }
   greeting:
     name: How Windows greets a download (${{ matrix.os }})
-    needs: installer
-    if: ${{ !cancelled() && needs.installer.result == 'success' }}
+    needs: [changed, installer]
+    if: ${{ !cancelled() && needs.changed.outputs.greeting == 'true' && needs.installer.result == 'success' }}
     continue-on-error: true
     concurrency: { group: "greeting-${{ matrix.os }}" }
     strategy:

@@ -11,10 +11,12 @@ internal sealed record Sample(string Made, string Name, double Beep)
 {
     /// <summary>When each picture comes up, and its number, as Windows itself reads the file. Some numbers come twice.</summary>
     public List<(double Time, int Number)> Pictures { get; init; } = [];
+    /// <summary>The app lets a picture count from this long before its time.</summary>
+    public const double Early = 0.002;
     public double Length => Pictures[^1].Time + (Pictures[^1].Time - Pictures[0].Time) / (Pictures.Count - 1);
 
     /// <summary>Which of its pictures is up at a time.</summary>
-    public int IndexAt(double time) => Math.Max(0, Pictures.FindLastIndex(p => p.Time <= time + 0.0005));
+    public int IndexAt(double time) => Math.Max(0, Pictures.FindLastIndex(p => p.Time <= time + Early));
     public int At(double time) => Pictures[IndexAt(time)].Number;
 }
 
@@ -49,7 +51,7 @@ internal sealed class Expected
     /// <summary>Which picture is due at a time.</summary>
     public int At(double time)
     {
-        var i = Pictures.FindLastIndex(p => p.Time <= time + 0.0005);
+        var i = Pictures.FindLastIndex(p => p.Time <= time + Sample.Early);
         return Pictures[Math.Max(0, i)].Number;
     }
 }

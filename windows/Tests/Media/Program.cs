@@ -6,7 +6,6 @@ if (args.Length == 0) { Console.WriteLine("Say which folder holds the test video
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 Films.Folder = Path.GetFullPath(args[0]);
 Check.Only = args.ElementAtOrDefault(1);
-Check.Inside = args.Length > 2;
 
 // Every class here with a method called All holds checks. A new file is all it takes to add some.
 using (var engine = new Engine(Directory.CreateTempSubdirectory("sve-cache-").FullName))

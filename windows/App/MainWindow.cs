@@ -90,7 +90,7 @@ public sealed partial class MainWindow : Window
         var painted = new TaskCompletionSource();
         var frames = 2;
         CompositionTarget.Rendered += Count;
-        await Task.WhenAny(painted.Task, Task.Delay(120));
+        await Task.WhenAny(painted.Task, Task.Delay(1000));
         CompositionTarget.Rendered -= Count;
         Native.Cloak(Handle, false);
         View.Appeared();
@@ -152,7 +152,7 @@ public sealed partial class MainWindow : Window
     public void ToggleFull()
     {
         var full = !Full;
-        Native.Frameless(Handle, full);
+        Native.FillScreen(Handle, full);
         AppWindow.SetPresenter(full ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Overlapped);
     }
 

@@ -17,14 +17,14 @@ internal sealed unsafe class Painter : IDisposable
     [StructLayout(LayoutKind.Sequential)]
     private struct Settings
     {
-        public Vector2 Across, Down, Origin, Size;
+        public Vector2 Across, Down, Origin, Unit;
         public Vector4 Inside, Mix0, Mix1, Mix2, Back0, Back1, Back2, Gamut0, Gamut1, Gamut2;
         public int TapsX, TapsY, Light, Tinted, Enlarge, Weave, Unused1, Unused2;
     }
 
-    /// <summary>The shaders for whole colours, for brightness and for colour. The second three only do what easy pictures need, and are faster.</summary>
-    private static readonly Lazy<byte[]>[] Compiled = [.. new[] { false, true }.SelectMany(easy => new[] { "Whole", "Dark", "Hue" }.Select(name => new Lazy<byte[]>(() => Compile(name, "ps_4_0", easy))))];
-    private static readonly Lazy<byte[]> Everywhere = new(() => Compile("Everywhere", "vs_4_0", easy: true));
+    /// <summary>The shaders for whole colours, for brightness and for colour: for every picture, for easy ones, and for easy ones that get bigger. The easy ones are faster.</summary>
+    private static readonly Lazy<byte[]>[] Compiled = [.. new[] { "", "EASY", "EASY BIGGER" }.SelectMany(only => new[] { "Whole", "Dark", "Hue" }.Select(name => new Lazy<byte[]>(() => Compile(name, "ps_4_0", only))))];
+    private static readonly Lazy<byte[]> Everywhere = new(() => Compile("Everywhere", "vs_4_0", "EASY"));
 
     private readonly Gpu gpu;
     private readonly Com<ID3D11VertexShader> everywhere;
@@ -76,10 +76,10 @@ internal sealed unsafe class Painter : IDisposable
         }
     }
 
-    private static byte[] Compile(string name, string version, bool easy)
+    private static byte[] Compile(string name, string version, string only)
     {
         using var file = new StreamReader(typeof(Painter).Assembly.GetManifestResourceStream("Painter.hlsl")!);
-        var text = Encoding.UTF8.GetBytes((easy ? "#define EASY\n" : "") + file.ReadToEnd());
+        var text = Encoding.UTF8.GetBytes(string.Concat(only.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(o => $"#define {o}\n")) + file.ReadToEnd());
         ID3DBlob* code = null, problems = null;
         const uint optimize = 1 << 15;
         var result = PInvoke.D3DCompile(text, "Painter.hlsl", null, null, name, version, optimize, 0, &code, &problems);
@@ -103,18 +103,18 @@ internal sealed unsafe class Painter : IDisposable
             var step = canvas.Whole ? 1 : 2;
             int left = Even(place.X), top = Even(place.Y), right = Math.Max(left + step, Even(place.X + place.Width)), bottom = Math.Max(top + step, Even(place.Y + place.Height));
             var used = Prepare(picture.Format, turn, left, top, right - left, bottom - top, canvas.Whole);
-            var easy = used is { Light: 0, Weave: 0, Enlarge: 0 } && !NeverEasy;
+            var kind = NeverEasy || used.Light != 0 || used.Weave != 0 ? 0 : used.Enlarge == 0 ? 1 : 2;
             gpu.Context.Ptr->UpdateSubresource((ID3D11Resource*)settings.Ptr, 0, (D3D11_BOX*)null, &used, 0, 0);
             (left, top, right, bottom) = (Math.Max(left, 0), Math.Max(top, 0), Math.Min(right, canvas.Width), Math.Min(bottom, canvas.Height));
             var covered = left == 0 && top == 0 && right == canvas.Width && bottom == canvas.Height;
-            for (var i = 0; i < canvas.Views.Length; i++) Draw(canvas, i, easy, covered, left, top, right - left, bottom - top);
+            for (var i = 0; i < canvas.Views.Length; i++) Draw(canvas, i, kind, covered, left, top, right - left, bottom - top);
 
             int Even(double v) => (int)Math.Round(v / step) * step;
         }
         finally { gpu.Leave(); }
     }
 
-    private void Draw(Canvas canvas, int part, bool easy, bool covered, int left, int top, int width, int height)
+    private void Draw(Canvas canvas, int part, int kind, bool covered, int left, int top, int width, int height)
     {
         var context = gpu.Context.Ptr;
         var view = canvas.Views[part].Ptr;
@@ -128,7 +128,7 @@ internal sealed unsafe class Painter : IDisposable
         context->RSSetViewports([viewport]);
         context->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY.D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context->VSSetShader(everywhere, null, 0);
-        var which = (canvas.Whole ? 0 : part + 1) + (easy ? shaders.Length / 2 : 0);
+        var which = (canvas.Whole ? 0 : part + 1) + 3 * kind;
         context->PSSetShader(shaders[which] ??= Shader(Compiled[which].Value), null, 0);
         var buffer = settings.Ptr;
         context->PSSetConstantBuffers(0, 1, &buffer);
@@ -169,7 +169,7 @@ internal sealed unsafe class Painter : IDisposable
         float sideways = across.Length(), downwards = down.Length();
         return new()
         {
-            Across = across, Down = down, Origin = corner + start * extent - x * across - y * down, Size = new(size.Item1, size.Item2),
+            Across = across, Down = down, Origin = corner + start * extent - x * across - y * down, Unit = new(1f / size.Item1, 1f / size.Item2),
             Inside = new(corner.X + 0.5f, corner.Y + 0.5f, corner.X + extent.X - 0.5f, corner.Y + extent.Y - 0.5f),
             Mix0 = Colours.Vector(mix[0]), Mix1 = Colours.Vector(mix[1]), Mix2 = Colours.Vector(mix[2]),
             Back0 = Colours.Vector(back[0]), Back1 = Colours.Vector(back[1]), Back2 = Colours.Vector(back[2]),
@@ -178,7 +178,8 @@ internal sealed unsafe class Painter : IDisposable
             Tinted = whole || light != 0 || Math.Abs(mix[0][1]) + Math.Abs(mix[0][2]) > 1e-6 ? 1 : 0,
         };
 
-        static int Taps(float scale) => Math.Clamp((int)Math.Ceiling(scale - 0.01), 1, 8);
+        // Between two points the graphics chip gives the mean of both. So for pictures of half the size or less, half as many are enough.
+        static int Taps(float scale) => Math.Clamp((int)Math.Ceiling((scale < 1.99 ? scale : scale / 2) - 0.01), 1, 8);
     }
 
     // MARK: Bringing the picture to the shaders

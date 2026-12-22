@@ -233,6 +233,8 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
         if (movie is null || MediaInfo.From(movie) is not { } made) throw new Broken("no pictures");
         if (Math.Abs(made.Duration - reel.Duration) > 0.2) throw new Broken("the wrong length", $"{made.Duration:0.000} s instead of {reel.Duration:0.000}");
         if (reel.HasSound && movie.Sound is null) throw new Broken("no sound");
+        // Some encoders let pictures lean on later ones, whatever they are told. Then all of them come too late for the sound.
+        if (!settings.IsOriginal && made.Frames.At(0) > 0.001) throw new Broken("pictures that come too late", $"The first one comes at {made.Frames.At(0):0.0000}.");
 
         // Encoders can go wrong without saying so. Small pictures are enough to notice, right after the last few cuts and at the end.
         made = Opener.Measure(made, movie);
