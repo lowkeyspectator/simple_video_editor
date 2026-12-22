@@ -67,7 +67,7 @@ internal static class SoundtrackTests
         "lazy" => new Made(t => { if ((long)Math.Round(t * 48000) % 960 == 0) Thread.Sleep(3); return 0.4f * MathF.Sin((float)(2 * Math.PI * 220 * t % (2 * Math.PI))); }),
         "broken" => new Made(t => t < 0.5 ? (float)(t / 100) : throw new IOException("The disk is broken.")),
         "slow" => new Made(t => { if (t is >= 1 and < 1.00001) Thread.Sleep(1700); return (float)(t / 100); }),
-        _ => new SoundReader(video.Playable, video.SoundLead),
+        _ => new SoundReader(video),
     };
 
     private static ISoundSource Sing(string file) => file switch

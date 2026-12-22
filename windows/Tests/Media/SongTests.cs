@@ -166,9 +166,9 @@ internal static class SongTests
             Check.Near(made.Duration, reel.Duration, 0.03, "length");
             var watch = Stopwatch.StartNew();
             var mixed = new List<float>();
-            foreach (var block in Mixdown.Render(reel, f => f == source.File ? new SoundReader(source.Playable, source.SoundLead) : Songs.Open(f))) mixed.AddRange(block.Span);
+            foreach (var block in Mixdown.Render(reel, f => f == source.File ? new SoundReader(source) : Songs.Open(f))) mixed.AddRange(block.Span);
             var took = watch.Elapsed.TotalSeconds;
-            using var ears = new SoundReader(made.Playable, made.SoundLead);
+            using var ears = new SoundReader(made);
             var heard = new float[mixed.Count];
             ears.Seek(0);
             while (ears.Read() is var (at, some))
