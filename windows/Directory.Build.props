@@ -4,7 +4,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseArtifactsOutput>true</UseArtifactsOutput>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <Product>simple_video_editor</Product>
     <Copyright>MIT License</Copyright>
     <InvariantGlobalization>false</InvariantGlobalization>

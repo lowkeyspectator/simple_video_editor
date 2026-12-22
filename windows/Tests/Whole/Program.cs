@@ -549,7 +549,7 @@ Part("finish", () =>
         app.Keys(Esc);
         app.Keys(Ctrl, 'E');
         app.Get("1080p*", ControlType.RadioButton);
-        Check(app.See(e => e.Current.Name.Contains("it can't hold music and fades"), 3) is not null && app.Find("Original*", ControlType.RadioButton, 0) is null, "an untouched copy isn't offered, and the window says why");
+        Check(app.See(e => e.Current.Name.Contains("can't hold music and fades"), 3) is not null && app.Find("Original*", ControlType.RadioButton, 0) is null, "Original isn't offered, and the window says why");
         app.Keys(Esc);
         Play(app, "crossfades with music", both);
         app.Close();
