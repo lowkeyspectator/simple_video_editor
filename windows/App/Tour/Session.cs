@@ -64,8 +64,12 @@ internal sealed partial class Session : IDisposable
     /// <summary>Whether the app gets the rights it has for people, instead of those of an administrator.</summary>
     public static bool Plainly;
 
+    /// <summary>Starts an app that isn't started by its file. One from a package has an id instead.</summary>
+    public static Func<string, Process>? Starter;
+
     public static Process Launch(string exe, string home, params string[] arguments)
     {
+        if (Starter is not null) return Starter(exe);
         if (Plainly)
         {
             Environment.SetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_HOME", home);
