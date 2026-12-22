@@ -410,7 +410,7 @@ enum Engine {
                 + reel.adjusted.joined(separator: ", ") + ". Choose another quality.")
         }
         if settings.isOriginal, let extras = reel.extras {
-            throw EngineError.export("An untouched copy can't hold \(extras). Choose another quality.")
+            throw EngineError.export("Original can't hold \(extras). Choose another quality.")
         }
         let tmp = dest.deletingLastPathComponent().appendingPathComponent(".simple_video_editor-\(UUID().uuidString).mp4")
         defer { try? FileManager.default.removeItem(at: tmp) }

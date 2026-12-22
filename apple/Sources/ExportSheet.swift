@@ -120,7 +120,7 @@ private struct ExportOptions: View {
                 Text(summary).foregroundStyle(Color.quiet).monospacedDigit()
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 124), spacing: 10)], spacing: 10) {
-                if choice.allowsOriginal { tile(0, "Original", "Full quality") }
+                if choice.allowsOriginal { tile(0, "Original", "Best quality") }
                 ForEach(choice.heights, id: \.self) { tile($0, name($0), detail($0)) }
             }
             if choice.height != 0 {
@@ -194,8 +194,8 @@ private struct ExportOptions: View {
             lines.append("Original isn't available because \(named(first, choice.adjusted.count)) a changed speed or volume.")
         }
         if let extras = choice.extras {
-            lines.append(lines.isEmpty ? "Original isn't available because an untouched copy can't hold \(extras)."
-                                       : "An untouched copy can't hold \(extras) either.")
+            lines.append(lines.isEmpty ? "Original isn't available because it can't hold \(extras)."
+                                       : "Original can't hold \(extras) either.")
         }
         if choice.height == 0 {
             lines.append("Fastest. Copies your footage as it is, and encodes only the few pictures next to each cut. Some phones and apps may not play it.")
