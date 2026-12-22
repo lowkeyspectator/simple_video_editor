@@ -45,7 +45,7 @@ internal static class Reads
         if (!Known.TryGetValue(name, out var k)) { Check.Note("nothing is known about this one"); return; }
         Check.That((video.Width, video.Height) == (k.Width, k.Height), $"{video.Width}x{video.Height}");
         // Newer versions of Windows come without a decoder for surround sound.
-        if (name == "surround.mp4") Check.Note(video.HasSound ? "surround sound works here" : "this PC has no decoder for surround sound");
+        if (name == "surround.mp4") Check.That(video.Unheard == (video.HasSound ? null : "Dolby Digital"), $"sound: {video.HasSound}, without a decoder for {video.Unheard}");
         else Check.That(video.HasSound == k.Sound, $"sound: {video.HasSound}");
         Check.That(video.Frames.Count == k.Pictures, $"{video.Frames.Count} pictures instead of {k.Pictures}");
         Check.Near(video.Duration, k.Length, 0.05, "length");

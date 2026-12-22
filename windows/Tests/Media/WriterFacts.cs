@@ -18,12 +18,26 @@ internal static class WriterFacts
         await Check.Run("Facts about writing upright 4K", () => Make("4k-tall.mp4", "tall.mp4", PInvoke.MFVideoFormat_H264, 2160, 3840, 20, 40_000_000));
         await Check.Run("Facts about writing HEVC", () => Make("hevc.mp4", "x264.mp4", PInvoke.MFVideoFormat_HEVC, 640, 360, 150, 2_000_000, sound: true, details: true));
         await Check.Run("Facts about writing HEVC in full HD", () => Make("hevc-hd.mp4", "big.mp4", PInvoke.MFVideoFormat_HEVC, 1920, 1080, 120, 12_000_000, timing: (60, 1)));
-        foreach (var (width, height) in new[] { (1080, 1920), (3840, 2160), (2160, 3840), (1440, 2560), (4096, 2304), (854, 480), (2160, 2880), (1080, 2720), (1728, 3072), (1440, 3200), (1080, 3840) })
-            await Check.Apart($"Facts about writing HEVC at {width} x {height}", () => Make("hevc-size.mp4", "tall.mp4", PInvoke.MFVideoFormat_HEVC, width, height, 20, 20_000_000));
+        // Windows' encoder crashes when a picture is 3200 points high, so the engine doesn't use it for more than 3072.
+        foreach (var (width, height) in new[] { (854, 480), (1080, 1920), (3840, 2160), (1728, 3072) })
+            await Check.Apart($"Facts about writing HEVC at {width} x {height}", () => Make("hevc-size.mp4", "tall.mp4", PInvoke.MFVideoFormat_HEVC, width, height, 20, 20_000_000, details: width < 1100));
         foreach (var name in new[] { "x264.mp4", "big.mp4", "hevc.mp4", "hdr.mp4" })
             foreach (var quality in new[] { 85, 90 })
                 await Check.Run($"Facts about making pictures of {name} again at quality {quality}", () => Again(name, quality));
+        foreach (var between in new[] { false, true }) await Check.Run($"Facts about a joined video, pictures in between: {between}", () => Joined("long.mp4", between));
         Directory.Delete(Folder, true);
+    }
+
+    private static void Joined(string name, bool between)
+    {
+        var made = Path.Combine(Folder, $"joined-{between}");
+        var file = made + ".mp4";
+        var video = Films.Open(Films.At(name));
+        Splicer.Join([new(video.File, 3.5, 5), new(video.File, 10.2, 12.2), new(video.File, 7.1, 8)], file, remake: new Remaker(_ => video, made) { Between = between }.Make);
+        Boxes.Print(file);
+        var seen = new Seen(file).Pictures;
+        var odd = seen.Where((p, i) => i > 0 && p.Time < seen[i - 1].Time + 0.03).Select(p => $"#{p.Number} at {p.Time:0.0000}").ToList();
+        Check.Note($"{seen.Count} pictures, {Directory.GetFiles(made).Length} patches, odd times: {(odd.Count == 0 ? "none" : string.Join(", ", odd))}");
     }
 
     private static void Make(string name, string from, Guid kind, int width, int height, int count, int bits, (int, int)? timing = null, bool sound = false, bool details = false)

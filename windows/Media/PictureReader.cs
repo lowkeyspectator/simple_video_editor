@@ -129,7 +129,8 @@ internal sealed unsafe class PictureReader : IDisposable
 
     /// <summary>The picture on screen at a time: the last one that has appeared by then. It stays valid until the next call.</summary>
     /// <param name="early">Take the first one that is no earlier than this many seconds before. Saves decoding the ones after it.</param>
-    public Decoded? At(double time, double early = 0, CancellationToken cancel = default)
+    /// <param name="passing">Gets every picture that is decoded on the way there. Each stays valid until the next one.</param>
+    public Decoded? At(double time, double early = 0, CancellationToken cancel = default, Action<Decoded>? passing = null)
     {
         var until = time + slack;
         if (now is null || until < since || !ended && Far((next ?? now).Time, until)) Jump(time, cancel);
@@ -143,6 +144,7 @@ internal sealed unsafe class PictureReader : IDisposable
             since = now is null ? Math.Min(time, next.Time) : next.Time;
             now?.Dispose();
             (now, next) = (next, null);
+            passing?.Invoke(now);
         }
     }
 
@@ -191,7 +193,11 @@ internal sealed unsafe class PictureReader : IDisposable
         var sample = Mf.Read(reader, Mf.Video, out var ticks, out var changed);
         if (changed) format = Look();
         ended = sample is null;
-        return sample is null ? null : new(sample, ticks / 1e7 - video.Lead, format);
+        if (sample is null) return null;
+        var time = ticks / 1e7 - video.Lead;
+        // Pictures come in the order they are shown. Now and then Windows forgets to say when that is.
+        if (now is not null && time <= now.Time) time = now.Time + 1 / video.Frames.Rate;
+        return new(sample, time, format);
     }
 
     public void Dispose()

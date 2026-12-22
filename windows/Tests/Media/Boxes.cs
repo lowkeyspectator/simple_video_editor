@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using SimpleVideoEditor.Mp4;
 
 namespace SimpleVideoEditor.Media.Tests;
 
@@ -40,6 +41,22 @@ internal static class Boxes
             at += Math.Max(8, size);
         }
         Check.Note("file: " + string.Join(", ", top));
+        // What the pictures consist of, for example 9 7 8 6 5: a mark, start-up data, notes, and the picture itself.
+        var video = Movie.Read(file).Video!;
+        var hevc = video.Codec.StartsWith('h');
+        var some = Enumerable.Range(0, video.Count).Where(i => i < 2 || video.IsKey(i)).Take(3);
+        Check.Note("pieces: " + string.Join(", ", some.Select(i => $"#{i} " + string.Join(" ", Pieces(i)))));
+
+        IEnumerable<int> Pieces(int i)
+        {
+            for (var at = video.Offsets[i]; at < video.Offsets[i] + video.Sizes[i];)
+            {
+                f.Position = at;
+                f.ReadExactly(head, 0, 5);
+                yield return hevc ? head[4] >> 1 & 63 : head[4] & 31;
+                at += 4 + (long)BinaryPrimitives.ReadUInt32BigEndian(head);
+            }
+        }
     }
 
     private static void Walk(byte[] d, int from, int to, List<string> words)

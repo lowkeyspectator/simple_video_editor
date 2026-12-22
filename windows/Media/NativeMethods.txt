@@ -50,6 +50,9 @@ MFVideoFormat_*
 MFAudioFormat_PCM
 MFAudioFormat_Float
 MFAudioFormat_AAC
+MFAudioFormat_Dolby_AC3
+MFAudioFormat_Dolby_DDPlus
+MFAudioFormat_DTS
 MFSampleExtension_CleanPoint
 MFSampleExtension_DecodeTimestamp
 MFSampleExtension_Interlaced

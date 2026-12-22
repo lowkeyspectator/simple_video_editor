@@ -23,7 +23,7 @@ internal sealed unsafe class Opener(string cache)
             // Decoding some of it is the only sure sign that this PC can play it.
             try { Show(info, gpus.Fast, cancel); }
             catch (Exception e) when (e is not OperationCanceledException) { Show(info, gpus.Slow, cancel); }
-            return info.HasSound && !Plays(info) ? info with { HasSound = false } : info;
+            return info.HasSound && !Plays(info) ? info with { HasSound = false, Unheard = Sound(info) } : info;
         }
         catch (Exception e) when (e is not OperationCanceledException) { throw Explain(e, file); }
     }
@@ -38,6 +38,18 @@ internal sealed unsafe class Opener(string cache)
     {
         try { using var sound = new SoundReader(info.Playable, info.SoundLead); return true; }
         catch (Exception) { return false; }
+    }
+
+    /// <summary>What people call the kind of sound that this PC has no decoder for.</summary>
+    private static string Sound(MediaInfo info)
+    {
+        using var reader = Mf.Open(info.Playable);
+        using var type = Mf.Native(reader, Mf.Sound);
+        var kind = type is null ? default : Mf.Kind(type);
+        var codec = info.Movie?.Sound?.Codec ?? "";
+        if (codec == "ac-3" || kind == PInvoke.MFAudioFormat_Dolby_AC3) return "Dolby Digital";
+        if (codec == "ec-3" || kind == PInvoke.MFAudioFormat_Dolby_DDPlus) return "Dolby Digital Plus";
+        return codec.StartsWith("dts", StringComparison.Ordinal) || kind == PInvoke.MFAudioFormat_DTS ? "DTS" : "its kind of sound";
     }
 
     // MARK: Files with an index

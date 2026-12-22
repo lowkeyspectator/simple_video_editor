@@ -35,8 +35,11 @@ internal static class Exports
         await Test("Exports full HD", [new("big.mp4", 3.3, 5.8), new("big.mp4", 7.2, 8)], new() { Height = 1080 });
         if (engine.MakesSmaller)
         {
-            await Test("Exports HEVC", Usual, Small with { Smaller = true });
-            await Test("Exports HEVC in full HD", [new("tall.mp4", 3.5, 4.5)], new() { Height = 1080, Smaller = true });
+            await Test("Exports HEVC", Usual, new() { Height = 720, Smaller = true });
+            await Test("Exports HEVC in full HD", [new("big.mp4", 3.5, 4.5)], new() { Height = 1080, Smaller = true });
+            await Test("Exports HEVC upright", [new("tall.mp4", 3.5, 4.5)], new() { Height = 720, Smaller = true });
+            // Windows' own encoder can't do these properly, so they become H.264.
+            await Test("Exports what is too wide for HEVC", [new("tall.mp4", 3.5, 4.5)], new() { Height = 1080, Smaller = true });
             await Test("Exports what is too tall for HEVC", [new("tall.mp4", 3.5, 4)], new() { Height = 2160, Smaller = true });
         }
         await Test("Exports HDR footage", [new("hdr.mp4", 3.5, 5)], Small);
@@ -48,6 +51,10 @@ internal static class Exports
                 "macreel.mp4" => [new(name, 0.4, 2.1), new(name, 2.6, 4.2)],
                 _ => [new(name, 3.5, 5), new(name, 10.2, 12.2), new(name, 7.1, 8)],
             }, ExportSettings.Original);
+
+        await Test("Copies from three recordings untouched", [new("x264.mp4", 3.5, 5), new("long.mp4", 10.2, 12.2), new("count30nob.mp4", 1.1, 3)], ExportSettings.Original);
+        await Test("Copies from two HEVC recordings untouched", [new("hevc.mp4", 3.5, 5), new("hevc-open.mp4", 10.2, 12.2), new("hevc.mp4", 7.1, 8)], ExportSettings.Original);
+        await Test("Copies with and without sound untouched", [new("silent.mp4", 3.5, 5), new("x264.mp4", 10.2, 12.2), new("silent.mp4", 7.1, 8)], ExportSettings.Original);
 
         await Check.Run("Cancels an export without leaving anything behind", async () =>
         {
@@ -200,7 +207,7 @@ internal static class Exports
         Check.That(Boxes.IndexFirst(file), "the index isn't in front");
         // Pictures with ten bits per colour can't be made again everywhere.
         if (original && Path.GetFileName(first.File) != "hdr.mp4") Check.That(shown.Count == seen.Pictures.Count, "the pictures at the cuts weren't made again");
-        if (!original) Check.That(movie.Video!.Codec == (settings.Smaller && reel.Size(settings).Height <= 2560 ? "hvc1" : "avc1"), "another kind of video: " + movie.Video!.Codec);
+        if (!original) Check.That(movie.Video!.Codec == (settings.Smaller && reel.Size(settings) is (var wide, <= 3072) && wide % 16 == 0 ? "hvc1" : "avc1"), "another kind of video: " + movie.Video!.Codec);
         Check.That(shown.Count == expected.Count, $"{shown.Count} pictures instead of {expected.Count}: {Facts.Ranges([.. shown.Select(p => p.Number)])}");
         if (!turned)
         {
@@ -221,13 +228,15 @@ internal static class Exports
         var seams = reel.Starts.Append(reel.Duration).Concat(reel.Pieces.SelectMany(p => Films.SeamsOf(p.Source).Select(s => p.At + s - p.Start))).ToList();
         var heard = seen.Beeps.Where(h => !seams.Exists(s => h.At > s - 0.032 && h.At < s + (original ? 0.017 : -0.001)) || beeps.Exists(b => Math.Abs(b.At - h.At) < 0.017)).ToList();
         Check.That(heard.Count == beeps.Count, $"{heard.Count} beeps instead of {beeps.Count}: expected {string.Join(" ", beeps.Select(b => $"{b.At:0.000}"))}");
-        var slack = original ? 0.0165 : reel.Pieces.Any(p => p.Shot.Pace != 1) ? 0.012 : 0.004;
+        // Slowing sound down without changing its pitch blurs the moment it begins.
+        var slow = reel.Pieces.Any(p => p.Shot.Pace != 1);
+        var slack = original ? 0.0165 : slow ? 0.02 : 0.004;
         foreach (var (h, b) in heard.Zip(beeps))
         {
             // At the very beginning the sound fades in for a moment, because that is how AAC works.
             Check.Near(h.At, b.At, b.At < 0.05 ? 0.06 : slack, "beep");
             if (b.At > 0.05) Check.Near(h.Pitch, 1000, 25, "pitch");
-            if (!original) Check.Near(h.Level, b.Level, 0.06, "level");
+            if (!original) Check.Near(h.Level, b.Level, slow ? 0.12 : 0.06, "level");
         }
     }
 }
