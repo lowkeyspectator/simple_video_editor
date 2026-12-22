@@ -213,6 +213,18 @@ Part("watch", () =>
             Check(trouble is null, $"{film.Name} plays{(speed == 2 ? " at double speed" : "")}: {summary}{(trouble is null ? "" : $". {trouble}")}");
             Console.WriteLine($"        that takes {load * 100:0} % of one processor core, and {app.Memory / 1048576} MB of memory");
         }
+        if (film == films[0])
+        {
+            // What is left when only the picture moves.
+            app.Keys(HomeKey);
+            Desktop.Keys(Space);
+            Rest(4.5);
+            var (work, clock) = (app.Work, Stopwatch.StartNew());
+            Rest(5);
+            Console.WriteLine($"        with the controls out of sight it takes {(app.Work - work).TotalSeconds / clock.Elapsed.TotalSeconds * 100:0} %");
+            using (var picture = Desktop.Capture(Desktop.Whole)) picture.Save(Path.Combine(Out, "controls-hidden.png"));
+            app.Keys(Space);
+        }
         Check(wrong.Count == 0, $"{film.Name}: pausing stays on the picture that was up{(wrong.Count == 0 ? "" : $", except {string.Join("; ", wrong)}")}");
         for (var i = 0; i < 5 && !app.Has("Playback speed, 1 times", 0); i++) Say('[');
         app.Keys(Alt, Left);
