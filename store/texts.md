@@ -98,7 +98,7 @@ This version deletes the last copies when it is opened twice in a row with an em
 
 ## Google Play
 
-These texts are for version 1.1, the first one on Google Play. They were compared with its code, commit 1c93218, on 22 December 2026.
+These texts are for version 1.1.1, the first one on Google Play. They were compared with the code of 1.1, commit 1c93218, on 22 December 2026. What changed in 1.1.1 (commit aec8a43) doesn't touch them.
 
 | Field | Text | Limit |
 |---|---|---|

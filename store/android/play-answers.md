@@ -1,10 +1,10 @@
-# Google Play answers for the Android app, version 1.1
+# Google Play answers for the Android app, version 1.1.1
 
-Version 1.1 will be the first one on Google Play. The answers were compared with its code, commit 1c93218, and with Google's own pages, listed at the end, on 22 December 2026. Nothing has been entered or sent anywhere. `check-apk.sh` shows the permissions that most of these answers rest on. They are the same in 1.1 as in 1.0.2, so run it again for a later version.
+Version 1.1.1 will be the first one on Google Play. The answers were compared with the code of 1.1, commit 1c93218, and with Google's own pages, listed at the end, on 22 December 2026. Since then, 1.1.1 (commit aec8a43) has only changed when the copies of removed clips are deleted and what the export window says about "Original", so the answers fit it, too. Nothing has been entered or sent anywhere. `check-apk.sh` shows the permissions that most of these answers rest on. They are the same in 1.1.1 as in 1.0.2. Run it again for a later version.
 
 ## Missing in the app for Google Play
 
-Nothing. Version 1.1 has code 4 and is on GitHub since 22 December 2026. Google Play can take the same one (see "Moving from GitHub to Google Play"). The app links to the privacy policy on its first screen and in its menu, and has its final application id, `io.github.lowkeyspectator.simplevideoeditor`. Once Google Play knows that id, it can't be changed or reused.
+Nothing. Version 1.1.1 has code 5 and is on GitHub since 22 December 2026. Google Play can take the same one (see "Moving from GitHub to Google Play"). The app links to the privacy policy on its first screen and in its menu, and has its final application id, `io.github.lowkeyspectator.simplevideoeditor`. Once Google Play knows that id, it can't be changed or reused.
 
 ## What the developer has to do personally
 
