@@ -14,6 +14,9 @@ extension Model {
 
     /// Returns true when the key was one of ours.
     func key(_ e: NSEvent) -> Bool {
+        // The menu takes ⇧⌘Z for ⌘Z and undoes once more, so redo is caught first.
+        if e.modifierFlags.intersection([.command, .control, .option, .shift]) == [.command, .shift],
+           e.charactersIgnoringModifiers?.lowercased() == "z" { redo(); return true }
         guard e.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
         switch e.keyCode {
         case 49: togglePlay()

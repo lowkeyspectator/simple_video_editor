@@ -1,34 +1,41 @@
 # simple_video_editor
 
-A small, native Mac video editor for one job: pick the best moments out of long videos and join them into one growing highlights video. It works for sport, family videos, gaming, talks, travel or any other footage.
+A small, native video editor for Mac, iPhone and iPad with one job: pick the best moments out of long videos and join them into one growing highlights video. It works for sport, family videos, gaming, talks, travel or any other footage. Native Android and Windows versions are being built.
 
 - **Lossless export.** "Original quality" copies the original video and sound without re-encoding. To share it elsewhere, choose 1080p, 720p or 480p (4K when the footage is) and 24, 25, 30, 50 or 60 frames a second.
+- **Any shape.** Export wide, upright, square or 4:5, with the picture fitted or filling the frame, as HEVC or as H.264 for older devices.
+- **Finds loud moments.** Cheers and other loud parts are marked on the timeline, and you can jump between them.
+- **Speed and volume for each clip.** Slow a clip down, speed it up, make it quieter or mute it.
 - **One click per clip.** Watch until just after a good moment and click **Add last 8 seconds** (or press **G**). The video keeps playing.
 - **Exact trimming.** Scroll frame by frame, zoom the strip, drag the yellow edges.
 - **Safe footage.** The app keeps its own copy of the footage each clip uses, so the original videos can be deleted.
 
 ## Using it
 
-1. Choose the folder that holds your videos, then pick one.
+1. On a Mac, choose the folder that holds your videos. On iPhone and iPad, press **+** and add videos from Photos or Files. Then pick one.
 2. Watch until just after the moment you want, then click **Add last 8 seconds**. For an exact length, click **Start here** and drag the yellow edges instead.
 3. Click the stack next to **Highlights** to see your clips. Click a clip to trim it or drag it up or down to reorder.
 4. Click **Highlights** to watch the whole video, then **Export…** to save it. "Original" keeps full quality; pick another quality to make it smaller or change the frame rate.
 
-Move the pointer or press Tab to show playback controls. The **…** menu includes jump distance, how many seconds one click adds, the video folder, adding existing highlights, and (while editing a saved clip) split and remove.
+On a Mac, move the pointer or press Tab to show playback controls. On iPhone and iPad, tap the video. The **…** menu includes jump distance, how many seconds one click adds, the video folder, adding existing highlights, and (while editing a saved clip) split and remove.
 
 ## Build
 
 Needs an Apple silicon Mac with macOS 15 or later, and Xcode. There are no other dependencies.
 
+For the Mac app alone:
+
 ```bash
-./build.sh
+apple/build.sh
 ```
 
-The app is written to `build/simple_video_editor.app`.
+The app is written to `apple/build/simple_video_editor.app`.
+
+For iPhone and iPad (iOS 18 or later), open `apple/SimpleVideoEditor.xcodeproj` in Xcode, choose a simulator or your device and press Run. A real device needs your own signing team, chosen under Signing & Capabilities. The same project also builds the Mac app.
 
 ## Keys
 
-These are also listed in the Clip and Playback menus.
+These work on a Mac.
 
 | Key | Action |
 |---|---|
@@ -42,30 +49,41 @@ These are also listed in the Clip and Playback menus.
 | Return | Add the selection to the highlights |
 | + / − or pinch | Zoom the trim strip |
 | S / Delete / Esc | Split, remove or close the open clip (Esc also cancels a selection) |
+| N / B | Next or previous loud moment |
 | E | Play the ending |
-| ⌘Z / ⌘E / ⌘O | Undo, export, add videos |
+| ⌘Z / ⇧⌘Z | Undo or redo |
+| ⌘E / ⌘O | Export, add videos |
 
 Scrolling over the video moves frame by frame; hold Shift to go ten times faster.
 
 ## Where things are kept
 
-`~/Movies/simple_video_editor/` holds the highlights list (`highlights.json`), the list as it was when the app last opened (`highlights-backup.json`), and the copied footage (`Shots/`).
+On a Mac, `~/Movies/simple_video_editor/` holds the highlights list (`highlights.json`), the list as it was when the app last opened (`highlights-backup.json`), and the copied footage (`Shots/`).
+
+On iPhone and iPad, the videos you add are in the app's own folder in the Files app, under `Videos`. The highlights list and copied footage are kept inside the app, so deleting the app deletes them.
 
 ## Code
 
-| File | What it does |
+| File in `apple/Sources` | What it does |
 |---|---|
-| `Sources/Engine.swift` | Joining, lossless export, export checks, footage copies |
-| `Sources/Model.swift` | App state, playback, trimming, saving, undo |
-| `Sources/Views.swift`, `Sources/Library.swift` | Window, library and first launch |
-| `Sources/Cinema.swift`, `Sources/Timeline.swift` | Playback controls, scrubbing and trimming |
-| `Sources/Highlights.swift`, `Sources/Thumbnails.swift` | Storyboard and image cache |
-| `Sources/App.swift` | Startup, menus, keyboard and mouse buttons |
+| `Engine.swift` | Joining, lossless export, export checks, footage copies, loud moments |
+| `Model.swift` | App state, playback, trimming, saving, undo and redo |
+| `Views.swift`, `Library.swift` | Window, library and first launch |
+| `Cinema.swift`, `Timeline.swift` | Playback controls, scrubbing and trimming |
+| `Highlights.swift`, `Thumbnails.swift` | Storyboard and image cache |
+| `ExportSheet.swift`, `Import.swift` | Export choices and progress, adding videos from Photos and Files |
+| `Platform.swift` | What differs between Mac and iPhone or iPad |
+| `App.swift` | Startup, menus, keyboard and mouse buttons |
+
+What the app lacks and what comes next is in [docs/REVIEW.md](docs/REVIEW.md).
 
 ## Tests
 
-`Tests/run.sh <empty temp folder> [folder of videos]` builds a separate copy of the app, sends it real key, pinch and mouse events, and prints the results. It needs a 27-minute video with "Long" in its name and three 10-second ones with "Short" in theirs; without a second folder it looks in `~/Downloads/YouTube`.
-`Tests/lossless/main.swift` compares every packet of an "Original" export with the source footage, and checks the size, frame rate, length and file size of the other settings.
+Run `apple/build.sh` first. `apple/Tests/run.sh <empty temp folder> [folder of videos]` builds a separate copy of the Mac app, starts it twice to run two parts side by side, sends it real key, pinch and mouse events, and prints the results. It needs a 27-minute video with "Long" in its name and three 10-second ones with "Short" in theirs; without a second folder it looks in `~/Downloads/YouTube`.
+
+`apple/Tests/lossless/main.swift` compares every packet of an "Original" export with the source footage, and checks the size, frame rate, length and file size of the other settings.
+
+`apple/Tests/features/main.swift` checks clip speed and volume, picture shapes, H.264 and loud moments on real exports. Compile either one together with `apple/Sources/Engine.swift`.
 
 ## License
 

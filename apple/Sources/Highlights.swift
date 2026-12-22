@@ -40,7 +40,7 @@ struct CollectionControls: View {
                     .frame(height: 36).padding(.horizontal, 6).contentShape(Rectangle())
                 }
                 .help("View, trim or reorder clips")
-                .accessibilityLabel("Show all \(m.shots.count) clips")
+                .accessibilityLabel(m.shots.count == 1 ? "Show your clip" : "Show all \(m.shots.count) clips")
             }
             MoreMenu()
         }

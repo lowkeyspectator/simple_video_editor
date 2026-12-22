@@ -104,11 +104,11 @@ struct ContentView: View {
     private func screen(compact: Bool) -> some View {
         ZStack {
             if m.showing == .nothing {
-                Library()
-                    .overlay(alignment: .topTrailing) {
-                        CollectionControls(browsing: $browsing)
-                            .padding(.trailing, compact ? 16 : 26).padding(.top, topGap)
-                    }
+                ZStack(alignment: .topTrailing) {
+                    Library()
+                    CollectionControls(browsing: $browsing)
+                        .padding(.trailing, compact ? 16 : 26).padding(.top, topGap).zIndex(1)
+                }
                     .transition(still ? .opacity : .opacity.combined(with: .scale(scale: 1.04)))
             } else {
                 Cinema(browsing: $browsing)
@@ -116,6 +116,7 @@ struct ContentView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityHidden(browsing && !compact && !m.shots.isEmpty)
         .background(Color.window.ignoresSafeArea())
         .animation(still ? nil : .smooth(duration: 0.3), value: m.showing == .nothing)
         .overlay {
@@ -124,8 +125,10 @@ struct ContentView: View {
                     .accessibilityHidden(true)
                 Storyboard(close: { browsing = false })
                     .frame(width: 330)
-                    .background(Color.window, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .shadow(color: .black.opacity(0.28), radius: 20, y: 6)
+                    .background {
+                        RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color.window)
+                            .shadow(color: .black.opacity(0.28), radius: 20, y: 6)
+                    }
                     .padding(.top, 90).padding(.bottom, 24).padding(.trailing, 24)
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .transition(still ? .identity : .move(edge: .trailing).combined(with: .opacity))

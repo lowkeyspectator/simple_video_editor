@@ -98,6 +98,14 @@ struct Library: View {
     }
 }
 
+/// VoiceOver finds things by their frames, so the big picture must leave the toolbar's corner alone.
+private struct BelowToolbar: SwiftUI.Shape {
+    let top: CGFloat
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(x: rect.minX, y: rect.minY + top, width: rect.width, height: max(0, rect.height - top)))
+    }
+}
+
 private struct Poster: View {
     @EnvironmentObject private var m: Model
     @Environment(\.accessibilityReduceMotion) private var still
@@ -147,6 +155,7 @@ private struct Poster: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contentShape(.accessibility, BelowToolbar(top: hero ? 130 : 0))
         .onHover { hovering = $0 }
         .help(video.name.title)
         .accessibilityLabel("\(action), \(video.name.title), \(metadata)")

@@ -45,5 +45,7 @@ It picks the best moments out of long videos and joins them into one highlights 
 
 ## Status of this branch
 
-- `apple/` builds for Mac, iPhone and iPad (`apple/SimpleVideoEditor.xcodeproj`, or `apple/build.sh` for the Mac alone). Testing is in progress.
+- `apple/` builds for Mac, iPhone and iPad (`apple/SimpleVideoEditor.xcodeproj`, or `apple/build.sh` for the Mac alone).
+  - Tested on 21 December 2026: the Mac interaction, lossless and feature checks all pass. On iPhone and iPad simulators, playback, trimming, adding, reordering, exporting, adding from Photos and saving to Photos were tried by hand.
+  - Not tested yet: real devices, adding from Files, sharing, deleting a video, large text and VoiceOver on iOS, and performance measurements.
 - `android/` and `windows/` are being built on their own branches.

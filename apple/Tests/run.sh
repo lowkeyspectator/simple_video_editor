@@ -3,7 +3,7 @@
 set -e
 cd "$(dirname "$0")/.."
 T="$1"; APP="$T/sve_test.app"
-mkdir -p "$T"; rm -rf "$APP" "$T"/log-*.txt; ditto build/simple_video_editor.app "$APP"
+mkdir -p "$T"; rm -rf "$APP" "$T"/log-*.txt(N); ditto build/simple_video_editor.app "$APP"
 swiftc -O -D DRIVE -swift-version 5 -enable-bare-slash-regex -parse-as-library -target arm64-apple-macos15.0 Sources/*.swift Tests/Drive.swift -o "$APP/Contents/MacOS/simple_video_editor" 2>&1 | grep error: || true
 plutil -replace CFBundleIdentifier -string local.simplevideoeditor.test "$APP/Contents/Info.plist"
 plutil -replace CFBundleName -string sve_test "$APP/Contents/Info.plist"
