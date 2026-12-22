@@ -153,6 +153,23 @@ internal sealed class Projector(Gpu gpu, Programme show, bool plain) : IDisposab
         slides = null;
     }
 
+    /// <summary>
+    /// Many screens refresh a whole number of times for every picture, so each should be up equally long. But when the next
+    /// one is due right at a refresh, the clocks only have to tremble a little, and it comes with the one before or after.
+    /// So the refresh that keeps the rhythm counts as the right one, even if it is slightly early or late.
+    /// </summary>
+    /// <param name="step">From one refresh to the next, in the time of what is open.</param>
+    /// <param name="up">How many refreshes ago the current picture came.</param>
+    /// <returns>The time to follow, which is hardly another one.</returns>
+    public double Even(double time, double step, double up)
+    {
+        if (tracks is not [{ Reader.Next: { } next } track] || next.Time > show.Parts[track.Part].End - 0.004) return time;
+        double refreshes = (next.Time - track.Picture!.Time) / show.Parts[track.Part].Pace / step, whole = Math.Round(refreshes);
+        var due = show.TimeAt(track.Part, track.Reader.Due);
+        if (whole < 1 || Math.Abs(refreshes - whole) > 0.1 || Math.Abs(due - time) > 0.2 * step) return time;
+        return up < whole - 0.5 ? Math.Min(time, due - 0.0001) : Math.Max(time, due + 0.0001);
+    }
+
     /// <summary>The time of these pictures has come. Right after a pause they can be one ahead.</summary>
     public bool Due(double time) => tracks.TrueForAll(t => t.Picture!.Time <= show.SourceAt(t.Part, time) + 0.002);
 

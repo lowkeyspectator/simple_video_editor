@@ -22,6 +22,7 @@ internal static partial class PlayerTests
         foreach (var (name, rate) in new[] { ("count30.mp4", 1.0), ("count30.mp4", 0.5), ("count30.mp4", 2.0), ("fast60.mp4", 1.0), ("ntsc.mp4", 1.0), ("uneven.mp4", 1.0) })
             await Check.Run($"Player: plays {name} at {rate}x", () => Plays(engine, name, rate));
         await Check.Run("Player: plays from textures", () => Plays(engine, "count30.mp4", 1, software => new(software, share: true)));
+        await Check.Run("Player: keeps the rhythm of the screen", () => Evens(engine));
         await Check.Run("Player: plays what is too much for this machine", () => Struggles(engine));
         await Check.Run("Player: plays parts as one", () => Parts(engine));
         await Check.Run("Player: pauses on the picture on screen", () => Pauses(engine));
@@ -618,6 +619,64 @@ internal static partial class PlayerTests
         await Task.Delay(60);
         Check.That(time > 1 + 3.4 * rate && time < 1 + 4.3 * rate, $"after four seconds it is at {time:0.00}");
         Judge(cinema.Sights, Wanted(await Programme(engine, new Part(video.File, 0, video.Duration)), 1), rate);
+    }
+
+    /// <summary>
+    /// Trembling clocks must not make a picture come with one refresh too few or too many when it is due right at one of
+    /// them. That can happen on screens that refresh a whole number of times for every picture. The machines that run this
+    /// have no such screen, so the refreshes are made up here.
+    /// </summary>
+    private static async Task Evens(Engine engine)
+    {
+        using var gpu = new Gpu(software: true);
+        foreach (var (name, pace, rate, screen) in new (string, double, double, double)[]
+        {
+            ("count30.mp4", 1, 1, 60), ("count30.mp4", 1, 2, 60), ("count30.mp4", 1, 0.5, 60), ("count30.mp4", 0.5, 1, 60), ("count30.mp4", 1, 1, 120), ("fast60.mp4", 1, 1, 60), ("fast60.mp4", 1, 1, 120),
+            ("uneven.mp4", 1, 1, 60), ("ntsc.mp4", 1, 1, 60), ("count30.mp4", 1, 1, 75), ("count30.mp4", 1, 1, 144),
+        })
+        {
+            var video = await Film(engine, name);
+            var show = await Programme(engine, new Part(video.File, 0, video.Duration, pace));
+            double step = rate / screen, each = Up(0);
+            var fits = Math.Abs(each - Math.Round(each)) < 0.05;
+            var uneven = new List<int>();
+            foreach (var keeps in new[] { false, true })
+            {
+                using var projector = new Projector(gpu, show, plain: true);
+                projector.Find(0, default);
+                projector.Prepare(0, rate, default);
+                var chance = new Random(6);
+                var shown = projector.Slides;
+                // The first refresh comes exactly when the second picture is due.
+                var first = show.TimeAt(0, video.Frames.At(1) - 0.002);
+                int came = -(int)Math.Round(each), count = 0, wrong = 0;
+                double most = 0;
+                for (var k = 0; first + k * step < 8; k++)
+                {
+                    var time = first + (k + 0.2 * chance.NextDouble() - 0.1) * step;
+                    var place = keeps ? projector.Even(time, step, k - came) : time;
+                    most = Math.Max(most, Math.Abs(place - time) / step);
+                    projector.Follow(place, default);
+                    projector.Prepare(place, rate, default);
+                    while (projector.Behind(place)) { projector.Follow(place, default); projector.Prepare(place, rate, default); }
+                    if (projector.Slides == shown) continue;
+                    int before = video.Frames.Index(shown[0].Picture.Time), after = video.Frames.Index(projector.Slides[0].Picture.Time);
+                    if (after != before + 1 || fits && k - came != (int)Math.Round(Up(before))) wrong++;
+                    (shown, came) = (projector.Slides, k);
+                    count++;
+                }
+                uneven.Add(wrong);
+                Check.That(count > 100, $"{name} at {rate}x on {screen} Hz: only {count} pictures");
+                Check.That(fits ? most < 0.22 : most == 0, $"{name} at {rate}x on {screen} Hz: a picture is {most:0.00} refreshes off");
+            }
+            var what = $"{name}{(pace == 1 ? "" : " in slow motion")} at {rate}x on {screen} Hz";
+            Check.Note(fits ? $"{what}: {uneven[0]} pictures are up too long or too short without the rule, and {uneven[1]} with it" : $"{what}: doesn't fit");
+            // 29.97 pictures a second need one refresh more every 17 seconds. Where one refresh is one picture, it can only go wrong once.
+            Check.That(uneven[1] <= (name == "ntsc.mp4" ? 1 : 0), $"{what}: {uneven[1]} pictures are up too long or too short");
+            if (fits && each > 1.5) Check.That(uneven[0] > 3, $"{what}: this doesn't show anything, because it goes well anyway");
+
+            double Up(int picture) => (video.Frames.At(picture + 1) - video.Frames.At(picture)) / pace / step;
+        }
     }
 
     private static async Task Struggles(Engine engine)

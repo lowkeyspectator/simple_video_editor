@@ -194,6 +194,8 @@ internal sealed unsafe class PictureReader : IDisposable
     public Decoded? Now => now;
     /// <summary>The one after it, if it was decoded already.</summary>
     public Decoded? Next => next;
+    /// <summary>From when on Follow moves on to that one.</summary>
+    public double Due => (next?.Time ?? double.MaxValue) - slack;
 
     /// <summary>Moves on to the picture that was decoded ahead, if its time has come. Otherwise the current one stays.</summary>
     public Decoded? Follow(double time)

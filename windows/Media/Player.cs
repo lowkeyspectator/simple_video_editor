@@ -56,6 +56,7 @@ public sealed class Player : IPlayer, IDisposable
     private bool drawing;                       // as opposed to reading, in case something goes wrong
     private int tries, broken = -1;             // how often it went wrong lately, and the order that was given up
     private long failed, left, painted, ticked; // when it last went wrong, was closed, showed a picture, and the screen refreshed
+    private long came;                          // the refresh that brought the current picture, or 0 if nobody knows
 
     /// <summary>Has to be made on the window's thread.</summary>
     public Player(IMedia media) : this(media, software => new Gpu(software)) { }
@@ -394,15 +395,17 @@ public sealed class Player : IPlayer, IDisposable
             sound.Play(now.Open!.Arrangement, now.Open.Video, now.From, now.Rate);
             awake ??= new("Playing a video", screen: true);
             beat.Look();
-            (moment, hurry) = (now.From, false);
+            (moment, hurry, came) = (now.From, false, 0);
             lock (gate) (heard, sound.Volume) = (now.Number, volume);
         }
         var time = hurry ? Stopwatch.GetTimestamp() : beat.Wait();
         // Windows needs that long to get a picture to the screen.
         Advance(sound.At(time + beat.Length * 3 / 2), time, now.Rate);
-        projector!.Follow(moment, now.Cancel);
+        double length = beat.Length, place = hurry ? moment : projector!.Even(moment, length / Stopwatch.Frequency * now.Rate, (time - came) / length);
+        projector!.Follow(place, now.Cancel);
+        var fresh = projector.Slides != stage!.Slides;
         // Going on with the next one is the quickest way to catch up. But something has to move on the screen.
-        if ((projector.Slides != stage!.Slides || Fading(moment) && moment - stage.Time > Often * now.Rate) && projector.Due(moment) && (!projector.Behind(moment) || Stopwatch.GetElapsedTime(painted, time).TotalSeconds > Rarely))
+        if ((fresh || Fading(place) && place - stage.Time > Often * now.Rate) && projector.Due(place) && (!projector.Behind(place) || Stopwatch.GetElapsedTime(painted, time).TotalSeconds > Rarely))
         {
             // Pausing goes back to this picture's time. Whether it still gets to the screen is decided here, once and for all.
             lock (gate)
@@ -411,10 +414,11 @@ public sealed class Player : IPlayer, IDisposable
                 shown = Math.Max(projector.Time, from);
             }
             Show();
+            if (fresh) came = hurry ? 0 : time;
         }
         if (sound.At(Stopwatch.GetTimestamp()) >= now.Open!.Length - 0.001) { End(now); return; }
         projector.Prepare(moment, now.Rate, now.Cancel);
-        hurry = projector.Behind(moment);
+        hurry = projector.Behind(place);
     }
 
     /// <summary>The clock and the refreshes both tremble a little. Following them slowly keeps the pictures in an even rhythm.</summary>
