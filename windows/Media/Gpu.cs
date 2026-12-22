@@ -16,6 +16,15 @@ internal sealed unsafe class Gpu : IDisposable
     public Com<IMFDXGIDeviceManager>? Manager { get; }
     /// <summary>False for Windows' stand-in, which leaves the work to the processor. Tests can claim otherwise.</summary>
     public bool Real { get; init; }
+    /// <summary>Knows which videos the chip gets wrong. Null when there is nothing to know, or nobody to ask because it is being tried out.</summary>
+    public Judge? Judge { get; init; }
+    /// <summary>
+    /// How much of the time between two pictures enlarging one for the screen may take. The rest is for decoding, for
+    /// Windows and for other apps. Tests can have more patience.
+    /// </summary>
+    public double Patience { get; init; } = 1 / 3.0;
+    /// <summary>For tests: what a broken chip makes of its pictures. Called once for every video that it decodes.</summary>
+    public Func<Func<Com<IMFSample>, Com<IMFSample>>>? Spoil { get; init; }
 
     private readonly Com<ID3D11Multithread> gate;
 
@@ -39,6 +48,7 @@ internal sealed unsafe class Gpu : IDisposable
         PInvoke.MFCreateDXGIDeviceManager(out var token, &manager).ThrowOnFailure();
         Manager = new(manager);
         manager->ResetDevice(Device.Unknown, token);
+        Judge = Judge.Of($"{Name}, driver {Driver}");
     }
 
     private static Tuple<Com<ID3D11Device>, Com<ID3D11DeviceContext>>? Create(D3D_DRIVER_TYPE kind, D3D11_CREATE_DEVICE_FLAG flags)
@@ -71,11 +81,28 @@ internal sealed unsafe class Gpu : IDisposable
     /// <summary>What it says about itself.</summary>
     internal DXGI_ADAPTER_DESC About()
     {
+        using var adapter = Adapter();
+        return adapter.Ptr->GetDesc();
+    }
+
+    /// <summary>The version of its driver.</summary>
+    internal string Driver
+    {
+        get
+        {
+            using var adapter = Adapter();
+            var id = IDXGIDevice.IID_Guid;
+            long version = 0;
+            return adapter.Ptr->CheckInterfaceSupport(&id, &version).Failed ? "unknown" : $"{version >> 48 & 0xFFFF}.{version >> 32 & 0xFFFF}.{version >> 16 & 0xFFFF}.{version & 0xFFFF}";
+        }
+    }
+
+    private Com<IDXGIAdapter> Adapter()
+    {
         using var device = Device.As<IDXGIDevice>()!;
         IDXGIAdapter* found;
         device.Ptr->GetAdapter(&found);
-        using var adapter = new Com<IDXGIAdapter>(found);
-        return found->GetDesc();
+        return new(found);
     }
 
     // MARK: Making things
@@ -129,7 +156,10 @@ internal sealed class Gpus
 {
     private Gpu? fast, slow;
 
-    public Gpu Fast { get { lock (this) return fast is null or { Lost: true } ? fast = new() : fast; } }
+    /// <summary>Tests can bring their own. True means to leave the graphics chip alone.</summary>
+    public Func<bool, Gpu> Make { get; init; } = software => new Gpu(software);
+
+    public Gpu Fast { get { lock (this) return fast is null or { Lost: true } ? fast = Make(false) : fast; } }
     /// <summary>For what the graphics chip can't manage.</summary>
-    public Gpu Slow { get { lock (this) return slow ??= new(software: true); } }
+    public Gpu Slow { get { lock (this) return slow ??= Make(true); } }
 }

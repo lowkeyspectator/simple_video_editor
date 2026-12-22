@@ -106,3 +106,7 @@ AvSetMmThreadCharacteristics
 AvRevertMmThreadCharacteristics
 CoInitializeEx
 CoUninitialize
+// What the graphics chip needs for a picture
+ID3D11Query
+D3D11_QUERY_DESC
+D3D11_QUERY_DATA_TIMESTAMP_DISJOINT

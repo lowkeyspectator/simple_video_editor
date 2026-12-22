@@ -15,6 +15,14 @@ internal sealed unsafe class Stage(Gpu gpu) : IDisposable
     private Canvas? canvas;
     private int turn;
 
+    // How long the graphics chip takes to enlarge pictures: for one point of each of the last few, and what counts.
+    private readonly Meter meter = new(gpu);
+    private readonly Queue<(double Each, double Points)> lately = new();
+    private (double Each, double Points)? speed;
+    private (bool, Colours) look;
+    private double measured;
+    private int unanswered;
+
     public Gpu Gpu => gpu;
     /// <summary>Of the element that shows it, in real pixels, and how many of them make one of XAML's.</summary>
     public (int Width, int Height, double Scale) Size { get; private set; }
@@ -33,24 +41,56 @@ internal sealed unsafe class Stage(Gpu gpu) : IDisposable
     public void Fit((int Width, int Height, double Scale) size)
     {
         Size = size;
+        Learn();
         Stretch();
         if (Picture is null) Black(); else Paint(Picture);
         Present();
     }
 
     /// <summary>
-    /// Makes the images as large as the element. A graphics chip enlarges pictures better than Windows does. But without
-    /// one, that takes the processor several times longer than everything else together. So there the images only get as
-    /// large as the video needs, and Windows stretches them while it draws the window.
+    /// How large the images have to be. As large as the element, because enlarging pictures here makes them crisper than
+    /// Windows does. But that can be too much for a small graphics chip with a large screen. And without a chip it takes
+    /// the processor several times longer than everything else together. Then they only get as large as the video needs,
+    /// and Windows stretches them while it draws the window.
     /// </summary>
+    private (int Width, int Height) Suits()
+    {
+        if (Video is null) return (Size.Width, Size.Height);
+        var place = Reel.Place(Video, (Size.Width, Size.Height), fill: false);
+        var part = Math.Min(1, Video.Width / place.Width);
+        if (part == 1 || Quick(place.Width * place.Height)) return (Size.Width, Size.Height);
+        return (Math.Max(1, (int)Math.Round(Size.Width * part)), Math.Max(1, (int)Math.Round(Size.Height * part)));
+    }
+
+    /// <summary>How long a picture is up, in seconds. Hardly any screen shows more than 120 of them.</summary>
+    private double Interval => 1 / Math.Min(120, Video!.Frames.Rate);
+
+    /// <summary>Whether the chip enlarges a picture to that many points quickly enough, as far as it is known.</summary>
+    private bool Quick(double points)
+    {
+        // A chip that can't even tell how long it takes is better left alone.
+        if (unanswered > 30) return false;
+        if (speed is not { } known) return gpu.Real;
+        // Some of the time doesn't depend on the size, so small pictures make the chip seem slower than it is. If that was
+        // quick enough, it may try a much larger one.
+        return known.Each * (points > 2 * known.Points ? known.Points : points) < gpu.Patience * Interval;
+    }
+
+    /// <summary>Takes in how long the chip needed for the picture that was measured last, if that is known by now.</summary>
+    private void Learn()
+    {
+        if (meter.Read() is not { } time || Video is null) return;
+        unanswered = 0;
+        lately.Enqueue((time / measured, measured));
+        if (lately.Count > 5) lately.Dequeue();
+        // It may have been asleep or busy with something else, so the second best counts. If it can't keep up at all, two are enough.
+        if (lately.Count == 5 || lately.Count > 1 && lately.All(t => t.Each * t.Points > Interval)) speed = lately.OrderBy(t => t.Each).ElementAt(1);
+    }
+
+    /// <summary>Makes the images as large as they have to be, and tells Windows how to stretch them.</summary>
     private void Stretch()
     {
-        var (width, height) = (Size.Width, Size.Height);
-        if (!gpu.Real && Video is not null)
-        {
-            var part = Math.Min(1, Video.Width / Reel.Place(Video, (width, height), fill: false).Width);
-            (width, height) = (Math.Max(1, (int)Math.Round(width * part)), Math.Max(1, (int)Math.Round(height * part)));
-        }
+        var (width, height) = Suits();
         if (Drawn != (width, height))
         {
             canvas?.Dispose();
@@ -110,15 +150,41 @@ internal sealed unsafe class Stage(Gpu gpu) : IDisposable
         // Until somebody says how big it should be, there is nothing to paint on.
         if (canvas is null) return;
         Picture = null;
-        var alike = (video.Width, video.Height) == (Video?.Width, Video?.Height);
+        Learn();
         (this.turn, Video, Time) = (turn, video, time);
-        if (!alike) Stretch();
+        // Some colours are much more work than others, HDR above all.
+        var colours = (picture.Format.Deep, picture.Format.Colours);
+        if (look != colours)
+        {
+            look = colours;
+            lately.Clear();
+            speed = null;
+        }
+        if (Drawn != Suits()) Stretch();
         Paint(picture);
         Picture = picture;
     }
 
     // The painter keeps what it painted last, so it can do that again after the picture itself was let go.
-    private void Paint(Decoded picture) => painter.Paint(picture, turn, Reel.Place(Video!, Drawn, fill: false), canvas!);
+    private void Paint(Decoded picture)
+    {
+        var place = Reel.Place(Video!, Drawn, fill: false);
+        var enlarges = place.Width > Video!.Width * 1.01;
+        // Nothing of what Windows' decoders do with the chip meanwhile may be measured, too.
+        gpu.Enter();
+        try
+        {
+            var measures = enlarges && meter.Begin();
+            painter.Paint(picture, turn, place, canvas!);
+            if (measures)
+            {
+                meter.End();
+                measured = place.Width * place.Height;
+            }
+        }
+        finally { gpu.Leave(); }
+        if (enlarges) unanswered++;
+    }
 
     public void Clear()
     {
@@ -156,6 +222,62 @@ internal sealed unsafe class Stage(Gpu gpu) : IDisposable
         canvas?.Dispose();
         chain?.Dispose();
         painter.Dispose();
+        meter.Dispose();
+    }
+}
+
+/// <summary>Finds out how long the graphics chip works on something. It tells later, and nobody ever waits for that.</summary>
+internal sealed unsafe class Meter(Gpu gpu) : IDisposable
+{
+    private readonly Com<ID3D11Query> around = Query(gpu, D3D11_QUERY.D3D11_QUERY_TIMESTAMP_DISJOINT), first = Query(gpu, D3D11_QUERY.D3D11_QUERY_TIMESTAMP), last = Query(gpu, D3D11_QUERY.D3D11_QUERY_TIMESTAMP);
+    private bool open;
+
+    private static Com<ID3D11Query> Query(Gpu gpu, D3D11_QUERY what)
+    {
+        var d = new D3D11_QUERY_DESC { Query = what };
+        ID3D11Query* query;
+        gpu.Device.Ptr->CreateQuery(&d, &query);
+        return new(query);
+    }
+
+    /// <summary>False as long as the last answer isn't there. Then End must not be called.</summary>
+    public bool Begin()
+    {
+        if (open) return false;
+        gpu.Context.Ptr->Begin((ID3D11Asynchronous*)around.Ptr);
+        gpu.Context.Ptr->End((ID3D11Asynchronous*)first.Ptr);
+        return true;
+    }
+
+    public void End()
+    {
+        gpu.Context.Ptr->End((ID3D11Asynchronous*)last.Ptr);
+        gpu.Context.Ptr->End((ID3D11Asynchronous*)around.Ptr);
+        open = true;
+    }
+
+    /// <summary>In seconds. Null as long as the chip isn't that far, and when it changed its speed in between.</summary>
+    public double? Read()
+    {
+        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT about;
+        ulong from, to;
+        if (!open || !Ask(around, &about, (uint)sizeof(D3D11_QUERY_DATA_TIMESTAMP_DISJOINT)) || !Ask(first, &from, sizeof(ulong)) || !Ask(last, &to, sizeof(ulong))) return null;
+        open = false;
+        return (bool)about.Disjoint || about.Frequency == 0 || to < from ? null : (to - from) / (double)about.Frequency;
+    }
+
+    private bool Ask(Com<ID3D11Query> query, void* answer, uint size)
+    {
+        // The answer comes by itself once the picture is on its way to the screen. “Not yet” isn't an error.
+        const uint leave = 1;
+        return gpu.Context.Ptr->GetData((ID3D11Asynchronous*)query.Ptr, answer, size, leave).Value == 0;
+    }
+
+    public void Dispose()
+    {
+        around.Dispose();
+        first.Dispose();
+        last.Dispose();
     }
 }
 

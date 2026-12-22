@@ -63,15 +63,14 @@ internal static unsafe class Mf
             ? new(area.OffsetX.value, area.OffsetY.value, area.Area.cx, area.Area.cy) : null;
     }
 
+    /// <param name="manager">Lets Windows' decoders use the graphics chip.</param>
     /// <param name="convert">Let Windows turn unusual kinds of pictures into usual ones.</param>
-    public static Com<IMFSourceReader> Open(string file, Com<IMFDXGIDeviceManager>? manager = null, bool convert = false)
+    /// <param name="makers">Also try the decoders that the makers of graphics chips bring along. Windows' own ones use the chip without them.</param>
+    public static Com<IMFSourceReader> Open(string file, Com<IMFDXGIDeviceManager>? manager = null, bool convert = false, bool makers = false)
     {
         using var options = Attributes();
-        if (manager is not null)
-        {
-            options.Ptr->SetUnknown(PInvoke.MF_SOURCE_READER_D3D_MANAGER, manager.Unknown);
-            options.Ptr->SetUINT32(PInvoke.MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1);
-        }
+        if (manager is not null) options.Ptr->SetUnknown(PInvoke.MF_SOURCE_READER_D3D_MANAGER, manager.Unknown);
+        if (makers) options.Ptr->SetUINT32(PInvoke.MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1);
         if (convert) options.Ptr->SetUINT32(PInvoke.MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1);
         IMFSourceReader* reader;
         PInvoke.MFCreateSourceReaderFromURL(file, options, &reader).ThrowOnFailure();

@@ -35,6 +35,7 @@ public sealed class Player : IPlayer, IDisposable
     private int order;                          // goes up with everything that changes what should be seen and heard
     private CancellationTokenSource effort = new();     // what the thread is doing for the last order
     private int heard = -1;                     // the order that the sound follows, if it plays
+    private bool alarm;                         // the graphics chip was caught showing wrong pictures
     private double shown, latest;               // the time of the picture on screen, and the last one that was told
     private nint chain;
 
@@ -247,6 +248,7 @@ public sealed class Player : IPlayer, IDisposable
             lock (gate)
             {
                 if (closed) break;
+                alarm = false;
                 if (effort.IsCancellationRequested) effort = new();
                 now = new(order, open, waiting, playing, from, rate, size, effort.Token);
             }
@@ -256,7 +258,7 @@ public sealed class Player : IPlayer, IDisposable
             catch (Exception e) { rest = Cope(e, now); }
             // Only getting ready can take place in the background. From here on, somebody watches.
             if (thread.Priority == ThreadPriority.Normal) thread.Priority = ThreadPriority.AboveNormal;
-            if (rest != 0) lock (gate) if (order == now.Number && size == now.Size && !closed) Monitor.Wait(gate, rest);
+            if (rest != 0) lock (gate) if (order == now.Number && size == now.Size && !alarm && !closed) Monitor.Wait(gate, rest);
         }
         Silence();
         Forget();
@@ -299,16 +301,30 @@ public sealed class Player : IPlayer, IDisposable
         drawing = false;
         if (now.Waiting is not null || !now.Playing) Silence();
         if (now.Number == broken) return Timeout.Infinite;
-        projector ??= new(gpu, current, plain);
-        if (now.Waiting is not null || stale) Find(now);
-        else if (now.Playing) Tick(now);
-        else
+        if (projector is { Wrong: true })
         {
-            // Ready for the next step. Once in a while it looks whether the graphics chip is still there.
-            projector.Prepare(now.From, 1, now.Cancel);
-            return 2000;
+            // The same picture again, but without the graphics chip. The sound goes on meanwhile.
+            projector.Dispose();
+            projector = null;
+            stale = true;
         }
-        return 0;
+        projector ??= new(gpu, current, plain);
+        if (now.Waiting is not null || stale) { Find(now); return 0; }
+        projector.Verify(Warn);
+        if (now.Playing) { Tick(now); return 0; }
+        // Ready for the next step. Once in a while it looks whether the graphics chip is still there.
+        projector.Prepare(now.From, 1, now.Cancel);
+        return 2000;
+    }
+
+    /// <summary>For another thread, which found out that the graphics chip shows wrong pictures. This one may be resting.</summary>
+    private void Warn()
+    {
+        lock (gate)
+        {
+            alarm = true;
+            Monitor.PulseAll(gate);
+        }
     }
 
     /// <summary>Something else is open now, or nothing.</summary>

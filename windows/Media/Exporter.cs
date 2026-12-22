@@ -9,6 +9,9 @@ namespace SimpleVideoEditor.Media;
 /// <summary>Writes a finished video.</summary>
 internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake, IProgress<double>? progress, CancellationToken cancel)
 {
+    /// <summary>Tests can bring their own. True means to leave the graphics chip alone.</summary>
+    public Func<bool, Gpu> Make { get; init; } = software => new Gpu(software);
+
     /// <summary>Writes it next to the destination first, and replaces what is there only once it is complete and checked.</summary>
     public void Run(string destination)
     {
@@ -28,7 +31,7 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
                     var later = Math.Min(0.1, p.Duration / 2);
                     marks.Add((p.At + later, p, p.Start + later));
                 }
-                using var gpu = new Gpu();
+                using var gpu = Make(false);
                 Check(draft, gpu);
             }
             else Convert(draft);
@@ -108,7 +111,7 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
         var unreadable = false;
         foreach (var (draws, compresses) in new[] { (true, true), (true, false), (false, false) })
         {
-            using var gpu = new Gpu(software: !draws);
+            using var gpu = Make(!draws);
             if (compresses && !(Encoder.OnChip(PInvoke.MFVideoFormat_H264, gpu) || settings.Smaller && Encoder.OnChip(PInvoke.MFVideoFormat_HEVC, gpu))) continue;
             if (draws && (unreadable || !gpu.Real)) continue;
             try { Convert(draft, gpu, compresses); return; }
@@ -247,7 +250,7 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
         var k = 128.0 / Math.Max(made.Width, made.Height);
         var size = (Width: Math.Max(2, (int)(made.Width * k)), Height: Math.Max(2, (int)(made.Height * k)));
         using var glance = new Glance(gpu, size.Width, size.Height);
-        using var pictures = new PictureReader(made, gpu);
+        using var pictures = new PictureReader(made, gpu, sure: true);
         using var readers = new Readers(gpu);
         // Some encoders round sizes and leave a strip at the edge.
         if (!settings.IsOriginal && pictures.At(0, 0, cancel)?.Format.Shown.Size is { } shown && (shown.Width, shown.Height) != reel.Size(settings)) throw new Broken("the wrong size", $"{shown}");
@@ -319,7 +322,8 @@ internal sealed class Readers(Gpu gpu) : IDisposable
     public PictureReader For(MediaInfo video)
     {
         var i = open.FindIndex(o => ReferenceEquals(o.Video, video));
-        var found = i >= 0 ? open[i] : (video, new PictureReader(video, gpu));
+        // Nobody looks at every picture of an export, so the chip has to be known to get this kind right.
+        var found = i >= 0 ? open[i] : (video, new PictureReader(video, gpu, sure: true));
         if (i >= 0) open.RemoveAt(i);
         open.Add(found);
         if (open.Count > 3) { open[0].Reader.Dispose(); open.RemoveAt(0); }

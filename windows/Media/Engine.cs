@@ -13,6 +13,10 @@ public sealed record Picture(int Width, int Height, byte[] Pixels);
 /// <summary>Reads and writes video files with Media Foundation.</summary>
 public sealed class Engine : IMedia, IDisposable
 {
+    /// <summary>Something went wrong that nobody has to be told about, but that is worth writing down. Comes from any thread.</summary>
+    public static event Action<Exception>? Noticed;
+    internal static void Notice(Exception what) => Noticed?.Invoke(what);
+
     private readonly Opener opener;
     private readonly Gpus gpus = new();
     private readonly Stills stills;
