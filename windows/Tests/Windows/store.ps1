@@ -9,6 +9,14 @@ Import-Module Appx -UseWindowsPowerShell -WarningAction Ignore
 $failed = 0
 function Check($what, $so) { if ($so) { "ok      $what" } else { "FAILED  $what"; $script:failed++ } }
 function App { Get-Process simple_video_editor -ErrorAction Ignore | Where-Object MainWindowHandle -NE 0 }
+function Running { "$((Get-Process simple_video_editor -ErrorAction Ignore).Id)" }
+# The copy that was started last needs a moment to pass its video on and to end.
+function One($what) {
+    $from = Get-Date
+    $one = Wait-For { (Running) -eq $app.Id } 10
+    Check ('{0} ({1:0.0} s)' -f $what, ((Get-Date) - $from).TotalSeconds) $one
+    if (!$one) { Get-Process simple_video_editor -ErrorAction Ignore | ForEach-Object { "        $($_.Id) $($_.Path) since $($_.StartTime)" } }
+}
 $began = Get-Date
 
 # Presses something in the app. Its menus are windows of their own, so all its windows are searched.
@@ -70,7 +78,7 @@ Check 'it stays open' ($app -and !$app.HasExited)
 [Desk]::Windows() | Where-Object Program -EQ simple_video_editor | ForEach-Object { "        $_" }
 Start-Process "shell:AppsFolder\$id"
 Start-Sleep 5
-Check 'a second start leaves it at one copy' ("$((Get-Process simple_video_editor -ErrorAction Ignore).Id)" -eq $app.Id)
+One 'a second start leaves it at one copy'
 
 "`nOpening its licenses, which are in its package, with another program"
 Press 'More options'
@@ -93,7 +101,7 @@ Copy-Item -LiteralPath $sample.FullName $video
 [Hand]::Over($video, $kind)
 $shown = Wait-For { (App).MainWindowTitle -like 'Final*simple_video_editor' } 12
 Check 'while it runs, it changes to that video' $shown
-Check 'it is still one copy' ("$((Get-Process simple_video_editor -ErrorAction Ignore).Id)" -eq $app.Id)
+One 'it is still one copy'
 $null = $app.CloseMainWindow()
 Check 'it closes' $app.WaitForExit(5000)
 [Hand]::Over($video, $kind)
@@ -129,7 +137,6 @@ if ($app = App) { $null = $app.CloseMainWindow(); Check 'it closes' $app.WaitFor
 Check 'its settings are in its own folder' ((Test-Path "$own\LocalCache\Local\simple_video_editor\settings.json") -and !(Test-Path "$env:LOCALAPPDATA\simple_video_editor"))
 
 "`nTogether with a copy from the zip, because both use the same highlights"
-function Running { "$((Get-Process simple_video_editor -ErrorAction Ignore).Id)" }
 Expand-Archive (Get-Item "zips\simple_video_editor-*-windows-$($package.Architecture).zip").FullName "$env:TEMP\plain"
 $plain = "$env:TEMP\plain\simple_video_editor\simple_video_editor.exe"
 Start-Process "shell:AppsFolder\$id"
@@ -141,9 +148,9 @@ Check 'it closes' $app.WaitForExit(5000)
 Start-Process $plain
 $app = Wait-For { App } 30
 Start-Process "shell:AppsFolder\$id"
-Start-Sleep 8
-Check 'beside the other one, the one from the Store ends' ((Running) -eq $app.Id -and $app.Path -eq $plain)
-Get-Process simple_video_editor -ErrorAction Ignore | ForEach-Object { "        $($_.Id) $($_.Path)" }
+Start-Sleep 5
+One 'beside the other one, the one from the Store ends'
+Check "that was $($app.Path)" ($app.Path -like '*\plain\simple_video_editor\simple_video_editor.exe')
 $null = $app.CloseMainWindow()
 Check 'it closes' $app.WaitForExit(5000)
 Remove-Item "$env:LOCALAPPDATA\simple_video_editor" -Recurse -ErrorAction Ignore
