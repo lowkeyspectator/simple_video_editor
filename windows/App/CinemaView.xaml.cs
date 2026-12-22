@@ -16,7 +16,7 @@ public sealed partial class CinemaView : UserControl
     public CinemaView()
     {
         InitializeComponent();
-        follower = new(time => Shown ? Dock.Next(time) : double.PositiveInfinity);
+        follower = new(time => Shown ? Dock.NextChange(time) : double.PositiveInfinity);
 #if STANDIN
         var film = new MediaPlayerElement { AreTransportControlsEnabled = false };
         film.SetMediaPlayer(App.Player.Native);

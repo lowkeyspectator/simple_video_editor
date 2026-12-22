@@ -88,7 +88,7 @@ public sealed partial class Dock : UserControl
     }
 
     /// <summary>When something here looks different, if the video goes on from this moment.</summary>
-    public double Next(double time) => Line.Next(time);
+    public double NextChange(double time) => Line.Next(time);
 
     // MARK: Size
 
