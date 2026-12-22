@@ -12,7 +12,7 @@
 
         <Grid
             x:Name="Area" AutomationProperties.AccessibilityView="Raw" Background="Transparent"
-            Tapped="Clicked" DoubleTapped="ClickedTwice"
+            PointerPressed="Pressed" Tapped="Clicked" DoubleTapped="ClickedTwice"
             ManipulationDelta="Swiped" ManipulationMode="TranslateX,Scale" ManipulationStarted="SwipeBegins">
             <Grid.ContextFlyout>
                 <MenuFlyout Opening="AreaMenu" />

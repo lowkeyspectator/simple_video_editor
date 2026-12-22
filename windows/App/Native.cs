@@ -35,18 +35,29 @@ internal static partial class Native
     private static unsafe partial bool SetWindowSubclass(nint window, delegate* unmanaged<nint, uint, nint, nint, nuint, nuint, nint> run, nuint id, nuint data);
     [LibraryImport("comctl32")] private static partial nint DefSubclassProc(nint window, uint message, nint w, nint l);
 
-    private static bool frameless;
-    /// <summary>Right before the window fills the screen, or stops doing so. Windows would keep a dark line on three sides, where a normal window has its frame.</summary>
-    public static unsafe void Frameless(nint window, bool on)
+    [LibraryImport("user32", StringMarshalling = StringMarshalling.Utf16)] private static partial nint FindWindowExW(nint parent, nint after, string kind, string? title);
+
+    private static bool filling;
+    /// <summary>
+    /// Right before the window fills the screen, or stops doing so. WinUI leaves the topmost line free for the window's
+    /// frame, even where there is none (issue 12138 of microsoft-ui-xaml), so it is given to its own window inside ours.
+    /// </summary>
+    public static unsafe void FillScreen(nint window, bool on)
     {
-        frameless = on;
-        SetWindowSubclass(window, &Answer, 1, 0);       // more than once is the same as once
-        DwmSetWindowAttribute(window, 34, on ? -2 : -1, sizeof(int));
+        filling = on;
+        SetWindowSubclass(FindWindowExW(window, 0, "Microsoft.UI.Content.DesktopChildSiteBridge", null), &Place, 1, 0);        // more than once is the same as once
     }
 
     [UnmanagedCallersOnly]
-    private static nint Answer(nint window, uint message, nint w, nint l, nuint id, nuint data) =>
-        message == 0x83 && w != 0 && frameless ? 0 : DefSubclassProc(window, message, w, l);        // WM_NCCALCSIZE: how much of it is frame
+    private static unsafe nint Place(nint window, uint message, nint w, nint l, nuint id, nuint data)
+    {
+        if (message == 0x46 && filling)     // WM_WINDOWPOSCHANGING, with two handles before the numbers
+        {
+            var place = (int*)(l + 2 * sizeof(nint));       // x, y, width, height, and what stays as it is
+            if (place[1] > 0 && (place[4] & 3) == 0) { place[3] += place[1]; place[1] = 0; }
+        }
+        return DefSubclassProc(window, message, w, l);
+    }
 
     private static bool hidden;
     /// <summary>Hides the pointer over our own window while a video plays undisturbed.</summary>

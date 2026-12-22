@@ -17,16 +17,10 @@ public sealed partial class CinemaView : UserControl
     {
         InitializeComponent();
         follower = new(time => Shown ? Dock.NextChange(time) : double.PositiveInfinity);
-#if STANDIN
-        var film = new MediaPlayerElement { AreTransportControlsEnabled = false };
-        film.SetMediaPlayer(App.Player.Native);
-        Film.Children.Add(film);
-#else
         App.Player.Screen += chain => Native.Show(Film, chain);
         Native.Show(Film, App.Player.SwapChain);
         Film.SizeChanged += (_, _) => FitFilm();
         Film.CompositionScaleChanged += (_, _) => FitFilm();
-#endif
         Collection.OverVideo = true;
         Motion.Appear(Controls, seconds: 0.23);
         Motion.Fade(Still, 0.2);
@@ -160,10 +154,8 @@ public sealed partial class CinemaView : UserControl
         follower.Follow();
     }
 
-#if !STANDIN
     /// <summary>The player paints every pixel of the film itself, black edges too, so it has to know how many there are.</summary>
     private void FitFilm() => App.Player.Fit((int)Math.Round(Film.ActualWidth * Film.CompositionScaleX), (int)Math.Round(Film.ActualHeight * Film.CompositionScaleY), Film.CompositionScaleX);
-#endif
 
     public void Reveal() => chrome.Reveal();
     public void Moved(Windows.Foundation.Point point) => chrome.Moved(point);
@@ -241,8 +233,14 @@ public sealed partial class CinemaView : UserControl
     private void Holds(object sender, PointerRoutedEventArgs e) => chrome.Hold(sender, true);
     private void LetsGo(object sender, PointerRoutedEventArgs e) => chrome.Hold(sender, false);
 
+    private bool aside;
+    /// <summary>The wheel and the side buttons of a mouse count as a tap as well, but only the main button plays and pauses.</summary>
+    private void Pressed(object sender, PointerRoutedEventArgs e) =>
+        aside = e.GetCurrentPoint(Area).Properties is { IsMiddleButtonPressed: true } or { IsXButton1Pressed: true } or { IsXButton2Pressed: true };
+
     private void Clicked(object sender, TappedRoutedEventArgs e)
     {
+        if (aside) return;
         if (e.PointerDeviceType == PointerDeviceType.Touch)
         {
             // A finger has no other way to bring the controls back without stopping the video.
@@ -255,6 +253,7 @@ public sealed partial class CinemaView : UserControl
 
     private void ClickedTwice(object sender, DoubleTappedRoutedEventArgs e)
     {
+        if (aside) return;
         if (e.PointerDeviceType == PointerDeviceType.Touch)
         {
             editor.Skip(e.GetPosition(Area).X < Area.ActualWidth / 2 ? -5 : 5);

@@ -7,6 +7,8 @@ using System.Diagnostics;
 using SimpleVideoEditor.Tour;
 using static SimpleVideoEditor.Tour.Session;
 
+if (args[0] == "offer") { Desktop.Offer(args[1], args[2] == "names", args[3..]); return 0; }        // see Desktop.DropFiles
+
 var (exe, samples) = (Path.GetFullPath(args[0]), Path.GetFullPath(args[1]));
 Out = Path.GetFullPath(args[2]);
 var parts = args[3..];
@@ -236,18 +238,13 @@ Part("watch", () =>
     Rest(3.6);
     app.Shot("playing-undisturbed");
     Check(!app.Has("Position in video", 0), "the controls really go, so they aren't drawn any more");
-    double Cost(double seconds)
-    {
-        var (work, clock) = (app.Work, Stopwatch.StartNew());
-        Rest(seconds);
-        return (app.Work - work).TotalSeconds / clock.Elapsed.TotalSeconds * 100;
-    }
-    Console.WriteLine($"        playing takes {Cost(4):0} % of one processor core, and {app.Memory / 1048576} MB of memory");
+    Console.WriteLine($"        playing takes {app.Cost(4)}");
+    Console.WriteLine($"        {app.Memory / 1048576} MB of memory");
     Worked("playing", "main", 4);
     Desktop.Point(660, 320);
     Stay();
     Rest(0.6);
-    Console.WriteLine($"        and {Cost(5):0} % with the controls");
+    Console.WriteLine($"        with the controls it takes {app.Cost(4)}");
     Worked("with the controls", "main", 4);
     Desktop.Point(660, 320);
     app.Keys(Space);
@@ -255,7 +252,7 @@ Part("watch", () =>
     app.Shot("paused");
     app.CheckNames("a video");
     Rest(1);
-    Console.WriteLine($"        paused, it takes {Cost(3):0.0} % of one processor core");
+    Console.WriteLine($"        paused, it takes {app.Cost(3)}");
     // The first step only goes to the beginning of the next picture, from wherever it was stopped.
     app.Keys(Shift, Right);
     Rest(0.4);
@@ -317,6 +314,31 @@ Part("watch", () =>
     app.Close();
 });
 
+// Where the time goes while a video plays. Without a graphics chip, the processor does all the drawing.
+Part("cost", () =>
+{
+    Desktop.Dark(true);
+    using var app = new Session(exe, Home("cost", videos));
+    void Watch(string name)
+    {
+        app.Click(name);
+        app.Get("Pause");
+        Desktop.Point(660, 320);
+        Rest(3.6);
+    }
+    app.Size(1280, 860);
+    Watch("Watch video, Sunset on the lake*");
+    Console.WriteLine($"        playing takes {app.Cost(4)}\n{app.Busy(4)}");
+    var usual = Desktop.SeeThrough(false);
+    Console.WriteLine($"        without see-through windows, which were {(usual ? "on" : "off")}, {app.Cost(4)}");
+    Desktop.SeeThrough(usual);
+    Desktop.Covered(() => { Rest(1); Console.WriteLine($"        behind another window {app.Cost(4)}\n{app.Busy(3)}"); });
+    app.Size(640, 480);
+    Rest(3);
+    Console.WriteLine($"        in a small window {app.Cost(4)}");
+    app.Close();
+});
+
 Part("trim", () =>
 {
     Desktop.Dark(true);
@@ -344,9 +366,9 @@ Part("trim", () =>
     app.Shot("zoomed");
     double Wide() => Middle(app.Get("End of the clip")).X - Middle(app.Get("Start of the clip")).X;
     var wide = Wide();
-    Desktop.Holding(Ctrl, () => Desktop.Wheel(660, 320, 2));
+    Desktop.Holding(Ctrl, () => Desktop.Wheel(660, 320, -2));
     Rest(0.6);
-    Check(Wide() > wide * 1.2, $"Ctrl and the wheel zoom the strip (the clip was {wide:0} wide and is {Wide():0})");
+    Check(Wide() < wide * 0.8, $"Ctrl and the wheel zoom the strip (the clip was {wide:0} wide and is {Wide():0})");
     app.Keys(Enter);
     Check(app.Has("Clip 1 added"), "Enter adds the clip");
     app.Click("Trim");
@@ -428,15 +450,21 @@ Part("editing", () =>
     app.Click("Clip 2 of 2*");
     app.Get("Go back, Trim clip 2");
     app.Get("Start of the clip");
+    double End() => app.Value(app.Get("End of the clip"));
+    var whole = End();
     app.Letter('l');
     Rest(0.5);
     app.Letter('s');
-    Check(app.Has("Split in two") && app.Has("Show all 3 clips"), "S splits the open clip");
+    Check(app.Has("Split in two") && End() < whole - 0.5, $"S splits the open clip (it ended at {whole:0.00} s and now at {End():0.00} s)");
     app.Shot("split");
     app.Keys(Ctrl, 'Z');
-    Check(app.Has("Show all 2 clips"), "Ctrl+Z undoes it");
+    Check(Math.Abs(End() - whole) < 0.05, $"Ctrl+Z undoes it ({End():0.00} s)");
     app.Keys(Ctrl, 'Y');
+    app.Click("Done");
     Check(app.Has("Show all 3 clips"), "Ctrl+Y does it again");
+    if (!app.Has("Clip 3 of 3*", 1)) app.Click("Show all 3 clips");
+    app.Click("Clip 3 of 3*");
+    app.Get("Go back, Trim clip 3");
     app.Keys(0x2E);
     Check(app.Has("Show all 2 clips"), "Delete removes the open clip");
     app.Close();
@@ -562,21 +590,23 @@ Part("dropped", () =>
     app.Size(1280, 860);
     app.Get("Trim video, City at night*");
     app.Settle();
-    string[] some = [Directory.GetFiles(videos, "City*")[0], Directory.GetFiles(videos, "Beach*")[0]];
-    var end = Desktop.DropFiles(some, 660, 460, () =>
+    try
     {
-        app.Shot("drop-anywhere");
-        using var picture = Desktop.Capture(Desktop.Whole);
-        picture.Save(Path.Combine(Out, "drop-screen.png"));
-    });
-    Check(app.Has("Show all 2 clips"), $"videos can be dropped anywhere in the window ({end})");
-    app.FilmClick("film-clips", "Show all 2 clips");
-    var (x, y) = Middle(app.Get("Clip 2 of 2*"));
-    Desktop.DropFiles([Directory.GetFiles(videos, "Riding*")[0]], x, y - 24, () => app.Shot("drop-between"));
-    Check(app.Has("Clip 2 of 3, Riding over the pass*"), "or between two clips");
-    end = Desktop.DropFiles([Directory.GetFiles(videos, "Dancing*")[0]], x, y - 24, () => { }, plain: true);
-    Check(app.Has("Clip 2 of 4, Dancing in the hall*", 4), $"also from programs that only give the names ({end})");
-    Console.WriteLine($"        the app was offered:\n{File.ReadAllText(Path.Combine(root, "dropped", "offered.txt"))}");
+        string[] some = [Directory.GetFiles(videos, "City*")[0], Directory.GetFiles(videos, "Beach*")[0]];
+        var end = Desktop.DropFiles(some, 660, 460, () => app.Shot("drop-anywhere"));
+        Check(app.Has("Show all 2 clips"), $"videos can be dropped anywhere in the window ({end})");
+        app.FilmClick("film-clips", "Show all 2 clips");
+        var (x, y) = Middle(app.Get("Clip 2 of 2*"));
+        end = Desktop.DropFiles([Directory.GetFiles(videos, "Riding*")[0]], x, y - 24, () => app.Shot("drop-between"));
+        Check(app.Has("Clip 2 of 3, Riding over the pass*"), $"or between two clips ({end})");
+        end = Desktop.DropFiles([Directory.GetFiles(videos, "Dancing*")[0]], x, y - 24, () => { }, plain: true);
+        Check(app.Has("Clip 2 of 4, Dancing in the hall*", 4), $"also from programs that only give the names ({end})");
+    }
+    finally
+    {
+        var notes = Path.Combine(root, "dropped", "offered.txt");
+        Console.WriteLine($"        the app was offered: {(File.Exists(notes) ? File.ReadAllText(notes) : "nothing")}");
+    }
     app.Keys(Esc);
     app.RightClick("Watch video, Sunset on the lake*");
     app.Click("Show in File Explorer");
@@ -685,55 +715,75 @@ Part("trouble", () =>
 });
 
 // The five screens that show what the app is, as sharp as this machine can draw them.
+/// <summary>The pictures to show people, with something in every place. A window bigger than the screen gives finer ones.</summary>
+void Album(string name, bool dark, System.Drawing.Rectangle place)
+{
+    Desktop.Dark(dark);
+    var home = Home(name, videos);
+    var some = new[] { ("City", 2, 9, 16), ("Riding", 4, 12, 24), ("Final", 3, 11, 22), ("Beach", 3, 9, 18) };
+    File.WriteAllText(Path.Combine(home, "highlights.json"), System.Text.Json.JsonSerializer.Serialize(new { shots = some.Select(c => Saved(Directory.GetFiles(videos, $"{c.Item1}*")[0], c.Item2, c.Item3, c.Item4)) }));
+    using var app = new Session(exe, home);
+    Desktop.Stretch(app.Window, place.X, place.Y, place.Width, place.Height);
+    Rest(0.7);
+    app.Settle();
+    void Take(string what)
+    {
+        Rest(1);
+        if (place.Width <= Desktop.Whole.Width) { app.Shot($"{name}-{what}"); return; }
+        using var picture = Desktop.Print(app.Window);
+        picture.Save(Path.Combine(Out, $"{name}-{what}.png"), System.Drawing.Imaging.ImageFormat.Png);
+    }
+    Desktop.Point(2, 2);
+    Take("1-library");
+    app.Press("Watch video, Sunset on the lake*");
+    app.Get("Pause");
+    Rest(1.2);
+    app.Letter('n');
+    app.Get("Start of the clip", null, 30);
+    Rest(1);
+    app.Keys(Space);
+    app.Settle();
+    Take("3-trim");
+    app.Keys(Enter);
+    app.Gone("Clip 5 added", 12);
+    app.Keys(Space);
+    Desktop.Point(place.X + place.Width / 2, place.Y + place.Height / 2);
+    Take("2-playing");
+    app.Keys(Alt, Left);
+    app.Press("Show all 5 clips");
+    Take("4-clips");
+    app.Keys(Esc);
+    app.Keys(Ctrl, 'E');
+    app.Get("Export highlights");
+    Take("5-export");
+    app.Press("Export…");
+    Rest(2);
+    Desktop.Keys(Ctrl, 'A');
+    Desktop.Type(Path.Combine(root, $"Summer highlights {name}", "Summer highlights.mp4"));
+    app.Keys(Enter);
+    app.Get("Your highlights are ready", null, 120);
+    Take("6-finished");
+    app.Press("Done");
+    app.Close();
+}
+
 Part("best", () =>
 {
-    var size = Desktop.Enlarge(3840, 2400);
-    var scale = Desktop.Scale(150);
-    Console.WriteLine($"        {size}, at {scale} %");
-    var by = Math.Max(1, scale / 100.0);
-    // The window fits on the screen, with some room around it.
-    var (width, height) = ((int)Math.Min(1280 * by, Desktop.Whole.Width - 80), (int)Math.Min(820 * by, Desktop.Whole.Height - 100));
+    Desktop.Enlarge(3840, 2400);
     try
     {
-        foreach (var dark in (bool[])[false, true])
+        foreach (var step in (int[])[150, 175])
         {
-            Desktop.Dark(dark);
-            var name = dark ? "best-dark" : "best-light";
-            var home = Home(name, videos);
-            var some = new[] { ("City", 2, 9, 16), ("Riding", 4, 12, 24), ("Final", 3, 11, 22), ("Beach", 3, 9, 18) };
-            File.WriteAllText(Path.Combine(home, "highlights.json"), System.Text.Json.JsonSerializer.Serialize(new { shots = some.Select(c => Saved(Directory.GetFiles(videos, $"{c.Item1}*")[0], c.Item2, c.Item3, c.Item4)) }));
-            using var app = new Session(exe, home);
-            app.Size(width, height, 40, 20);
-            app.Settle();
-            Desktop.Point(2, 2);
-            Rest(0.6);
-            app.Shot($"{name}-1-library");
-            app.Click("Watch video, Sunset on the lake*");
-            app.Get("Pause");
-            Rest(1.2);
-            app.Letter('n');
-            app.Get("Start of the clip", null, 30);
-            Rest(1);
-            app.Keys(Space);
-            app.Settle();
-            app.Shot($"{name}-3-trim");
-            app.Keys(Enter);
-            app.Gone("Clip 5 added", 12);
-            app.Keys(Space);
-            Desktop.Point(Desktop.Bounds(app.Window).X + width / 2, 20 + height / 2);
-            Rest(0.8);
-            app.Shot($"{name}-2-playing");
-            app.Keys(Alt, Left);
-            app.Click("Show all 5 clips");
-            Rest(1);
-            app.Shot($"{name}-4-clips");
-            app.Keys(Esc);
-            app.Keys(Ctrl, 'E');
-            app.Get("Export highlights");
-            Rest(1);
-            app.Shot($"{name}-5-export");
-            app.Keys(Esc);
-            app.Close();
+            var scale = Desktop.Scale(step);
+            var place = step == 150 ? new System.Drawing.Rectangle(40, 20, Math.Min(1280 * scale / 100, Desktop.Whole.Width - 80), Math.Min(820 * scale / 100, Desktop.Whole.Height - 100))
+                : new System.Drawing.Rectangle(0, 0, 1280 * scale / 100, 820 * scale / 100);
+            Console.WriteLine($"        {place.Width}×{place.Height} at {scale} %, on a screen of {Desktop.Whole.Width}×{Desktop.Whole.Height}");
+            foreach (var dark in (bool[])[false, true])
+            {
+                var name = $"{(step == 150 ? "best" : "big")}-{(dark ? "dark" : "light")}";
+                Directory.CreateDirectory(Path.Combine(root, $"Summer highlights {name}"));
+                Album(name, dark, place);
+            }
         }
     }
     finally
@@ -743,7 +793,7 @@ Part("best", () =>
     }
     foreach (var step in (int[])[100, 125, 175])
     {
-        scale = Desktop.Scale(step);
+        var scale = Desktop.Scale(step);
         try
         {
             using var app = new Session(exe, Home("best-light", videos));
