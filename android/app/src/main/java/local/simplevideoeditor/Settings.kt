@@ -7,6 +7,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.container.NalUnitUtil
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
+import kotlin.math.min
 
 /**
  * What a decoder must know before it can draw a recording's pictures. A file keeps this in its header, and a reel from
@@ -44,6 +45,8 @@ internal class Settings(f: Format) {
     val level: Int
     /** How many pictures an HEVC decoder has to keep, and how many can come out of turn. */
     val room: Pair<Int, Int>
+    /** The size of what is seen. */
+    private val shown: Pair<Int, Int>
 
     init {
         if (hevc) {
@@ -53,6 +56,7 @@ internal class Settings(f: Format) {
             level = p.generalLevelIdc
             demand = level * 512 + (if (p.generalTierFlag) 256 else 0) + p.generalProfileIdc
             room = Bits(of(33)[0]).room()
+            shown = sps.width to sps.height
         } else {
             val sps = of(7)[0].let { NalUnitUtil.parseSpsNalUnit(it, 0, it.size) }
             // Baseline, Main, Extended and High store colours the same way. The others are each a case of their own.
@@ -60,8 +64,46 @@ internal class Settings(f: Format) {
             level = sps.levelIdc
             demand = sps.profileIdc * 256 + level
             room = 0 to 0
+            shown = sps.width to sps.height
         }
     }
+
+    /**
+     * In which sizes an encoder can be asked for more pictures like these: as they are seen, or else with the margin that is
+     * cut off again, because they have to be stored in the same size. None if they are out of the ordinary.
+     */
+    fun sizes(): List<Pair<Int, Int>> {
+        val sps = runCatching { Sps(of(if (hevc) 33 else 7)[0], hevc) }.getOrNull()
+        return if (sps == null || sps.odd) emptyList() else listOf(shown, sps.width to sps.height).distinct()
+    }
+
+    /** How the recording's pictures are packed (its profile), so that an encoder can do the same. Null if that has no name. */
+    val profile get() = if (hevc) null else Sps(of(7)[0], hevc).profile
+
+    /**
+     * What an encoder says about its pictures, in the words of the recording that they go with. For H.264 its SPS simply
+     * counts for them too ([Slices]). An HEVC one says much more about how pictures are packed, so there the encoder keeps
+     * its own with the recording's words in it (see [Sps]), and asks for the same class of decoder. Throws when the two
+     * don't fit together.
+     */
+    fun like(own: Settings): Terms {
+        val theirs = own.sets[if (hevc) 1 else 0][0]
+        val sps = Sps(theirs, hevc)
+        if (!hevc) return Slices(sps, Sps(sets[0][0], hevc = false), own.sets[1], sets[1].single()).let { Terms(listOf(marked(listOf(theirs)), marked(listOf(it.pps))), it) }
+        val new = sets.map { list ->
+            list.map { u ->
+                val kind = kind(u[0], hevc)
+                val said = if (kind == 33) Sps(u, hevc).also { require(it.fits(sps)) { "stored in another size" } }.like(sps) else u
+                if (kind == 32 || kind == 33) Bits(said).run { rank(vps = kind == 32, Bits(theirs)); unit() } else said
+            }
+        }
+        // The library reads them in a way of its own, so if something went wrong, it finds something else in them.
+        for (u in new[1]) require(seen(u) == seen(theirs)) { "the settings came out wrong" }
+        return Terms(listOf(marked(new.flatten())), null)
+    }
+
+    private fun seen(sps: ByteArray): List<Any> =
+        NalUnitUtil.parseH265SpsNalUnit(sps, 0, sps.size, null).run { listOf(decodedWidth, decodedHeight, width, height, pixelWidthHeightRatio, colorSpace, colorRange, colorTransfer) }
 
     companion object {
         /** Null when a file doesn't say, and for kinds of video that don't have them. */
@@ -69,6 +111,9 @@ internal class Settings(f: Format) {
             if (f.sampleMimeType == MimeTypes.VIDEO_H264 || f.sampleMimeType == MimeTypes.VIDEO_H265) runCatching { Settings(f) }.getOrNull() else null
     }
 }
+
+/** What a decoder has to know about new pictures that go with a recording, and what has to change in them for that. */
+internal class Terms(val settings: List<ByteArray>, val slices: Slices?)
 
 /**
  * What a reel from several recordings tells players: they prepare for the most demanding one, and so for all of them.
@@ -192,7 +237,8 @@ internal class Numbers(private val vps: Map<Int, Int>, private val sps: Map<Int,
 /** The bits of a unit in a file's header, to read and change what it says. */
 internal class Bits(unit: ByteArray) {
     private val bits = StringBuilder()
-    private var at = 0
+    var at = 0
+        private set
 
     init {
         var zeros = 0
@@ -204,23 +250,35 @@ internal class Bits(unit: ByteArray) {
         }
     }
 
-    private fun take(n: Int) = bits.substring(at, at + n).toInt(2).also { at += n }
+    fun skip(n: Int) { at += n }
+    fun take(n: Int) = bits.substring(at, at + n).toInt(2).also { at += n }
+    fun yes() = take(1) == 1
 
     /** Replaces the next [n] bits. */
     private fun put(n: Int, value: Int) { bits.replace(at, at + n, (value or (1 shl n)).toString(2).substring(1)); at += n }
 
     /** A number as these units write it: as many zeros as it has bits after the first. */
-    private fun number(): Int { val zeros = bits.indexOf("1", at) - at; at += zeros; return take(zeros + 1) - 1 }
+    fun number(): Int { val zeros = bits.indexOf("1", at) - at; at += zeros; return take(zeros + 1) - 1 }
 
     private fun number(new: (Int) -> Int) {
         val from = at
-        val code = (new(number()) + 1).toString(2).let { "0".repeat(it.length - 1) + it }
+        val code = code(new(number()))
         bits.replace(from, at, code)
         at = from + code.length
     }
 
+    /** Whether there is more than the bit that marks the end. */
+    val more get() = at < bits.lastIndexOf("1")
+
+    /** Gives an H.264 PPS another number, and that of the SPS it goes with. */
+    fun renumber(new: Int, sps: Int) { at = 8; number { new }; number { sps } }
+
+    fun text(from: Int, to: Int): String = bits.substring(from, to)
+    /** Puts other bits in the place of some. Without an end, of all that follow. */
+    fun replace(from: Int, to: Int = bits.length, with: String) { bits.replace(from, to, with) }
+
     /** Goes past the profile of an HEVC unit, raising its level on the way. Returns how many lower layers it has. */
-    private fun profile(vps: Boolean, level: Int = 0): Int {
+    fun profile(vps: Boolean, level: Int = 0): Int {
         at = if (vps) 28 else 20
         val layers = take(3)
         at += (if (vps) 17 else 1) + 88
@@ -231,6 +289,12 @@ internal class Bits(unit: ByteArray) {
             at += 2 * (8 - layers) + more.sum()
         }
         return layers
+    }
+
+    /** Asks for the same class of decoder as the SPS of another recording: how fast it is, and how much it can keep up with. */
+    fun rank(vps: Boolean, sps: Bits) {
+        val from = if (vps) 48 else 24
+        for ((place, n) in listOf(2 to 1, 88 to 8)) replace(from + place, from + place + n, sps.text(24 + place, 24 + place + n))
     }
 
     /** The number by which others refer to an HEVC unit of this kind. */
@@ -278,6 +342,134 @@ internal class Bits(unit: ByteArray) {
             out.write(b)
         }
         return out.toByteArray()
+    }
+
+    companion object {
+        /** The bits of a number, see [number]. */
+        fun code(n: Int) = (n + 1).toString(2).let { "0".repeat(it.length - 1) + it }
+    }
+}
+
+/**
+ * What all pictures of a recording share (its SPS), taken apart. Most of an HEVC one is the encoder's own business. But it
+ * also says what to cut off at the edges and what the colours mean, and every encoder has its own words for that, or none.
+ * So new pictures take over the recording's, or they would look different for a moment.
+ */
+internal class Sps(private val unit: ByteArray, private val hevc: Boolean) {
+    private val b = Bits(unit)
+    /** The size pictures are stored in, before anything is cut off. */
+    val width: Int
+    val height: Int
+    /** What phones and downloads don't have: something cut off at the left or the top, fields, or finer colours. */
+    val odd: Boolean
+
+    // Only for H.264: its number, the profile, how slices say which picture they belong to and when it is shown, how many
+    // bits that takes, and how many pictures others can lean on.
+    var number = 0; private set
+    var profile = 0; private set
+    var counted = 0; private set
+    var order = 0; private set
+    var ordered = 0; private set
+    var steady = false; private set
+    var leaned = 0; private set
+
+    // Only for HEVC, where it says what is cut off, and how the pictures are meant.
+    private var edges = 0
+    private var edgesEnd = 0
+    private var words = 0
+    private var wordsEnd = 0
+    private var said = false
+
+    init {
+        var chroma = 1
+        var other = false
+        var deep = 0
+        val cut: List<Int>
+        if (hevc) {
+            val layers = b.profile(vps = false)
+            b.number()
+            chroma = b.number()
+            if (chroma == 3) b.skip(1)
+            width = b.number()
+            height = b.number()
+            edges = b.at
+            cut = cut()
+            edgesEnd = b.at
+            deep = b.number() + b.number()
+            val order = b.number() + 4
+            repeat(if (b.yes()) layers + 1 else 1) { repeat(3) { b.number() } }
+            repeat(6) { b.number() }
+            // How finely each part of a block is stored.
+            if (b.yes() && b.yes()) for (size in 0..3) repeat(if (size == 3) 2 else 6) {
+                if (!b.yes()) b.number() else repeat(min(64, 16 shl 2 * size) + if (size > 1) 1 else 0) { b.number() }
+            }
+            b.skip(2)
+            if (b.yes()) { b.skip(8); repeat(2) { b.number() }; b.skip(1) }
+            // Which pictures others lean on, and how far away they are. A list can also be told from the one before it.
+            var far = emptyList<Int>()
+            repeat(b.number()) { n ->
+                far = if (n > 0 && b.yes()) {
+                    val by = if (b.yes()) -1 - b.number() else 1 + b.number()
+                    val next = (far + 0).map { it + by }.filter { (b.yes() || b.yes()) && it != 0 }
+                    next.filter { it < 0 }.sortedDescending() + next.filter { it > 0 }.sorted()
+                } else List(2) { b.number() }.flatMapIndexed { later, count ->
+                    var place = 0
+                    List(count) { place += (b.number() + 1) * if (later == 1) 1 else -1; b.skip(1); place }
+                }
+            }
+            if (b.yes()) repeat(b.number()) { b.skip(order + 1) }
+            b.skip(2)
+            words = b.at
+            said = b.yes()
+            if (said) {
+                if (b.yes() && b.take(8) == 255) b.skip(32)
+                if (b.yes()) b.skip(1)
+                if (b.yes()) { b.skip(4); if (b.yes()) b.skip(24) }
+                if (b.yes()) repeat(2) { b.number() }
+            }
+            wordsEnd = b.at
+        } else {
+            b.skip(8)
+            profile = b.take(8)
+            b.skip(16)
+            number = b.number()
+            if (profile !in listOf(66, 77, 88)) {
+                chroma = b.number()
+                if (chroma == 3) b.skip(1)
+                deep = b.number() + b.number()
+                // Packed without loss, or each part of a block as finely as it says here.
+                other = b.yes() or b.yes()
+            }
+            // The rest is somewhere else then.
+            if (!other) {
+                counted = b.number() + 4
+                order = b.number()
+                if (order == 0) ordered = b.number() + 4
+                if (order == 1) { steady = b.yes(); repeat(2) { b.number() }; repeat(b.number()) { b.number() } }
+                leaned = b.number()
+                b.skip(1)
+            }
+            width = if (other) 0 else (b.number() + 1) * 16
+            height = if (other) 0 else (b.number() + 1) * 16
+            if (!other && !b.yes()) other = true        // fields
+            b.skip(1)
+            cut = if (other) emptyList() else cut()
+        }
+        odd = other || chroma != 1 || deep != 0 || cut.isNotEmpty() && (cut[0] != 0 || cut[2] != 0)
+    }
+
+    /** What is cut off at the left, right, top and bottom. */
+    private fun cut() = if (b.yes()) List(4) { b.number() } else emptyList()
+
+    fun fits(own: Sps) = !odd && !own.odd && width == own.width && height == own.height
+
+    /** An HEVC one in the words of the recording that its pictures go with. */
+    fun like(own: Sps): ByteArray = Bits(unit).run {
+        // From the back, so that what comes before stays where it is.
+        val theirs = own.b.text(own.words, own.wordsEnd)
+        replace(words, wordsEnd, if (!own.said && said) "10000" else if (own.said && !said) theirs + "000000" else theirs)
+        replace(edges, edgesEnd, own.b.text(own.edges, own.edgesEnd))
+        unit()
     }
 }
 

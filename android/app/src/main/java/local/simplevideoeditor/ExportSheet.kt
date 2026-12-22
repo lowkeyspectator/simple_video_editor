@@ -386,7 +386,7 @@ private fun Notes(o: Options, c: Choice, modifier: Modifier = Modifier) {
         }
     } ?: o.adjusted.firstOrNull()?.let { if (o.adjusted.size == 1) stringResource(R.string.export_why_adjusted, it) else stringResource(R.string.export_why_adjusted_more, it, o.adjusted.size - 1) }
     val notes = listOfNotNull(
-        stringResource(R.string.export_note_original).takeIf { c.original },
+        stringResource(if (o.early < 0.1) R.string.export_note_original else R.string.export_note_copied).takeIf { c.original },
         stringResource(R.string.export_note_early, length(o.early)).takeIf { c.original && o.early >= 0.1 },
         stringResource(R.string.export_note_older).takeIf { older },
         stringResource(R.string.export_note_hdr).takeIf { !c.original && o.plan.hdr },
@@ -496,6 +496,7 @@ private fun Finished(video: Finished, leave: () -> Unit) {
     Title(stringResource(R.string.ready))
     Below("${video.name} · ${Formatter.formatShortFileSize(context, video.bytes)}")
     Text(stringResource(R.string.export_where), Modifier.padding(top = 2.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+    if (video.early >= 0.1) Text(stringResource(R.string.export_early, length(video.early)), Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
     Row(Modifier.padding(top = 24.dp).fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
         QuietButton(stringResource(R.string.export_open), { context.startActivity(opening(context, video.uri)) }, Modifier.weight(1f), Icons.Play)
         MainButton(stringResource(R.string.share), { context.startActivity(sharing(context, video.uri)) }, Modifier.weight(1f), Icons.Share)

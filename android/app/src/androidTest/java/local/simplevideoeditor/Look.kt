@@ -13,12 +13,17 @@ import android.os.Build
 import android.view.Surface
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
+import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.inspector.MediaExtractorCompat
+import androidx.media3.muxer.BufferInfo
+import androidx.media3.muxer.Mp4Muxer
+import androidx.media3.muxer.SeekableMuxerOutput
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.Closeable
 import java.io.File
 import java.io.FileDescriptor
+import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -205,20 +210,31 @@ object Look {
         return seen
     }
 
-    /** Jumps to each of the [times] in turn with one decoder, as a player does, and gives the number of the frame it finds there. */
+    /**
+     * Jumps to each of the [times] in turn with one decoder, as a player does, and gives the number of the frame it finds
+     * there, or -1. On Android 10 a frame counts once it was seen twice. Its own H.264 decoder starts over when a clip from
+     * another camera begins, and finds nothing if somebody jumps just then, so there that only counts if it is always so.
+     */
     fun jumps(uri: Uri, times: List<Double>): List<Int> {
         val t = track(uri, "video/")!!
-        return sure {
-            Viewer(t).use { viewer ->
-                times.map { time ->
-                    val wanted = t.packets.filter { it.time <= time.micros + SLACK }.maxOf { it.time }
-                    val from = t.packets.indexOfLast { it.key && it.time <= wanted }
-                    var number = -1
-                    viewer.show(t.packets.drop(from)) { f -> if (f.time == wanted) number = f.number; f.time < wanted }
-                    number
-                }
+        fun look() = Viewer(t).use { viewer ->
+            times.map { time ->
+                val wanted = t.packets.filter { it.time <= time.micros + SLACK }.maxOf { it.time }
+                val from = t.packets.indexOfLast { it.key && it.time <= wanted }
+                var number = -1
+                viewer.show(t.packets.drop(from)) { f -> if (f.time == wanted) number = f.number; f.time < wanted }
+                number
             }
         }
+        if (Build.VERSION.SDK_INT != 29) return look()
+        val cameras = if (t.format.getString(MediaFormat.KEY_MIME) != "video/avc") 1
+            else t.packets.filter { it.key }.flatMap { p -> settings(p.bytes, hevc = false).filter { kind(it[0], hevc = false) == 7 }.map { it.asList() } }.distinct().size
+        val looks = ArrayList<List<Int>>()
+        fun seen(i: Int) = looks.map { it[i] }.filter { it >= 0 || cameras < 2 }.groupingBy { it }.eachCount().entries.firstOrNull { it.value > 1 }?.key
+        do looks += look() while (looks.size < 6 && times.indices.any { seen(it) == null })
+        val lost = looks.sumOf { look -> look.count { it < 0 } }
+        if (lost > 0) println("REEL ${uri.lastPathSegment}: nothing after $lost of ${looks.size * times.size} jumps")
+        return times.indices.map { seen(it) ?: looks.last()[it] }
     }
 
     /** The units of a packet or of what a file says about its picture, without the marks between them. */
@@ -410,6 +426,28 @@ object Look {
 
     /** How many kinds of packets the file says a track has. Players only cope with one. */
     fun descriptions(uri: Uri, kind: String) = box(uri, kind, "mdia", "minf", "stbl", "stsd")!!.getInt(4)
+
+    /** A copy of a test video with other times, without some of its marks for key pictures, or with [more] than it should have. */
+    fun changed(name: String, new: String, time: (video: Boolean, Long) -> Long = { _, t -> t }, more: (Long) -> Boolean = { false }, key: (Long) -> Boolean = { true }): Uri {
+        val file = File(app.cacheDir, new)
+        write(file) { out ->
+            val muxer = Mp4Muxer.Builder(SeekableMuxerOutput.of(FileOutputStream(out))).build()
+            Source(app, uri(name)).use { s ->
+                val tracks = mapOf(s.video to muxer.addTrack(s.picture), s.audio to s.sound?.let { muxer.addTrack(it) })
+                val x = s.extractor
+                while (x.sampleTrackIndex >= 0) {
+                    val data = ByteBuffer.allocateDirect(x.sampleSize.toInt())
+                    x.readSampleData(data, 0)
+                    val video = x.sampleTrackIndex == s.video
+                    val flags = if (video && more(x.sampleTime)) C.BUFFER_FLAG_KEY_FRAME else if (video && !key(x.sampleTime)) 0 else x.sampleFlags and C.BUFFER_FLAG_KEY_FRAME
+                    muxer.writeSampleData(tracks[x.sampleTrackIndex]!!, data, BufferInfo(time(video, x.sampleTime), data.remaining(), flags))
+                    if (!x.advance()) break
+                }
+            }
+            muxer.close()
+        }
+        return file.toUri()
+    }
 
     fun length(uri: Uri, kind: String) = track(uri, kind)!!.format.getLong(MediaFormat.KEY_DURATION).seconds
     fun uri(name: String) = asset(name).toUri()

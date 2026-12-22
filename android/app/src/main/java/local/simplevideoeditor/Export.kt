@@ -33,7 +33,7 @@ class Options(
     val extras: Finish.Extras? = null,
 ) {
     val original get() = check != null && check.problem == null && extras == null
-    /** How much sooner than chosen a clip begins when nothing may be re-encoded. */
+    /** How much sooner than chosen a clip begins in an untouched copy, where this phone can't make the frames it lacks. */
     val early get() = check?.early?.maxOrNull() ?: 0.0
     /** Untouched is best, unless clips would then begin noticeably early. */
     val first get() = Choice(lines = if (original && early <= 0.5) 0 else plan.closest)
@@ -41,7 +41,8 @@ class Options(
     fun bytes(c: Choice) = if (c.original) check?.bytes ?: 0 else plan.bytes(plan.recipe(c))
 }
 
-class Finished(val uri: Uri, val name: String, val bytes: Long, val seconds: Double)
+/** [early] is how much sooner than chosen a clip begins. */
+class Finished(val uri: Uri, val name: String, val bytes: Long, val seconds: Double, val early: Double = 0.0)
 
 /** Makes the finished video: joined untouched or re-encoded, and checked before it appears in the gallery. */
 @OptIn(UnstableApi::class)
@@ -100,11 +101,13 @@ class Exporter(private val context: Context, private val copies: File) {
             val file = resolver.openFileDescriptor(uri, "rw") ?: throw Trouble(context.getString(R.string.no_save))
             val seconds: Double
             val joins: List<Double>
+            var early = 0.0
             file.use {
                 if (recipe == null) {
                     val made = Splice(context) { job.ensureActive() }.use { s -> s.join(clips.map(Ready::piece), it.fileDescriptor) { p -> progress(p.toFloat() * 0.97f) } }
-                    seconds = made.first
-                    joins = made.second
+                    seconds = made.seconds
+                    joins = made.starts
+                    early = made.early
                 } else {
                     Render.export(context, clips.map { c ->
                         val sound = if (c.facts.hasSound) Source(context, c.piece.uri).use { s -> s.sound } else null
@@ -119,7 +122,7 @@ class Exporter(private val context: Context, private val copies: File) {
             if (!sound(uri, seconds, joins, heard)) throw Trouble(context.getString(R.string.check_failed))
             progress(1f)
             resolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
-            Finished(uri, Media.name(context, uri), Media.size(context, uri) ?: 0, seconds)
+            Finished(uri, Media.name(context, uri), Media.size(context, uri) ?: 0, seconds, early)
         } catch (e: Throwable) {
             val full = space() < SPARE
             withContext(NonCancellable) { runCatching { resolver.delete(uri, null, null) } }

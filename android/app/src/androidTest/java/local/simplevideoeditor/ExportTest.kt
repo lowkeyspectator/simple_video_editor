@@ -139,9 +139,9 @@ class ExportTest {
         val exporter = Exporter(Look.app, copies)
         val options = exporter.options(shots)
         assertTrue(options.original)
-        assertEquals(0.467, options.early, 0.01)
-        assertTrue("close enough to leave untouched", options.first.original)
-        assertEquals("a clip would begin too early", 480, exporter.options(listOf(shots[0], shot("camera.mp4", 10.4, 12.0))).first.lines)
+        assertEquals("every clip begins where it was cut", 0.0, options.early, 0.0)
+        assertTrue(options.first.original)
+        assertTrue(exporter.options(listOf(shots[0], shot("camera.mp4", 10.4, 12.0))).first.original)
         for (choice in listOf(Choice(), Choice(lines = 480))) {
             var last = 0f
             val done = exporter.export(shots, choice) { last = it }
@@ -153,17 +153,43 @@ class ExportTest {
                 assertEquals(0, gallery().last().third)
                 assertEquals(done.seconds, Look.length(done.uri, "video/"), 0.1)
                 assertTrue(done.bytes > 1000)
+                assertEquals(0.0, done.early, 0.001)
             } finally { Look.app.contentResolver.delete(done.uri, null, null) }
         }
     }
 
+    @Test fun phoneThatCannotCutExactly() = runBlocking {
+        val shots = listOf(shot("camera.mp4", 2.0, 4.0), shot("camera.mp4", 10.0, 12.0))
+        val exporter = Exporter(Look.app, copies)
+        Maker.usable = { !it.isEncoder }
+        try {
+            val options = exporter.options(shots)
+            assertTrue(options.original)
+            assertEquals(0.467, options.early, 0.01)
+            assertTrue("close enough to leave untouched", options.first.original)
+            assertEquals("a clip would begin too early", 480, exporter.options(listOf(shots[0], shot("camera.mp4", 10.4, 12.0))).first.lines)
+            val done = exporter.export(shots, Choice()) {}
+            Look.app.contentResolver.delete(done.uri, null, null)
+            assertEquals("it still says so when it is done", 0.467, done.early, 0.01)
+        } finally { Maker.usable = { true } }
+    }
+
     @Test fun cancellingLeavesNothing() = runBlocking {
+        Look.asset("camera.mp4")
         val before = gallery()
-        val work = async(Dispatchers.Default) { Exporter(Look.app, copies).export(listOf(shot("camera.mp4", 0.0, 19.0)), Choice(lines = 480)) {} }
-        delay(700)
-        work.cancel()
-        try { work.await(); throw AssertionError("finished anyway") } catch (_: CancellationException) {}
-        assertEquals(before, gallery())
+        val files = Look.app.cacheDir.walk().toSet()
+        val long = listOf(shot("camera.mp4", 0.0, 19.0))
+        val many = List(30) { shot("camera.mp4", 1.0 + it * 0.4, 7.0 + it * 0.4) }       // nearly all of the time goes into the new frames between them
+        for ((shots, choice) in listOf(long to Choice(lines = 480), many to Choice())) {
+            val work = async(Dispatchers.Default) { Exporter(Look.app, copies).export(shots, choice) {} }
+            delay(700)
+            work.cancel()
+            val began = System.nanoTime()
+            try { work.await(); throw AssertionError("finished anyway") } catch (_: CancellationException) {}
+            println("REEL cancelling $choice took ${(System.nanoTime() - began) / 1_000_000} ms")
+            assertEquals(before, gallery())
+            assertEquals(files, Look.app.cacheDir.walk().toSet())
+        }
     }
 
     @Test fun missingFootageIsNamed() = runBlocking {

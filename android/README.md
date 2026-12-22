@@ -91,6 +91,8 @@ Their videos, in `app/src/androidTest/assets`, are drawn by `tests/make-videos.s
 | `Deck.kt`, `Clipped.kt`, `Voice.kt` | Playing a video or the whole reel, exact to the frame and without gaps |
 | `Blend.kt`, `Leaving.kt` | Music and fades while the reel plays: all of its sound mixed into one, and the last pictures of a clip over the first ones of the next |
 | `Splice.kt` | Joining clips without re-encoding, and copying the footage they use |
+| `Patch.kt` | Making the few frames next to a cut that can't be copied |
+| `Slices.kt` | Making those frames of H.264 footage go by the recording's own settings |
 | `Render.kt` | Exporting at a chosen size, shape, speed and volume |
 | `Crossing.kt`, `Mix.kt` | Music and fades in the exported picture and sound |
 | `Tape.kt`, `Rates.kt` | Reading a sound file from any moment, over and over, at the speed the video needs |
@@ -135,7 +137,7 @@ With a keyboard attached. Hold the search key to see them on the screen.
 ## Known limits
 
 - It has only been tried on emulators, with Android 10 and Android 17. No real phone or tablet yet.
-- **Original quality can begin a clip a little early.** Without re-encoding, a video can only be cut at certain frames, often a second or two apart. The app says so before you export. At a chosen size every clip begins exactly where you set it.
+- **Original quality can begin a clip a little early on some phones.** Without re-encoding, a video can only be cut at certain frames, often a second or two apart. So the app makes the few frames next to each cut again and copies the rest. It can't do that for HDR and 10-bit videos, when the phone's encoder doesn't fit the recording, or when those frames are more than 15 seconds apart. The app says so before you export. At a chosen size every clip begins exactly where you set it.
 - **Original quality needs clips of the same kind:** the same picture size, rotation, video format and kind of sound, no clip with its own speed or volume, and no music or fades. When something doesn't fit, the app says what, and exporting at a chosen size still works.
 - HDR videos keep their HDR in Original quality only.
 - **Play all needs a second video decoder for a crossfade.** Where a phone has none to spare, you see a plain cut there. The exported video has the crossfade all the same.

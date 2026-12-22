@@ -7,15 +7,23 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Joining clips without re-encoding: every packet is unchanged, every join plays, and sound stays in step. */
+/**
+ * Joining clips without re-encoding anything, as on a phone that can't make pictures which go with the recording (the
+ * others have [PatchTest]): every packet is unchanged, every join plays, and sound stays in step.
+ */
 @RunWith(AndroidJUnit4::class)
 class SpliceTest {
+    @Before fun noCodecs() { Maker.usable = { false } }
+    @After fun allCodecsAgain() { Maker.usable = { true } }
+
     private fun piece(name: String, start: Double, end: Double) = Piece(Look.uri(name), start, end, name)
 
     private fun join(pieces: List<Piece>): Pair<Uri, List<Double>> {

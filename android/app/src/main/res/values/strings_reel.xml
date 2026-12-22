@@ -53,8 +53,9 @@
     <string name="export_older">Play on older devices</string>
 
     <!-- What to know about a choice -->
-    <string name="export_note_original">Fastest, and keeps your exact picture and sound. Some phones and apps may not play it.</string>
-    <string name="export_note_early">Nothing is re-encoded, so some clips start up to %1$s earlier than you chose.</string>
+    <string name="export_note_original">Fastest. Copies your footage as it is, and encodes only the few pictures next to each cut. Some phones and apps may not play it.</string>
+    <string name="export_note_copied">Fastest. Copies your footage as it is. Some phones and apps may not play it.</string>
+    <string name="export_note_early">Some clips can’t be cut exactly without re-encoding, so they start up to %1$s earlier than you chose.</string>
     <string name="export_note_older">Uses H.264, which plays almost anywhere but makes a bigger file.</string>
     <string name="export_note_hdr">HDR footage gets normal colours, so it looks right on every screen.</string>
     <string name="export_why_shape">Original isn’t available because “%1$s” has a different size, shape or rotation.</string>
@@ -67,6 +68,7 @@
     <!-- While exporting, and after -->
     <string name="export_meanwhile">You can use other apps meanwhile.</string>
     <string name="export_where">Saved in your gallery, in the album Highlights</string>
+    <string name="export_early">Some clips start up to %1$s earlier than you chose.</string>
     <string name="export_open">Open</string>
     <string name="export_again">Try again</string>
 </resources>

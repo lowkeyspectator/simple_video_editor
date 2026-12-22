@@ -30,9 +30,11 @@ data class Piece(val uri: Uri, val start: Double, val end: Double, val title: St
 /**
  * Joins stretches of video by copying their packets, so picture and sound stay exactly as recorded.
  *
- * A picture can only be cut in where a whole frame is stored (a key frame), which may be a little before the
- * chosen start. A file can ask players to hide that run-up, but some ignore it and Windows shows broken pictures,
- * so clips begin early by the amounts in [Check.early] instead, and the person is told before exporting.
+ * A copy can only begin where a whole frame is stored (a key frame), which may be a little before or after the chosen
+ * start. So the few frames from the start to the next key frame are made again ([Patch]), and so are the last ones where
+ * they lean on a frame after the end. A file could also ask players to hide some, but some ignore that and Windows shows
+ * broken pictures. Where the phone can't make them, clips begin early by the amounts in [Check.early], and the person is
+ * told before exporting. They may then also end up to about three frames late.
  *
  * Clips from different recordings can be joined too, as long as one decoder can draw them all: see [Settings].
  */
@@ -40,12 +42,18 @@ data class Piece(val uri: Uri, val start: Double, val end: Double, val title: St
 class Splice(private val context: Context, private val alive: () -> Unit = {}) : Closeable {
     enum class Problem { SHAPE, PICTURE, SOUND, FORMAT }
     class Check(val problem: Problem?, val title: String = "", val early: List<Double> = emptyList(), val bytes: Long = 0)
+    /** What became of a reel: how long the picture lasts, where each piece begins, and by how much one begins sooner than chosen. */
+    data class Joined(val seconds: Double, val starts: List<Double>, val early: Double)
     class Copy(val offset: Double, val duration: Double)
 
     private val open = object : LinkedHashMap<Uri, Source>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: Map.Entry<Uri, Source>) = (size > 4).also { if (it) eldest.value.close() }
     }
-    private fun source(uri: Uri) = open[uri] ?: Source(context, uri).also { open[uri] = it }
+    /** Kept for longer, so that a reel from many files doesn't open them again and again. */
+    private val pictures = HashMap<Uri, Format>()
+    /** What this phone couldn't make frames for just now. */
+    private val vain = HashSet<List<Any?>>()
+    private fun source(uri: Uri) = open[uri] ?: Source(context, uri).also { open[uri] = it; pictures[uri] = it.picture }
     override fun close() { open.values.forEach(Source::close); open.clear() }
 
     /** Whether these can be joined untouched, and how early each clip would begin. */
@@ -55,8 +63,7 @@ class Splice(private val context: Context, private val alive: () -> Unit = {}) :
         val picture = first.picture
         // The clip whose sound the others have to match; one without any is filled with silence.
         val sound = pieces.firstNotNullOfOrNull { source(it.uri).sound }
-        var bytes = 0.0
-        val early = pieces.mapIndexed { i, p ->
+        for (p in pieces) {
             val s = source(p.uri)
             val f = s.picture
             fun no(why: Problem) = Check(why, p.title)
@@ -70,30 +77,73 @@ class Splice(private val context: Context, private val alive: () -> Unit = {}) :
                 if (silence(sound) == null && (a == null || p.end.micros > s.soundEnd + LATE)) return no(Problem.SOUND)
                 if (a != null && ("soun" in s.mixed || !sameSound(a, sound))) return no(Problem.SOUND)
             }
-            val key = keyFrame(s, p.start.micros, clean = i > 0) ?: return no(Problem.PICTURE)
-            bytes += (Media.size(context, p.uri) ?: 0) * ((p.end.micros - key).seconds / max(0.1, s.duration))
-            max(0.0, (p.start.micros - key).seconds)
         }
         // There are only so many different recordings that HEVC can tell apart.
-        if (runCatching { needs(pieces.map { source(it.uri).picture }) }.isFailure) return Check(Problem.PICTURE, pieces.last().title)
+        if (runCatching { needs(formats(pieces)) }.isFailure) return Check(Problem.PICTURE, pieces.last().title)
+        val mends = mends(pieces, ends = false)
+        var bytes = 0.0
+        val early = pieces.mapIndexed { i, p ->
+            val s = source(p.uri)
+            val gap = mends[i]?.first
+            val copied = if (gap != null) gap.next ?: p.end.micros else keyFrame(s, p.start.micros, clean = i > 0) ?: return Check(Problem.PICTURE, p.title)
+            bytes += (Media.size(context, p.uri) ?: 0) * ((p.end.micros - copied).seconds / max(0.1, s.duration)) + if (gap != null) gap.seconds * mends[i]!!.maker.bitrate / 8 else 0.0
+            if (gap != null) 0.0 else max(0.0, (p.start.micros - copied).seconds)
+        }
         return Check(null, early = early, bytes = bytes.toLong())
     }
 
-    /** Joins [all] into [file]. Returns how long the picture lasts and where each piece begins. */
-    fun join(all: List<Piece>, file: FileDescriptor, progress: (Double) -> Unit = {}): Pair<Double, List<Double>> {
+    /** What to do about the frames of a stretch that can't be copied: the [first] ones, the [last] ones, or both. */
+    private class Mend(val first: Gap?, val last: Gap?, val maker: Maker, val format: Format)
+
+    /**
+     * How each stretch can begin with the chosen frame, and with [ends] also end with it. Null where a copy does that anyway,
+     * and where this phone can't make frames that go with the others. Then it begins with the key frame before.
+     */
+    private fun mends(pieces: List<Piece>, ends: Boolean): List<Mend?> {
+        val mends = pieces.map { p ->
+            alive()
+            val s = source(p.uri)
+            val (first, last) = if (ends) Gap.both(s, p) else Gap.of(s, p) to null
+            val maker = Maker.of(context, s, (first ?: last ?: return@map null).from, vain, alive) ?: return@map null
+            Mend(first, last, maker, maker.format(s.picture)).takeIf { alike(it.format, s.picture) }
+        }
+        // New frames count as another recording. If that makes too many of them, the beginnings matter more.
+        fun fit(m: List<Mend?>) = runCatching { needs(formats(pieces, m)) }.isSuccess
+        return if (fit(mends)) mends else if (ends) mends(pieces, ends = false) else pieces.map { null }
+    }
+
+    private fun formats(pieces: List<Piece>, mends: List<Mend?> = emptyList()) = pieces.map { pictures[it.uri] ?: source(it.uri).picture } + mends.mapNotNull { it?.format }
+
+    /** Joins [all] into [file]. */
+    fun join(all: List<Piece>, file: FileDescriptor, progress: (Double) -> Unit = {}): Joined {
         val pieces = merged(all)
-        val pictures = pieces.map { source(it.uri).picture }
+        val mends = mends(pieces, ends = true)
         val sound = pieces.firstNotNullOfOrNull { source(it.uri).sound }
-        val total = max(0.1, pieces.sumOf { it.end - it.start })
+        // Copying is quick. Making frames isn't, and getting ready for it takes a moment too.
+        fun work(gap: Gap?) = if (gap == null) 0.0 else gap.seconds * 30 + 15
+        val total = max(0.1, pieces.sumOf { it.end - it.start } + mends.sumOf { work(it?.first) + work(it?.last) })
+        var done = 0.0
+        var shown = 0.0
+        fun further(more: Double) { val now = min(1.0, (done + more) / total); if (now > shown) { shown = now; progress(now) } }
         val starts = ArrayList<Double>()
-        Writer(pictures, sound, FileOutputStream(file)).use { w ->
-            for (p in pieces) {
+        var early = 0.0
+        Writer(formats(pieces, mends), sound, FileOutputStream(file)).use { w ->
+            for ((i, p) in pieces.withIndex()) {
+                val s = source(p.uri)
+                val mend = mends[i]
+                fun make(gap: Gap?): Patch? {
+                    if (mend == null || gap == null) return null
+                    return mend.maker.make(context, s, p, gap, alive) { part -> further(part * work(gap)) }.also { done += work(gap) }
+                }
                 starts += w.at.seconds
-                w.add(source(p.uri), p) { progress(min(1.0, it / total)) }
+                make(mend?.first).use { first ->
+                    make(mend?.last).use { last -> early = max(early, (p.start.micros - w.add(s, p, first, last, ::further)).seconds) }
+                }
+                done += p.end - p.start
             }
             w.finish()
             Header.complete(file, w.keys)
-            return w.at.seconds to starts
+            return Joined(w.at.seconds, starts, early)
         }
     }
 
@@ -102,7 +152,7 @@ class Splice(private val context: Context, private val alive: () -> Unit = {}) :
         val s = source(piece.uri)
         val key = keyFrame(s, piece.start.micros) ?: throw Trouble(context.getString(R.string.no_video))
         Writer(listOf(s.picture), s.sound, FileOutputStream(file)).use { w ->
-            w.add(s, piece) {}
+            w.add(s, piece)
             w.finish()
             return Copy(key.seconds, w.at.seconds)
         }
@@ -125,11 +175,7 @@ class Splice(private val context: Context, private val alive: () -> Unit = {}) :
         x.seekTo(start + SLACK, MediaExtractorCompat.SEEK_TO_PREVIOUS_SYNC)
         while (x.sampleTrackIndex >= 0 && x.sampleTrackIndex != s.video) if (!x.advance()) return null
         if (x.sampleTrackIndex < 0) return null
-        if (clean && s.picture.sampleMimeType == MimeTypes.VIDEO_H264) {
-            val data = ByteBuffer.allocate(x.sampleSize.toInt())
-            x.readSampleData(data, 0)
-            if (units(data).none { kind(data.get(it), hevc = false) == 5 }) return null
-        }
+        if (clean && s.picture.sampleMimeType == MimeTypes.VIDEO_H264 && !fresh(x, s.picture)) return null
         return x.sampleTime
     }
 
@@ -156,23 +202,31 @@ class Splice(private val context: Context, private val alive: () -> Unit = {}) :
 
         init { muxer.addMetadataEntry(Mp4OrientationData(picture.rotationDegrees)) }
 
-        fun add(s: Source, p: Piece, progress: (Double) -> Unit) {
-            val origin = keyFrame(s, p.start.micros) ?: throw Trouble(context.getString(R.string.no_video))     // lands on [at]
+        /**
+         * Adds a stretch. Its first and its last frames are in [first] and [last] if they can't be copied. Returns when it
+         * begins, in its file's own time.
+         */
+        fun add(s: Source, p: Piece, first: Patch? = null, last: Patch? = null, progress: (Double) -> Unit = {}): Long {
+            // This picture lands on [at]. When new frames were promised and didn't come, even an older key frame will do.
+            val origin = first?.start ?: keyFrame(s, p.start.micros, clean = at > 0) ?: Gap.key(s, p.start.micros + SLACK, later = false)
+                ?: throw Trouble(context.getString(R.string.export_failed))
+            // From here on the recording's own frames are copied.
+            val from = if (first == null) origin else first.next ?: Long.MAX_VALUE
             val x = s.extractor
-            x.seekTo(p.start.micros + SLACK, MediaExtractorCompat.SEEK_TO_PREVIOUS_SYNC)
+            x.seekTo(if (first == null) origin else p.start.micros + SLACK, MediaExtractorCompat.SEEK_TO_PREVIOUS_SYNC)
             val lead = needs?.lead(s.picture)
             val change = needs?.change(s.picture)
 
-            var limit = p.end.micros - SLACK
+            var limit = (last?.start ?: p.end.micros) - SLACK
             var top = Long.MIN_VALUE            // the latest frame written
             var second = Long.MIN_VALUE
             var opened = false
-            var pictureDone = false
+            var pictureDone = from == Long.MAX_VALUE
             var soundDone = s.audio < 0 || origin >= s.soundEnd
             val held = ArrayList<Packet>()      // frames that may turn out to lie after the end
             val waiting = ArrayDeque<Packet>()  // sound read before the end of the picture was known
             val track = if (s.audio >= 0) SoundTrack(s, origin) else null
-            var last = at.seconds
+            var told = 0.0
 
             fun put(packet: Packet) {
                 if (hevc && packet.flags != 0) keys += units(packet.data).map { kind(packet.data.get(it), hevc = true) }.first { it < 32 }
@@ -181,17 +235,33 @@ class Splice(private val context: Context, private val alive: () -> Unit = {}) :
                 recycle(packet)
             }
 
+            val new = (first ?: last)?.format
+            val newLead = new?.let { needs?.lead(it) }
+            val newChange = new?.let { needs?.change(it) }
+            /** Writes the new frames up to this time, so that they are stored next to their sound. */
+            fun putNew(patch: Patch?, until: Long = Long.MAX_VALUE) {
+                while (true) {
+                    val picture = patch?.take(until) ?: return
+                    alive()
+                    val packet = ready(buffer(picture.size).also { patch.read(picture, it) }, picture.time, if (picture.key) C.BUFFER_FLAG_KEY_FRAME else 0, newLead, newChange)
+                    if (hevc && picture.key && (at > 0 || top > Long.MIN_VALUE)) freshStart(packet.data)
+                    put(packet)
+                }
+            }
+
             while (!(pictureDone && soundDone)) {
                 val index = x.sampleTrackIndex
                 if (index < 0) break
                 val time = x.sampleTime
                 if (index == s.video && !pictureDone) {
-                    if (!opened && x.sampleFlags and C.BUFFER_FLAG_KEY_FRAME == 0) { if (!x.advance()) break; continue }
-                    if (time >= origin) {       // earlier ones lean on footage that isn't here
+                    if (!opened && (x.sampleFlags and C.BUFFER_FLAG_KEY_FRAME == 0 || time < from)) { if (!x.advance()) break; continue }
+                    if (last != null && time >= limit) pictureDone = true       // the rest is new
+                    else if (time >= from) {    // earlier ones lean on footage that isn't here
                         val packet = read(x, time, lead, change)
                         if (!opened) {
                             opened = true
-                            if (hevc && at > 0) freshStart(packet.data)
+                            putNew(first)
+                            if (hevc && (at > 0 || top > Long.MIN_VALUE)) freshStart(packet.data)
                         }
                         if (time < limit) {
                             // Whatever came before it in the file may be needed to draw it, and then
@@ -203,25 +273,28 @@ class Splice(private val context: Context, private val alive: () -> Unit = {}) :
                             held += packet
                             if (held.size >= REORDER) pictureDone = true
                         }
-                        val now = at.seconds + (min(time, limit) - origin).seconds
-                        if (now > last + 0.1) { last = now; progress(now) }
+                        val now = (min(time, limit) - origin).seconds
+                        if (now > told + 0.1) { told = now; progress(now) }
                     }
                 } else if (index == s.audio && !soundDone) {
                     val real = time - s.soundDelay
+                    putNew(first, real)
                     // Without this the search for more sound would go on to the end of the file.
                     if (real + packetLength * 1.25 >= s.soundEnd) soundDone = true
-                    else if (real > limit + LATE) soundDone = pictureDone
+                    else if (real > max(limit, p.end.micros) + LATE) soundDone = pictureDone
                     waiting += read(x, real)
                     // Nothing after the chosen end is written until the true end of the picture is known.
                     while (waiting.isNotEmpty() && waiting.first().time < p.end.micros - LATE) track!!.put(waiting.removeFirst())
                 }
                 if (!x.advance()) break
             }
+            putNew(first)
+            putNew(last)
             if (top == Long.MIN_VALUE) throw Trouble(context.getString(R.string.no_video))
 
             // The last frame stays until the next one would have come, or until the chosen end.
             val frame = if (second > Long.MIN_VALUE) top - second else (C.MICROS_PER_SECOND / max(1f, s.picture.frameRate)).toLong()
-            val next = held.minOfOrNull { it.time } ?: (top + frame)
+            val next = held.minOfOrNull { it.time } ?: last?.after ?: first?.after ?: (top + frame)
             val finish = at + min(next, max(p.end.micros, top + frame)) - origin
             held.forEach(::recycle)
             if (audio != null) {
@@ -230,7 +303,7 @@ class Splice(private val context: Context, private val alive: () -> Unit = {}) :
             }
             waiting.forEach(::recycle)
             at = finish
-            progress(at.seconds)
+            return origin
         }
 
         /** Lines one file's sound up with where it belongs in the finished video. */
@@ -309,14 +382,15 @@ class Splice(private val context: Context, private val alive: () -> Unit = {}) :
         private fun write(track: Int, data: ByteBuffer, time: Long, flags: Int) =
             muxer.writeSampleData(track, data, BufferInfo(time, data.remaining(), flags))
 
-        /** The next packet. A key picture gets [lead] in front, so that it can be drawn whatever was played before. */
         private fun read(x: MediaExtractorCompat, time: Long, lead: ByteArray? = null, change: ((ByteBuffer, ByteBuffer) -> Unit)? = null): Packet {
             alive()
-            val flags = x.sampleFlags and C.BUFFER_FLAG_KEY_FRAME
+            return ready(buffer(x.sampleSize.toInt()).also { x.readSampleData(it, 0) }, time, x.sampleFlags and C.BUFFER_FLAG_KEY_FRAME, lead, change)
+        }
+
+        /** A packet as it has to be here. A key picture gets [lead] in front, so that it can be drawn whatever was played before. */
+        private fun ready(from: ByteBuffer, time: Long, flags: Int, lead: ByteArray?, change: ((ByteBuffer, ByteBuffer) -> Unit)?): Packet {
             val first = if (flags != 0) lead else null
-            if (first == null && change == null) return Packet(buffer(x.sampleSize.toInt()).also { x.readSampleData(it, 0) }, time, flags)
-            val from = buffer(x.sampleSize.toInt())
-            x.readSampleData(from, 0)
+            if (first == null && change == null) return Packet(from, time, flags)
             // Every slice can get a few bytes longer, and there are never many of them.
             val to = buffer(from.remaining() + (first?.size ?: 0) + 4096)
             if (first != null) {
@@ -341,7 +415,7 @@ class Splice(private val context: Context, private val alive: () -> Unit = {}) :
 
     companion object {
         /** No format lets a frame be stored more than this many places from where it is shown. */
-        private const val REORDER = 17
+        internal const val REORDER = 17
         private const val LATE = 500_000L
 
         /** What to do when a header can't simply be that of the first recording. Null when it can. */
