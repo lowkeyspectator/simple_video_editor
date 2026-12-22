@@ -80,7 +80,7 @@ internal sealed class Projector(Gpu gpu, Programme show, bool plain) : IDisposab
     {
         if (reader is not { } used || used == asked) return;
         asked = used;
-        used.Ask()?.ContinueWith(_ => { if (used.Wrong) wrong(); }, TaskScheduler.Default);
+        used.Ask()?.ContinueWith(_ => { if (used.Wrong || gpu.Judge is { Draws: false }) wrong(); }, TaskScheduler.Default);
     }
 
     /// <summary>Gets the exact picture for a time, however long that takes.</summary>

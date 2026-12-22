@@ -10,10 +10,10 @@ internal readonly record struct Kind(Guid Codec, bool Deep, int Width, int Heigh
 }
 
 /// <summary>
-/// Finds out whether a graphics chip decodes videos as it should. When its driver reports an error, the processor takes
+/// Finds out whether a graphics chip shows videos as it should. When its driver reports an error, the processor takes
 /// over anyway. But some chips give green, garbled or late pictures and don't say a word. So the first time that one
-/// decodes a kind of video, the processor decodes two of its pictures as well. If they clearly look different, the chip
-/// decodes no such videos any more until the app is closed.
+/// shows a kind of video, the processor decodes and draws two of its pictures as well. If they clearly look different,
+/// the chip decodes no such videos any more until the app is closed. If even the drawing is wrong, it does nothing at all.
 /// </summary>
 /// <param name="make">The same chip once more, but with nobody to ask. The check has it to itself, so it never holds up a player.</param>
 internal sealed class Judge(Func<Gpu> make)
@@ -36,6 +36,10 @@ internal sealed class Judge(Func<Gpu> make)
     // What is right for one size can be wrong for another. What is wrong for one isn't tried again with others.
     private readonly Dictionary<Kind, Task> asked = [];
     private readonly HashSet<(Guid, bool)> wrong = [];
+    private volatile bool blind;
+
+    /// <summary>Whether the chip may draw, as far as anybody knows. Tests can say so.</summary>
+    public bool Draws { get => !blind; internal set => blind = !value; }
 
     /// <summary>Whether the chip may decode such videos, as far as anybody knows.</summary>
     public bool Trusts(Kind kind)
@@ -43,13 +47,14 @@ internal sealed class Judge(Func<Gpu> make)
         lock (asked) return !wrong.Contains((kind.Codec, kind.Deep));
     }
 
-    /// <summary>Has it found out in the background, if nobody asked before. Trusts knows the answer as soon as this is over.</summary>
+    /// <summary>Has it found out in the background, if nobody asked before. Trusts and Draws know the answer as soon as this is over.</summary>
     /// <param name="video">One of that kind.</param>
+    /// <param name="kind">The default for a chip that doesn't decode it and only draws.</param>
     public Task Ask(MediaInfo video, Kind kind)
     {
         lock (asked)
         {
-            if (!Trusts(kind)) return Task.CompletedTask;
+            if (!Trusts(kind) || !Draws) return Task.CompletedTask;
             if (!asked.TryGetValue(kind, out var work))
                 asked[kind] = work = Task.Factory.StartNew(() => Find(video, kind), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             return work;
@@ -67,13 +72,14 @@ internal sealed class Judge(Func<Gpu> make)
         try
         {
             gpu = make();
-            if (gpu.Manager is null) return;
             string? problem;
-            try { problem = Compare(video, gpu); }
-            catch (Exception) when (gpu.Lost) { problem = "Its driver gave up."; }
+            bool draws;
+            try { problem = Compare(video, gpu, out draws); }
+            catch (Exception) when (gpu.Lost) { (problem, draws) = ("Its driver gave up.", kind != default); }
             if (problem is null) return;
-            lock (asked) wrong.Add((kind.Codec, kind.Deep));
-            Engine.Notice(new EditorException($"The graphics chip “{gpu.Name}” (driver {gpu.Driver}) gets {kind} wrong, so the processor decodes such videos until the app is closed. {problem}"));
+            if (draws) lock (asked) wrong.Add((kind.Codec, kind.Deep));
+            else Draws = false;
+            Engine.Notice(new EditorException($"The graphics chip “{gpu.Name}” (driver {gpu.Driver}) {(draws ? $"gets {kind} wrong, so the processor decodes such videos" : "draws pictures wrong, so the processor does that")} until the app is closed. {problem}"));
         }
         catch (Exception)
         {
@@ -87,11 +93,15 @@ internal sealed class Judge(Func<Gpu> make)
     /// Looks at the beginning, and at two more places if that doesn't tell enough. A difference at the beginning alone
     /// proves nothing, because recordings can be damaged, and there every decoder makes up something else.
     /// </summary>
+    /// <param name="draws">False when the chip can't even draw what the processor decoded.</param>
     /// <returns>What is wrong with the chip's pictures. Null when nothing is.</returns>
-    private static string? Compare(MediaInfo video, Gpu gpu)
+    private static string? Compare(MediaInfo video, Gpu gpu, out bool draws)
     {
-        using var processor = new PictureReader(video, gpu, plain: true);
-        using var tiles = new Tiles(gpu, video);
+        draws = true;
+        // Nothing in here goes through the chip, so this is how the video really looks.
+        using var own = new Gpu(software: true);
+        using var processor = new PictureReader(video, own, plain: true);
+        using Tiles truth = new(own, video), tiles = new(gpu, video);
         PictureReader? chip = null;
         try
         {
@@ -101,15 +111,23 @@ internal sealed class Judge(Func<Gpu> make)
             foreach (var share in new[] { 0, 1 / 3.0, 2 / 3.0 })
             {
                 if (Place(video, processor, share) is not { } place || !places.Add(place)) continue;
-                var wanted = tiles.Take(processor, place);
+                var wanted = truth.Take(processor, place);
                 if (wanted.Count == 0) continue;
-                List<Tiles.Picture> found;
-                try { found = tiles.Take(chip ??= new(video, gpu), place); }
-                catch (Exception) when (!gpu.Lost) { found = []; }
+                // Whoever decoded them, the chip has to draw them right.
+                var drawn = tiles.Take(processor, place);
+                if (tiles.Difference(wanted, drawn) is { } mistake)
+                {
+                    draws = false;
+                    return Sum([mistake]);
+                }
+                var found = drawn;
+                if (gpu.Manager is not null)
+                    try { found = tiles.Take(chip ??= new(video, gpu), place); }
+                    catch (Exception) when (!gpu.Lost) { found = []; }
                 // Pictures from another moment say nothing.
-                if (found.Count > 0 && (found.Count != wanted.Count || wanted.Zip(found).Any(p => Math.Abs(p.First.Time - p.Second.Time) > 0.25 / video.Frames.Rate))) continue;
+                if (found.Count > 0 && (found.Count != drawn.Count || drawn.Zip(found).Any(p => Math.Abs(p.First.Time - p.Second.Time) > 0.25 / video.Frames.Rate))) continue;
                 if (found.Count == 0) bad.Add($"There is no picture at {place:0.000} s.");
-                else if (tiles.Difference(wanted, found) is { } difference) bad.Add(difference);
+                else if (tiles.Difference(drawn, found) is { } difference) bad.Add(difference);
                 else
                 {
                     good++;
@@ -118,9 +136,11 @@ internal sealed class Judge(Func<Gpu> make)
                 }
                 if (bad.Count == 2) break;
             }
-            return bad.Count > good ? $"In a video of {video.Width} × {video.Height}: {string.Join(" ", bad)}" : null;
+            return bad.Count > good ? Sum(bad) : null;
         }
         finally { chip?.Dispose(); }
+
+        string Sum(List<string> all) => $"In a video of {video.Width} × {video.Height}: {string.Join(" ", all)}";
     }
 
     /// <summary>A moment whose picture stands on its own. After a jump, the ones before it can be incomplete, and rightly so.</summary>
@@ -138,6 +158,7 @@ internal sealed class Judge(Func<Gpu> make)
         /// <summary>The longer side of the pictures, and both sides of a tile.</summary>
         private const int Side = 128, Tile = 8;
 
+        /// <param name="Pixels">All of it, and below that its middle, enlarged.</param>
         /// <param name="Colourful">At least one tile has a clear colour.</param>
         public sealed record Picture(double Time, byte[] Pixels, bool Colourful);
 
@@ -165,34 +186,46 @@ internal sealed class Judge(Func<Gpu> make)
 
         private Picture Take(Decoded picture)
         {
-            var pixels = new byte[canvas.Width * canvas.Height * 4];
-            painter.Paint(picture, 0, (0, 0, canvas.Width, canvas.Height), canvas);
-            canvas.Read(pixels, canvas.Width * 4);
-            return new(picture.Time, pixels, All.Any(tile =>
+            var shown = picture.Format.Shown;
+            double width = shown.Width * 1.5, height = shown.Height * 1.5;
+            // Enlarging takes other steps than anything else.
+            byte[] pixels = [.. Draw((0, 0, canvas.Width, canvas.Height)), .. Draw(((canvas.Width - width) / 2, (canvas.Height - height) / 2, width, height))];
+            return new(picture.Time, pixels, Means(pixels).Any(tile => tile.Max() - tile.Min() >= 48));
+
+            byte[] Draw((double, double, double, double) place)
             {
-                var colours = new[] { 0, 1, 2 }.Select(c => Bytes(tile).Where(i => i % 4 == c).Average(i => (double)pixels[i])).ToList();
-                return colours.Max() - colours.Min() >= 48;
-            }));
+                var drawn = new byte[canvas.Width * canvas.Height * 4];
+                painter.Paint(picture, 0, place, canvas);
+                canvas.Read(drawn, canvas.Width * 4);
+                return drawn;
+            }
         }
 
-        private IEnumerable<int> All => Enumerable.Range(0, canvas.Width * canvas.Height / (Tile * Tile));
-
-        /// <summary>Where a tile's blue, green and red are.</summary>
-        private IEnumerable<int> Bytes(int tile)
+        /// <summary>The average blue, green and red of every tile.</summary>
+        private double[][] Means(byte[] pixels)
         {
-            var across = canvas.Width / Tile;
-            var corner = (tile / across * Tile * canvas.Width + tile % across * Tile) * 4;
-            for (var y = 0; y < Tile; y++)
-                for (var x = 0; x < Tile * 4; x++) if (x % 4 != 3) yield return corner + y * canvas.Width * 4 + x;
+            int across = canvas.Width / Tile, row = canvas.Width * 4;
+            var means = new double[pixels.Length / (Tile * Tile * 4)][];
+            for (var tile = 0; tile < means.Length; tile++)
+            {
+                var sums = new double[3];
+                var corner = tile / across * Tile * row + tile % across * Tile * 4;
+                for (var y = 0; y < Tile; y++)
+                    for (var x = 0; x < Tile; x++)
+                        for (var c = 0; c < 3; c++) sums[c] += pixels[corner + y * row + x * 4 + c];
+                means[tile] = [.. sums.Select(s => s / (Tile * Tile))];
+            }
+            return means;
         }
 
-        /// <summary>What is wrong with the pictures that were found. Every decoder has to give exactly the same ones, so all of these limits are generous.</summary>
+        /// <summary>What is wrong with the pictures that were found. All decoders have to give exactly the same ones, and all chips draw them nearly alike, so these limits are generous.</summary>
         public string? Difference(List<Picture> wanted, List<Picture> found)
         {
             for (var i = 0; i < wanted.Count; i++)
             {
                 byte[] right = wanted[i].Pixels, seen = found[i].Pixels;
-                var off = All.Max(tile => Bytes(tile).Average(b => (double)Math.Abs(right[b] - seen[b])));
+                var apart = right.Zip(seen, (a, b) => (byte)Math.Abs(a - b)).ToArray();
+                var off = Means(apart).Max(tile => tile.Average());
                 if (off >= 24) return $"The picture at {wanted[i].Time:0.000} s is up to {off:0} of 255 off, and on average {Glance.Average(seen)} instead of {Glance.Average(right)}.";
                 // One that comes too late can look much like the right one. But it looks even more like the one before.
                 if (i > 0 && Glance.Difference(right, seen) is > 1 and var far && Glance.Difference(wanted[i - 1].Pixels, seen) < far / 4) return $"At {wanted[i].Time:0.000} s it still shows the picture before.";

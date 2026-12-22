@@ -170,10 +170,12 @@ internal sealed unsafe class Stage(Gpu gpu) : IDisposable
     {
         var place = Reel.Place(Video!, Drawn, fill: false);
         var enlarges = place.Width > Video!.Width * 1.01;
-        // Nothing of what Windows' decoders do with the chip meanwhile may be measured, too.
+        // Nothing of what Windows' decoders do with the chip meanwhile may be measured, too. After a jump the chip may still
+        // be busy with decoding this very picture, so it is fetched first.
         gpu.Enter();
         try
         {
+            painter.Load(picture);
             var measures = enlarges && meter.Begin();
             painter.Paint(picture, turn, place, canvas!);
             if (measures)

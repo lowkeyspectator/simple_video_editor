@@ -31,8 +31,13 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
                     var later = Math.Min(0.1, p.Duration / 2);
                     marks.Add((p.At + later, p, p.Start + later));
                 }
-                using var gpu = Make(false);
-                Check(draft, gpu);
+                foreach (var software in new[] { false, true })
+                {
+                    using var gpu = Make(software);
+                    try { Check(draft, gpu); break; }
+                    // If the graphics chip gives up or finds something wrong, the processor has the last word.
+                    catch (Exception e) when (!software && Worth(e)) { }
+                }
             }
             else Convert(draft);
             File.SetAttributes(draft, FileAttributes.Archive);

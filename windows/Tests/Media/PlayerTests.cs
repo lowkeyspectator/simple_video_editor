@@ -37,6 +37,7 @@ internal static class PlayerTests
         await Check.Run("Player: leaves it to Windows to enlarge what is too much for the chip", () => Yields(engine));
         await Check.Run("Player: survives losing the graphics chip", () => Loses(engine));
         foreach (var mistake in Mistake.All) await Check.Run($"Player: doesn't go on showing {mistake.Name}", () => Recovers(engine, mistake));
+        await Check.Run("Player: goes on when the chip's decoder gives up", () => Continues(engine));
         await Check.Run("Player: says what is wrong", () => Refuses(engine));
         await Check.Run("Player: never holds up the window", () => Window(engine));
     }
@@ -1142,6 +1143,26 @@ internal static class PlayerTests
             Check.Near(time, plays ? 5.5 : 3, plays ? 0.4 : 1e-6, "time");
             if (plays) Check.That(seen.Count > (video.Frames.Rate > 20 ? 30 : 12), $"only {seen.Count} pictures were seen");
         }
+    }
+
+    private static async Task Continues(Engine engine)
+    {
+        Chips.Need();
+        using var notes = new Notes();
+        var video = await Film(engine, Mistake.Stopping.Film);
+        var judge = Chips.Watch(Mistake.Stopping);
+        using var cinema = new Cinema(engine, make: software => Chips.Make(software, judge, Mistake.Stopping));
+        var failures = 0;
+        cinema.Player.Failed += _ => Interlocked.Increment(ref failures);
+        await cinema.Open(video, 2);
+        cinema.Player.Play(1);
+        await Task.Delay(1500);
+        Check.That(cinema.Player.Playing && failures == 0 && notes.All.Count == 0, $"it stopped, with {failures} failures and {notes.All.Count} notes");
+        cinema.Player.Pause();
+        await Task.Delay(100);
+        var sights = cinema.Sights;
+        Check.Note($"the pictures stood still for {sights.Zip(sights.Skip(1)).Max(p => Ms(p.Second.At - p.First.At)):0} ms");
+        Judge(sights, Wanted(await Programme(engine, new Part(video.File, 0, video.Duration)), 2), 1, 0.4, late: 200);
     }
 
     private static async Task Loses(Engine engine)

@@ -14,12 +14,14 @@ internal static class JudgeTests
     {
         await Check.Run("Chip: finds nothing wrong with any of the test videos", Innocent);
         await Check.Run("Chip: a damaged beginning proves nothing", Damaged);
+        foreach (var mistake in Mistake.Decoding) await Check.Run($"Chip: {mistake.Name} are noticed", () => Noticed(mistake));
+        await Check.Run($"Chip: {Mistake.Drawing.Name} are noticed", Blind);
         foreach (var mistake in Mistake.All)
         {
-            await Check.Run($"Chip: {mistake.Name} are noticed", () => Noticed(mistake));
             await Check.Run($"Chip: {mistake.Name} don't get into small pictures", () => Small(mistake));
             await Check.Run($"Chip: {mistake.Name} don't get into an export", () => Exported(mistake));
         }
+        await Check.Run("Chip: when it gives up, the processor goes on", GivesUp);
     }
 
     /// <summary>Every kind of video, HDR and turned ones too. This also tells what the check costs.</summary>
@@ -58,7 +60,7 @@ internal static class JudgeTests
     {
         Chips.Need();
         using var notes = new Notes();
-        var green = Mistake.All[0].Make();
+        var green = Mistake.Decoding[0].Make!();
         var mistake = new Mistake("a green beginning", "x264.mp4", () =>
         {
             var count = 0;
@@ -96,6 +98,64 @@ internal static class JudgeTests
         Check.That(third.Ask() is null && notes.All.Count == 1, "it was tried again");
     }
 
+    /// <summary>A chip that draws nonsense isn't used at all, whether it decodes videos or not.</summary>
+    private static void Blind()
+    {
+        Chips.Need();
+        var video = Films.Open(Films.At(Mistake.Drawing.Film));
+        foreach (var decodes in new[] { true, false })
+            foreach (var mistake in new[] { null, Mistake.Drawing })
+            {
+                using var notes = new Notes();
+                using var gpu = Make(new Judge(() => Make(null)));
+                var refused = false;
+                try { using var reader = new PictureReader(video, gpu, sure: true); }
+                catch (InvalidOperationException) { refused = true; }
+                Check.Note($"{(decodes ? "with" : "without")} a decoder{(mistake is null ? ", but nothing wrong" : "")}: {string.Join(" / ", notes.All)}");
+                Check.That(refused == mistake is not null && gpu.Lost == refused && notes.All.Count == (refused ? 1 : 0), $"it is {(refused ? "refused" : "used")}, with {notes.All.Count} notes");
+
+                Gpu Make(Judge? judge) => new(share: decodes) { Real = true, Judge = judge, Smear = mistake?.Smear };
+            }
+
+        // Whoever needs a chip after that gets Windows' stand-in. Here that is what counts as the chip, too.
+        using var usual = new Gpu(share: true);
+        try
+        {
+            usual.Judge!.Draws = false;
+            using var next = new Gpu(share: true);
+            Check.That(usual.Lost && !next.Lost && next.Judge is null && !next.Real, "it is still used");
+        }
+        finally { usual.Judge!.Draws = true; }
+    }
+
+    /// <summary>Its driver reports an error in the middle of everything. All that anybody may notice is that it takes a little longer.</summary>
+    private static async Task GivesUp()
+    {
+        Chips.Need();
+        using var notes = new Notes();
+        var folder = Directory.CreateTempSubdirectory("sve-chip-").FullName;
+        var video = Films.Open(Films.At(Mistake.Stopping.Film));
+        using var truth = new Truth(video);
+        var judge = Chips.Watch(Mistake.Stopping);
+        using (var stills = new Stills(new Gpus { Make = software => Chips.Make(software, judge, Mistake.Stopping) }))
+        {
+            var picture = await stills.Get(video, new(video.File, 3, 320, 0), default) ?? throw new InvalidOperationException("no picture");
+            Check.Near(Glance.Difference(picture.Pixels, truth.At(3, picture.Width, picture.Height)), 0, 0.5, "a small picture is off by");
+        }
+        double[] moments = [2.5, 6.5];
+        var reel = Chips.Reel(video, moments);
+        foreach (var height in new int?[] { null, 480 })
+        {
+            var file = Path.Combine(folder, $"{height ?? 0}.mp4");
+            new Exporter(reel, new() { Height = height }, (_, _, _, _) => null, null, default) { Make = software => Chips.Make(software, judge, Mistake.Stopping) }.Run(file);
+            using var made = new Truth(Films.Open(file));
+            var off = reel.Pieces.Zip(moments).Select(p => Glance.Difference(made.At(p.First.At + p.Second - p.First.Start, 160, 90), truth.At(p.Second, 160, 90))).ToList();
+            Check.That(off.All(o => o < 5), $"{(height is null ? "a copy" : "an export")} is {string.Join(" and ", off.Select(o => $"{o:0.0}"))} of 255 off");
+        }
+        Check.That(notes.All.Count == 0, "what it did decode was right: " + string.Join(" ", notes.All));
+        Directory.Delete(folder, true);
+    }
+
     private static async Task Small(Mistake mistake)
     {
         Chips.Need();
@@ -121,8 +181,7 @@ internal static class JudgeTests
         var video = Films.Open(Films.At(mistake.Film));
         // At these moments a lot of the number changes from one picture to the next.
         double[] moments = [64.5 / 30, 160.5 / 30];
-        var shots = moments.Select(m => new Shot { Path = video.File, Title = mistake.Film, Start = video.Frames.Snap(m - 0.5), End = video.Frames.Snap(m + 0.5) }).ToList();
-        var reel = new Reel(shots, shots.ToDictionary(s => s.Id, s => new Footage(s.Path, 0)), new Dictionary<string, MediaInfo> { [video.File] = video });
+        var reel = Chips.Reel(video, moments);
         using var truth = new Truth(video);
         foreach (var watched in new[] { false, true })
         {
@@ -144,12 +203,14 @@ internal static class JudgeTests
     }
 }
 
-/// <summary>Something that a broken graphics chip could do to its pictures without a word.</summary>
+/// <summary>Something that a broken graphics chip could do.</summary>
 /// <param name="Film">A video that shows it.</param>
-/// <param name="Make">Called for every video that is opened, for something that is then called with each of its pictures.</param>
-internal sealed record Mistake(string Name, string Film, Func<Func<Com<IMFSample>, Com<IMFSample>>> Make)
+/// <param name="Make">Called for every video that it decodes, for something that is then called with each of the pictures.</param>
+/// <param name="Smear">Called with everything that it draws.</param>
+internal sealed record Mistake(string Name, string Film, Func<Func<Com<IMFSample>, Com<IMFSample>>>? Make, Action<Gpu, Canvas>? Smear = null)
 {
-    public static readonly Mistake[] All =
+    /// <summary>Without a word.</summary>
+    public static readonly Mistake[] Decoding =
     [
         new("green pictures", "x264.mp4", () => picture => Change(picture, Array.Clear)),
         new("swapped colours", "cheers.mp4", () => picture => Change(picture, bytes =>
@@ -167,6 +228,26 @@ internal sealed record Mistake(string Name, string Film, Func<Func<Com<IMFSample
             };
         }),
     ];
+    public static readonly Mistake Drawing = new("wrong drawings", "x264.mp4", null, Fill);
+    public static readonly Mistake[] All = [.. Decoding, Drawing];
+
+    /// <summary>With an error, but only after a while.</summary>
+    public static readonly Mistake Stopping = new("errors", "x264.mp4", () =>
+    {
+        var count = 0;
+        return picture =>
+        {
+            if (count++ < 8) return picture;
+            picture.Dispose();
+            throw new InvalidOperationException("The decoder gave up.");
+        };
+    });
+
+    private static unsafe void Fill(Gpu gpu, Canvas canvas)
+    {
+        ReadOnlySpan<float> green = [0, 0.5f, 0, 1];
+        foreach (var view in canvas.Views) gpu.Context.Ptr->ClearRenderTargetView(view, green);
+    }
 
     /// <summary>A copy in ordinary memory, with something wrong.</summary>
     /// <param name="keep">The original is needed again.</param>
@@ -204,10 +285,18 @@ internal sealed record Mistake(string Name, string Film, Func<Func<Com<IMFSample
 /// </summary>
 internal static class Chips
 {
-    public static Gpu Make(bool software, Judge? judge, Mistake? mistake) => software ? new(software: true) : new(share: true) { Real = true, Judge = judge, Spoil = mistake?.Make };
+    public static Gpu Make(bool software, Judge? judge, Mistake? mistake) => software || judge is { Draws: false } ? new(software: true)
+        : new(share: true) { Real = true, Judge = judge, Spoil = mistake?.Make, Smear = mistake?.Smear };
 
     /// <summary>Somebody who has never seen this chip before.</summary>
     public static Judge Watch(Mistake? mistake) => new(() => Make(false, null, mistake));
+
+    /// <summary>A second around each of these moments.</summary>
+    public static Reel Reel(MediaInfo video, IEnumerable<double> moments)
+    {
+        var shots = moments.Select(m => new Shot { Path = video.File, Title = Path.GetFileName(video.File), Start = video.Frames.Snap(m - 0.5), End = video.Frames.Snap(m + 0.5) }).ToList();
+        return new(shots, shots.ToDictionary(s => s.Id, s => new Footage(s.Path, 0)), new Dictionary<string, MediaInfo> { [video.File] = video });
+    }
 
     public static void Need()
     {

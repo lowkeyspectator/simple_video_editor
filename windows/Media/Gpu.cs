@@ -16,15 +16,17 @@ internal sealed unsafe class Gpu : IDisposable
     public Com<IMFDXGIDeviceManager>? Manager { get; }
     /// <summary>False for Windows' stand-in, which leaves the work to the processor. Tests can claim otherwise.</summary>
     public bool Real { get; init; }
-    /// <summary>Knows which videos the chip gets wrong. Null when there is nothing to know, or nobody to ask because it is being tried out.</summary>
+    /// <summary>Knows what the chip gets wrong. Null when there is no chip, or nobody to ask because it is being tried out.</summary>
     public Judge? Judge { get; init; }
     /// <summary>
     /// How much of the time between two pictures enlarging one for the screen may take. The rest is for decoding, for
     /// Windows and for other apps. Tests can have more patience.
     /// </summary>
     public double Patience { get; init; } = 1 / 3.0;
-    /// <summary>For tests: what a broken chip makes of its pictures. Called once for every video that it decodes.</summary>
+    /// <summary>For tests: what a broken chip makes of the pictures that it decodes. Called once for every video.</summary>
     public Func<Func<Com<IMFSample>, Com<IMFSample>>>? Spoil { get; init; }
+    /// <summary>For tests: what a broken chip does to everything that it draws.</summary>
+    public Action<Gpu, Canvas>? Smear { get; init; }
 
     private readonly Com<ID3D11Multithread> gate;
 
@@ -35,7 +37,16 @@ internal sealed unsafe class Gpu : IDisposable
         Mf.Start();
         const D3D11_CREATE_DEVICE_FLAG colours = D3D11_CREATE_DEVICE_FLAG.D3D11_CREATE_DEVICE_BGRA_SUPPORT, video = D3D11_CREATE_DEVICE_FLAG.D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
         var made = software ? null : Create(D3D_DRIVER_TYPE.D3D_DRIVER_TYPE_HARDWARE, colours | video) ?? Create(D3D_DRIVER_TYPE.D3D_DRIVER_TYPE_HARDWARE, colours);
-        (Device, Context) = made ?? Create(D3D_DRIVER_TYPE.D3D_DRIVER_TYPE_WARP, colours) ?? throw new EditorException("Windows can't draw pictures on this PC. Installing its updates may help.");
+        (Device, Context) = made ?? StandIn();
+        var judge = made is null ? null : Judge.Of($"{Name}, driver {Driver}");
+        if (judge is { Draws: false })
+        {
+            // Somebody has already found out that this chip is no use.
+            Context.Dispose();
+            Device.Dispose();
+            (made, judge) = (null, null);
+            (Device, Context) = StandIn();
+        }
         // Without a working driver, Windows passes its stand-in off as the graphics chip.
         Real = made is not null && About() is not { VendorId: 0x1414, DeviceId: 0x8C };
         // Windows' decoders use the same device from their own threads.
@@ -43,12 +54,16 @@ internal sealed unsafe class Gpu : IDisposable
         gate.Ptr->SetMultithreadProtected(true);
 
         using var decoder = Device.As<ID3D11VideoDevice>();
-        if (decoder is null && !share || !Supports(DXGI_FORMAT.DXGI_FORMAT_NV12)) return;
-        IMFDXGIDeviceManager* manager;
-        PInvoke.MFCreateDXGIDeviceManager(out var token, &manager).ThrowOnFailure();
-        Manager = new(manager);
-        manager->ResetDevice(Device.Unknown, token);
-        Judge = Judge.Of($"{Name}, driver {Driver}");
+        if ((decoder is not null || share) && Supports(DXGI_FORMAT.DXGI_FORMAT_NV12))
+        {
+            IMFDXGIDeviceManager* manager;
+            PInvoke.MFCreateDXGIDeviceManager(out var token, &manager).ThrowOnFailure();
+            Manager = new(manager);
+            manager->ResetDevice(Device.Unknown, token);
+        }
+        if (Real || Manager is not null) Judge = judge;
+
+        static Tuple<Com<ID3D11Device>, Com<ID3D11DeviceContext>> StandIn() => Create(D3D_DRIVER_TYPE.D3D_DRIVER_TYPE_WARP, colours) ?? throw new EditorException("Windows can't draw pictures on this PC. Installing its updates may help.");
     }
 
     private static Tuple<Com<ID3D11Device>, Com<ID3D11DeviceContext>>? Create(D3D_DRIVER_TYPE kind, D3D11_CREATE_DEVICE_FLAG flags)
@@ -66,8 +81,8 @@ internal sealed unsafe class Gpu : IDisposable
         return Device.Ptr->CheckFormatSupport(format, out var support).Succeeded && (support & needed) == needed;
     }
 
-    /// <summary>Its driver was updated or gave up, so nothing made with it works any more.</summary>
-    public bool Lost => Device.Ptr->GetDeviceRemovedReason().Failed;
+    /// <summary>Its driver was updated or gave up, so nothing made with it works any more. Or it was caught drawing nonsense.</summary>
+    public bool Lost => Judge is { Draws: false } || Device.Ptr->GetDeviceRemovedReason().Failed;
 
     /// <summary>Keeps other threads out while several steps belong together.</summary>
     public void Enter() => gate.Ptr->Enter();
