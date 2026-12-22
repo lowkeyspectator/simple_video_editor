@@ -26,6 +26,15 @@ It picks the best moments out of long videos and joins them into one highlights 
 | No way to point a missing clip at a moved video | The clip has to be made again if its copy is gone too |
 | Signed for local use only, not notarized | Other people's Macs will warn or refuse to open it |
 
+## Known issue: "Original" exports on Windows
+
+An "Original" export can show the wrong picture on Windows when a clip starts between two keyframes.
+
+- **Cause:** nothing is re-encoded, so the file also holds the frames from the last keyframe up to the cut, and an edit list tells the player to skip them. A three-clip test export had three such edits and 43 packets marked as not shown.
+- **Seen:** a similar file, made the same way with AVFoundation, was read by Windows' media framework on two machines. Length and sound were right, but the picture started 9 frames late and was wrong after the first cut. The export from this app and the Windows Media Player app have not been tried there.
+- **Until it is fixed:** choose 1080p, 720p or another re-encoded quality for videos that will be watched on Windows. A 1080p test export had no hidden frames, though its sound still has short skips of under 0.1 s at the cuts. These have not been tried on Windows.
+- **Next:** the Windows version is getting a joiner that works without edit lists. If its files also play correctly on Apple devices, the same method can be used here.
+
 ## Missing features
 
 1. **First:** iPhone, iPad, Android and Windows apps; upright, square and 4:5 export; H.264 export; slow motion and volume for each clip; finding loud moments; sharing and saving to Photos; redo; library search.
