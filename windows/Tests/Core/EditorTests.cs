@@ -740,12 +740,15 @@ public class EditorTests
         await Open(bench);
         // No folder can be made where a file has its name.
         File.WriteAllText(bench.Home, "in the way");
+        // Which of the two is told first depends on how busy the computer is.
+        var told = new List<string>();
+        editor.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(Editor.Problem) && editor.Problem is { } p) told.Add(p.Text); };
         editor.Select(10, 20);
         editor.AddSelection();
         Assert.True(editor.Unsaved);
-        await Ui.Until(() => editor.Problem?.Text.StartsWith("Your highlights list can't be saved right now.", StringComparison.Ordinal) == true);
-        await Ui.Until(() => !editor.Securing);
-        Assert.StartsWith("Couldn't keep a safe copy of “Game”. Don't delete the original video. (", editor.Problem?.Text);
+        await Ui.Until(() => told.Count == 2 && !editor.Securing);
+        Assert.Single(told, t => t.StartsWith("Your highlights list can't be saved right now.", StringComparison.Ordinal));
+        Assert.Single(told, t => t.StartsWith("Couldn't keep a safe copy of “Game”. Don't delete the original video. (", StringComparison.Ordinal));
         editor.Dismiss();
         Assert.True(editor.IsLibraryVideo);     // nothing is wrong with what is on screen
         Assert.True(editor.Unsaved);

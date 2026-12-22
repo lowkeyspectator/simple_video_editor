@@ -234,7 +234,7 @@ internal sealed class Plan : IDisposable
     {
         // Two are gone too fast to notice. But the very first and last picture stay on screen while a video is stopped.
         const int few = 2;
-        if (Picture.Packing(Video.Like.Entries[0]) is null || Video.Like.PixelAspect != 1) return [];
+        if (!Splicer.Remakes(Video.Like)) return [];
         var hidden = takes.ConvertAll(t => Hidden(t, t.First, t.Last));
         bool Cut(int i) => i == 0 ? hidden[0].Before > 0 : i == takes.Count ? hidden[^1].After > 0 : hidden[i - 1].After + hidden[i].Before > few;
 

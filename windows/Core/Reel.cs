@@ -60,7 +60,7 @@ public sealed class Reel
 
         var pieces = new List<Piece>(shots.Count);
         var obstacles = new List<Obstacle>();
-        double upright = 0, bytes = 0;
+        double upright = 0;
         foreach (var shot in shots)
         {
             var place = places[shot.Id];
@@ -69,7 +69,6 @@ public sealed class Reel
             if (end - start < 0.001) throw EditorException.NoVideo(shot.Title);
             var piece = new Piece(shot, source, start, end, 0);
             pieces.Add(piece);
-            bytes += source.Flow * piece.Length;
             upright += source.Upright ? piece.Length : -piece.Length;
         }
         var first = pieces[0].Source.Movie;
@@ -86,7 +85,8 @@ public sealed class Reel
         Pieces = [.. pieces.Select((p, i) => p with { At = Arrangement.Start(i) })];
         Extras = finish.Extras(shots.Count);
         Upright = upright > 0;
-        Bytes = (long)bytes;
+        var movies = pieces.Select(p => p.Source).DistinctBy(s => s.File).ToDictionary(s => s.File, s => s.Movie);
+        Bytes = Splicer.Size([.. pieces.Select(p => new Cut(p.Source.File, p.Start, p.End))], f => movies[f]);
         Obstacles = obstacles;
         HasSound = pieces.Exists(p => p.Source.HasSound) || Arrangement.Song is not null;
         Silent = [.. pieces.Where(p => p.Source.Unheard is not null && p.Shot.Loudness > 0).Select(p => (p.Shot.Title, p.Source.Unheard!))];

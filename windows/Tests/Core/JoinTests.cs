@@ -82,6 +82,25 @@ public class JoinTests(ITestOutputHelper log) : Joining(log)
         return (track, pictures.ConvertAll(p => p.ConvertAll(x => track.Codec.StartsWith('h') ? x[0] >> 1 & 63 : x[0] & 31)));
     }
 
+    /// <summary>As full of detail as real footage, and all of it moves.</summary>
+    [Fact]
+    public void KnowsHowMuchRichFootageTakes()
+    {
+        int[] losses = [18, 23, 28];
+        var files = losses.Select(l => Path.Combine(Path.GetTempPath(), $"rich-{l}.mp4")).ToList();
+        Samples.Run("ffmpeg", ["-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "mandelbrot=size=640x360:rate=30:maxiter=1000:start_scale=0.02:end_scale=0.0002:end_pts=300", "-i", Samples.Get("count30.mp4"),
+            .. losses.SelectMany((l, i) => (string[])["-map", "0:v", "-map", "1:a", "-t", "8", "-c:a", "copy", "-c:v", "libx264", "-preset", "veryfast", "-crf", $"{l}", "-g", "90", "-pix_fmt", "yuv420p", files[i]])]);
+        foreach (var file in files)
+        {
+            Cut[] cuts = [new(file, 1, 3.5), new(file, 4, 7), new(file, 0.5, 2)];
+            var output = file + ".joined.mp4";
+            Splicer.Join(cuts, output, remake: Samples.Remake);
+            Measure(cuts, output);
+            File.Delete(file);
+            File.Delete(output);
+        }
+    }
+
     [Fact]
     public void StartsAndEndsOnTheRightPicture()
     {
@@ -164,6 +183,21 @@ public class JoinTests(ITestOutputHelper log) : Joining(log)
 public abstract class Joining(ITestOutputHelper log)
 {
     protected ITestOutputHelper Log { get; } = log;
+    // The runner only prints what a test writes to its own log when that test fails.
+    private static readonly TextWriter console = Console.Out;
+
+    /// <summary>The export window says roughly how big a video will be. For that the app only has the light index of a recording.</summary>
+    protected static void Measure(IReadOnlyList<Cut> cuts, string output)
+    {
+        var movies = cuts.Select(c => c.File).Distinct().ToDictionary(f => f, f => Movie.Read(f));
+        long said = Splicer.Size(cuts, f => MediaInfo.From(movies[f])!.Movie), size = new FileInfo(output).Length;
+        var share = cuts.Sum(c => movies[c.File].Bytes / movies[c.File].Duration * (c.End - c.Start));
+        using var plan = new Plan(cuts, movies, null);
+        var again = plan.Patches().Sum(p => p.Pictures.Count);
+        console.WriteLine($"{Path.GetFileName(output)}: said {said / 1000.0:0.0} kB, is {size / 1000.0:0.0}, its share {share / 1000:0.0}, {again} again of "
+            + string.Join(", ", movies.Values.Select(m => $"{m.Video!.Stored} {m.Video.Rate:0.00} fps {m.Bytes} B {m.Duration:0.000} s, pictures {m.Video.Sizes.Sum(s => (long)s)} B")));
+        Assert.InRange(size, said / 3, said * 3);
+    }
 
     /// <summary>Three ranges out of order, cut between key pictures, and never inside a beep.</summary>
     protected static (double Start, double End)[] Ranges(string name) => name switch
@@ -272,6 +306,7 @@ public abstract class Joining(ITestOutputHelper log)
         var clock = System.Diagnostics.Stopwatch.StartNew();
         Splicer.Join(cuts, output, remake: remake);
         var took = clock.Elapsed.TotalMilliseconds;
+        if (remake is not null) Measure(cuts, output);
 
         var all = Samples.Pictures(output);
         var seen = Samples.Seen(output);
