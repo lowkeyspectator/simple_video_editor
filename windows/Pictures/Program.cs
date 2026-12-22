@@ -97,27 +97,36 @@ void Fit(Session app, int width, int height)
         Desktop.Stretch(app.Window, Desktop.Whole.Width - 60 - w, 40, w, h);
         Rest(0.6);
         using var now = Desktop.Print(app.Window);
-        if (now.Size == new System.Drawing.Size(width, height))
-        {
-            // On the empty part of the title bar, or the buttons beside it stay grey.
-            Desktop.Click(Desktop.Whole.Width - 60 - 735, 40 + 42);
-            return;
-        }
+        if (now.Size == new System.Drawing.Size(width, height)) return;
         (w, h) = (w + width - now.Width, h + height - now.Height);
     }
     throw new($"The window doesn't become {width}×{height}.");
 }
 
+/// <summary>The buttons that close and shrink a window are grey while another one is in front of it.</summary>
+bool Active(System.Drawing.Bitmap picture) =>
+    Enumerable.Range(picture.Width - 55, 37).Any(x => Enumerable.Range(18, 34).Any(y => picture.GetPixel(x, y).GetBrightness() > 0.8));
+
 void Take(Session app, string name)
 {
-    // Beside the window, so that nothing in it is lit up. The scroll bar needs a moment to leave.
-    Desktop.Point(Desktop.Whole.Width - 10, Desktop.Whole.Height / 2);
-    Rest(2.5);
-    app.Settle();
-    Desktop.Uncover();
-    using var picture = Desktop.Print(app.Window);
-    picture.Save(Path.Combine(Out, $"{name}.png"), System.Drawing.Imaging.ImageFormat.Png);
-    Console.WriteLine($"        {name}: {picture.Width}×{picture.Height}");
+    for (var tries = 0; tries < 6; tries++)
+    {
+        // Beside the window, so that nothing in it is lit up. The scroll bar needs a moment to leave.
+        Desktop.Point(Desktop.Whole.Width - 10, Desktop.Whole.Height / 2);
+        Rest(2.5);
+        app.Settle();
+        Desktop.Uncover();
+        using var picture = Desktop.Print(app.Window);
+        if (Active(picture))
+        {
+            picture.Save(Path.Combine(Out, $"{name}.png"), System.Drawing.Imaging.ImageFormat.Png);
+            Console.WriteLine($"        {name}: {picture.Width}×{picture.Height}");
+            return;
+        }
+        Console.WriteLine($"        {name}: another window was in front");
+        Desktop.Click(Desktop.Whole.Width - 60 - 735, 40 + 42);        // the empty part of the title bar
+    }
+    throw new($"The app's window doesn't stay in front for {name}.");
 }
 
 void Go(Session app, double seconds) => ((RangeValuePattern)app.Get("Position in video", ControlType.Slider).GetCurrentPattern(RangeValuePattern.Pattern)).SetValue(seconds);
