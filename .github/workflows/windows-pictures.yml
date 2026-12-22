@@ -1,8 +1,10 @@
 name: Windows pictures
 # Takes the pictures for the Microsoft Store. windows/Pictures/README.md says how to use it.
+# Runs only when a push changes something that the pictures come from. The app in them is a published release.
 on:
   push:
     branches: [windows-store-pictures]
+    paths: [windows/Pictures/**, windows/Store/**, windows/App/Tour/*.cs, windows/Directory.*, .github/workflows/windows-pictures.yml, '!**.md']
 permissions:
   contents: read
 concurrency: { group: windows-pictures, cancel-in-progress: true }
