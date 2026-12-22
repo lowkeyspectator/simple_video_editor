@@ -20,6 +20,12 @@ internal static class SoundtrackTests
         await Check.Run("Stand-in for a sound device: sound is played exactly as it is mixed", PlaysTheMix);
         await Check.Run("Stand-in for a sound device: several clips at several speeds", () => PlaysClips(1.5, 1));
         await Check.Run("Stand-in for a sound device: sped up and slowed down again", () => PlaysClips(0.5, 7.6));
+        await Check.Run("Stand-in for a sound device: crossfades under music", () => PlaysArrangement(Fade.Crossfade, "song.mp3", 0, 1));
+        await Check.Run("Stand-in for a sound device: fades through black under music, twice as fast", () => PlaysArrangement(Fade.Black, "song.m4a", 1.3, 2));
+        await Check.Run("Stand-in for a sound device: crossfades under music, half as fast", () => PlaysArrangement(Fade.Crossfade, "song.flac", 4.1, 0.5));
+        await Check.Run("Stand-in for a sound device: jumps into the middle of fades", JumpsIntoFades);
+        await Check.Run("Stand-in for a sound device: another speed in the middle of a fade", ChangesSpeed);
+        await Check.Run("Stand-in for a sound device: music that is gone or breaks off", PlaysWithoutTheSong);
         await Check.Run("Stand-in for a sound device: one that is too fast", () => Follows(1.004));
         await Check.Run("Stand-in for a sound device: one that is too slow", () => Follows(0.996));
         await Check.Run("Stand-in for a sound device: pausing and playing on, again and again", Pauses);
@@ -44,12 +50,12 @@ internal static class SoundtrackTests
     private static Soundtrack Track(params FakeSpeaker?[] speakers)
     {
         var next = 0;
-        return new(() => next < speakers.Length ? speakers[next++] : null, Listen);
+        return new(() => next < speakers.Length ? speakers[next++] : null, Listen, Sing);
     }
 
     /// <summary>The app's own code that talks to Windows, but the objects that answer it are made up.</summary>
     private static unsafe Soundtrack On(FakeWindows windows) =>
-        new(() => Speaker.Open(new Com<IMMDeviceEnumerator>((IMMDeviceEnumerator*)windows.Hand(windows, typeof(IDevices).GUID))), Listen);
+        new(() => Speaker.Open(new Com<IMMDeviceEnumerator>((IMMDeviceEnumerator*)windows.Hand(windows, typeof(IDevices).GUID))), Listen, Sing);
 
     // MARK: Recordings
 
@@ -62,6 +68,13 @@ internal static class SoundtrackTests
         "broken" => new Made(t => t < 0.5 ? (float)(t / 100) : throw new IOException("The disk is broken.")),
         "slow" => new Made(t => { if (t is >= 1 and < 1.00001) Thread.Sleep(1700); return (float)(t / 100); }),
         _ => new SoundReader(video.Playable, video.SoundLead),
+    };
+
+    private static ISoundSource Sing(string file) => file switch
+    {
+        "gone" => throw new FileNotFoundException("Nobody knows where it is.", file),
+        "broken" => new Made(t => t < 0.5 ? 0.1f : throw new IOException("The disk is broken.")),
+        _ => Songs.Open(file),
     };
 
     private static MediaInfo Recording(string name) => new() { File = name, Frames = new(30, 90), Duration = 90, Width = 2, Height = 2, HasSound = true };
@@ -155,6 +168,118 @@ internal static class SoundtrackTests
         }
         Check.Note($"beeps are off by {string.Join(" ", heard.Zip(wanted).Select(p => $"{(p.First.At - p.Second.At) * 1000:0.0}"))} ms; pitch {string.Join(" ", heard.Select(h => $"{h.Pitch:0}"))}");
         watch.Judge(0.003);
+    }
+
+    // MARK: Music and fades
+
+    private static (MediaInfo Film, Arrangement All) Arrange(Fade fade, string song)
+    {
+        var film = Films.Open(Films.At("x264.mp4"));
+        return (film, new(SongTests.Clips(film.File), fade, new(Path.Combine(Films.At("songs"), song), "Tune", 0.5)));
+    }
+
+    /// <summary>What came out of the device is what is mixed in one go, with readers of its own.</summary>
+    /// <param name="frames">How many of them to compare.</param>
+    private static void Same(FakeSpeaker.Run run, Arrangement all, MediaInfo film, double from, double rate, int frames)
+    {
+        var mixed = new List<float>();
+        foreach (var block in Mixdown.Render(all, f => f == film.File ? Listen(film) : Sing(f), from, rate)) { mixed.AddRange(block.Span); if (mixed.Count >= frames * 2) break; }
+        var wrong = Enumerable.Range(0, Math.Min(mixed.Count, frames * 2)).Where(i => Math.Abs(mixed[i] - run.Sound[i]) > 0.002).ToList();
+        Check.That(mixed.Count >= frames * 2 && wrong.Count == 0, $"from {from:0.00}: {wrong.Count} samples of {frames * 2} are wrong, the first after {wrong.FirstOrDefault() / 96000.0:0.000} s");
+    }
+
+    private static void PlaysArrangement(Fade fade, string song, double from, double rate)
+    {
+        var (film, all) = Arrange(fade, song);
+        var speaker = new FakeSpeaker();
+        using var track = Track(speaker);
+        track.Play(all, _ => film, from, rate);
+        var watch = new Watch(track, speaker, time => from + time * rate);
+        watch.For((all.Duration - from) / rate + 0.4);
+        Check.Near(track.At(Stopwatch.GetTimestamp()), all.Duration, 0, "the end");
+        track.Stop();
+        Until(() => speaker.Runs[^1].Ended, "it goes on after Stop");
+        var run = speaker.Runs[^1];
+        Check.Near(run.Taken / 48000.0, (all.Duration - from) / rate, 0.0001, "length");
+        speaker.Smooth(1);
+        Same(run, all, film, from, rate, run.Taken);
+        SongTests.Judge(run.Sound, all, film, from, rate);
+        watch.Judge(0.003);
+    }
+
+    private static void JumpsIntoFades()
+    {
+        foreach (var song in new[] { "song.mp3", "song.m4a" })
+        {
+            var (film, all) = Arrange(Fade.Crossfade, song);
+            var speaker = new FakeSpeaker();
+            using var track = Track(speaker);
+            var delays = new List<double>();
+            // In the first fade, in the second one, back into the first, where the song begins again, and while it fades out.
+            foreach (var from in new[] { 2.2, 4.2, 2.05, 4.9, 7.1 })
+            {
+                var asked = Stopwatch.GetTimestamp();
+                track.Play(all, _ => film, from, 1);
+                var watch = new Watch(track, speaker, time => from + time);
+                watch.For(0.7);
+                track.Stop();
+                Until(() => speaker.Runs.Length > 0 && speaker.Runs[^1].Ended, "it goes on after Stop");
+                var run = speaker.Runs[^1];
+                delays.Add(Seconds(run.Began - asked) - speaker.Delay);
+                // Stopping in the middle, the very end dies away.
+                Same(run, all, film, from, 1, run.Taken - 960);
+                Check.That(run.Taken > 48000 * 0.35, $"from {from}: only {run.Taken / 48000.0:0.00} s were played");
+                Check.That(watch.Back == 0, "the clock goes back");
+            }
+            speaker.Smooth(delays.Count);
+            Check.Note($"{song}: from Play to the first sound {string.Join(", ", delays.Select(d => $"{d * 1000:0}"))} ms, without the device's own delay");
+            Check.That(delays.Max() < 0.6 && delays.Order().ElementAt(2) < 0.2, "that takes too long");
+        }
+    }
+
+    /// <summary>The player starts anew from where its clock is.</summary>
+    private static void ChangesSpeed()
+    {
+        var (film, all) = Arrange(Fade.Crossfade, "song.mp3");
+        var speaker = new FakeSpeaker();
+        using var track = Track(speaker);
+        double from = 1.6, rate = 1;
+        track.Play(all, _ => film, from, rate);
+        foreach (var next in new[] { 2, 0.5, 1 })
+        {
+            var (start, speed) = (from, rate);
+            var watch = new Watch(track, speaker, time => start + time * speed);
+            watch.For(0.6);
+            Check.That(watch.Back == 0, "the clock goes back");
+            (from, rate) = (track.At(Stopwatch.GetTimestamp()), next);
+            Check.That(from > start + 0.3 * speed, $"the clock is only at {from:0.00}");
+            var before = speaker.Runs.Length;
+            track.Play(all, _ => film, from, rate);
+            Until(() => speaker.Runs.Length > before && speaker.Runs[before - 1].Ended, "nothing is heard at the new speed");
+            var run = speaker.Runs[before - 1];
+            Same(run, all, film, start, speed, run.Taken - 960);
+        }
+        track.Stop();
+    }
+
+    private static void PlaysWithoutTheSong()
+    {
+        foreach (var song in new[] { "gone", "broken" })
+        {
+            var speaker = new FakeSpeaker();
+            using var track = Track(speaker);
+            track.Play(new Arrangement([new("ruler", 0, 90)], Fade.None, new(song, "Tune", 1)), Recording, 0, 1);
+            var watch = new Watch(track, speaker, time => time);
+            watch.For(1.5);
+            track.Stop();
+            Until(() => speaker.Runs[^1].Ended, "it goes on after Stop");
+            var run = speaker.Runs[^1];
+            // Every sample of the clip tells its own time.
+            Check.Near(run.Sound[2 * 12000] * 100, song == "broken" ? 10.25 : 0.25, 0.001, $"{song}: after a quarter of a second");
+            Check.Near(run.Sound[2 * 48000] * 100, 1, 0.001, $"{song}: after a second");
+            speaker.Smooth(1);
+            Check.That(watch.Back == 0, "the clock goes back");
+        }
     }
 
     private static void Follows(double speed)
@@ -282,7 +407,7 @@ internal static class SoundtrackTests
     {
         var film = Films.Open(Films.At("silent.mp4"));
         var asked = 0;
-        using (var track = new Soundtrack(() => { asked++; return null; }, Listen))
+        using (var track = new Soundtrack(() => { asked++; return null; }, Listen, Sing))
         {
             track.Play([new(film.File, 0, film.Duration)], _ => film, 1, 2);
             Even("without sound", track, 1, 2, 0.001);
@@ -297,7 +422,7 @@ internal static class SoundtrackTests
         // One is plugged in after a while.
         var speaker = new FakeSpeaker();
         asked = 0;
-        using (var track = new Soundtrack(() => ++asked < 5 ? null : speaker, Listen))
+        using (var track = new Soundtrack(() => ++asked < 5 ? null : speaker, Listen, Sing))
         {
             track.Play([new("ruler", 0, 90)], Recording, 0, 1);
             Even("until there is a sound device", track, 0, 1, 0.05);
@@ -434,7 +559,7 @@ internal static class SoundtrackTests
         {
             var speaker = new FakeSpeaker();
             var used = false;
-            var track = new Soundtrack(() => { used = true; return speaker; }, Listen);
+            var track = new Soundtrack(() => { used = true; return speaker; }, Listen, Sing);
             // Before anything was played, and then in the middle of it.
             if (i > 0) track.Play([new("hum", 0, 90)], Recording, 3, 1);
             Thread.Sleep(40 * i);
@@ -451,21 +576,27 @@ internal static class SoundtrackTests
 
     private static void LetsGo()
     {
-        var file = Path.Combine(Path.GetTempPath(), $"sve-{Guid.NewGuid():N}.mp4");
-        File.Copy(Films.At("x264.mp4"), file);
+        Frees("x264.mp4", file => new([new(file, 0, 5)]));
+        foreach (var name in new[] { "song.mp3", "song.m4a", "song.wav" }) Frees(Path.Combine("songs", name), file => new([new("hum", 0, 5)], Fade.None, new(file, "Tune", 1)));
+    }
+
+    private static void Frees(string name, Func<string, Arrangement> arrange)
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"sve-{Guid.NewGuid():N}{Path.GetExtension(name)}");
+        File.Copy(Films.At(name), file);
         try
         {
-            var film = Films.Open(file);
+            var all = arrange(file);
+            var film = all.Song is null ? Films.Open(file) : Recording("hum");
             using var track = Track(new FakeSpeaker());
-            Part[] parts = [new(film.File, 0, film.Duration)];
-            track.Play(parts, _ => film, 0, 1);
+            track.Play(all, _ => film, 0, 1);
             Thread.Sleep(300);
             Check.That(!Free(file), "the file isn't open while it plays, so this tells nothing");
             track.Close();
             var began = Stopwatch.GetTimestamp();
             Until(() => Free(file), "the file stays open after Close");
-            Check.Note($"free {Seconds(Stopwatch.GetTimestamp() - began) * 1000:0} ms after Close");
-            track.Play(parts, _ => film, 0, 1);
+            Check.Note($"{name} is free {Seconds(Stopwatch.GetTimestamp() - began) * 1000:0} ms after Close");
+            track.Play(all, _ => film, 0, 1);
             Thread.Sleep(300);
             track.Stop();
             Until(() => Free(file), "the file stays open after Stop", 5);
@@ -743,6 +874,8 @@ internal static class SoundtrackTests
         private double before = double.NaN;
         private long asked;
         private double back;
+        /// <summary>How far the clock ever went back.</summary>
+        public double Back => back;
         public double Slowest { get; private set; } = 1;
         public double Fastest { get; private set; } = 1;
 
