@@ -21,12 +21,15 @@ internal readonly record struct Kind(Guid Codec, bool Deep, int Width, int Heigh
 /// <param name="make">The same chip once more, but with nobody to ask. The check has it to itself, so it never holds up a player.</param>
 internal sealed class Judge(Func<Gpu> make)
 {
-    /// <summary>
-    /// How long anybody waits for an answer. A small PC can need several seconds to decode a few large pictures itself. But
-    /// if it takes much longer, something hangs.
-    /// </summary>
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(25);
     private static readonly Dictionary<string, Judge> all = [];
+
+    /// <summary>
+    /// How long to wait for an answer. A small PC can need several seconds to decode a few large pictures itself. But if it
+    /// takes much longer, something hangs. Tests have less patience.
+    /// </summary>
+    public TimeSpan Patience { get; init; } = TimeSpan.FromSeconds(25);
+    /// <summary>What to call the chip.</summary>
+    public string Chip { get; init; } = "a test";
 
     /// <summary>Everybody who uses the same chip with the same driver shares one of these.</summary>
     /// <param name="chip">The names of both.</param>
@@ -34,7 +37,7 @@ internal sealed class Judge(Func<Gpu> make)
     {
         lock (all)
         {
-            if (!all.TryGetValue(chip, out var judge)) all[chip] = judge = new(() => new Gpu { Judge = null });
+            if (!all.TryGetValue(chip, out var judge)) all[chip] = judge = new(() => new Gpu { Judge = null }) { Chip = chip };
             return judge;
         }
     }
@@ -43,6 +46,8 @@ internal sealed class Judge(Func<Gpu> make)
     // chip only refuses one, it may simply be too large.
     private readonly Dictionary<Kind, Task> asked = [];
     private readonly HashSet<Kind> wrong = [];
+    // What somebody has waited for in vain.
+    private readonly HashSet<Kind> late = [];
     private volatile bool blind;
 
     /// <summary>Whether the chip may draw, as far as anybody knows. Tests can say so.</summary>
@@ -68,8 +73,17 @@ internal sealed class Judge(Func<Gpu> make)
         }
     }
 
-    /// <summary>Waits until that is known.</summary>
-    public bool Sure(MediaInfo video, Kind kind) => Ask(video, kind).Wait(Patience) && Trusts(kind);
+    /// <summary>Waits until that is known. If it takes too long, nobody else has to wait, and the answer is no until there is one.</summary>
+    public bool Sure(MediaInfo video, Kind kind)
+    {
+        var work = Ask(video, kind);
+        bool enough;
+        lock (asked) enough = late.Contains(kind);
+        if (work.Wait(enough ? TimeSpan.Zero : Patience)) return Trusts(kind);
+        lock (asked) enough = !late.Add(kind);
+        if (!enough) Engine.Notice(new EditorException($"The graphics chip ({Chip}) couldn't show within {Patience.TotalSeconds:0} s that it {(kind == default ? "draws pictures right" : $"gets {kind} right at {kind.Width} × {kind.Height}. Until it does, the processor decodes such videos for exports and small pictures")}."));
+        return false;
+    }
 
     /// <summary>On a thread of its own. If this can't tell, the chip goes on.</summary>
     private void Find(MediaInfo video, Kind kind)
