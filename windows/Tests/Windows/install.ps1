@@ -73,7 +73,8 @@ if ($Part -eq 'use') {
     Save-Picture 'open-with'
 
     "`nUpdating in the middle of playing"
-    # In the same go as "Open with", because this PowerShell then still has the app's file open. Setup must leave it alone.
+    # Soon after the app started, because the program that runs all this for GitHub still looks into the app's files then.
+    # Setup must leave it alone.
     $running = App
     $again = Start-Process $setup.FullName '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=again.log' -Wait -PassThru
     Check "installing again works (code $($again.ExitCode))" ($again.ExitCode -eq 0 -and (Test-Path $exe))
@@ -86,13 +87,14 @@ if ($Part -eq 'use') {
     Start-Sleep 2
     [Desk]::NtSuspendProcess($running.Handle) | Out-Null
     Invoke-Click (Open-Setup) 'Install' -Once | Out-Null
-    $question = Wait-For { [Desk]::Windows() | Where-Object { $_.Program -like '*-setup*' -and (Find-Part $_ 'Retry') } | Select-Object -First 1 } 25
+    $question = Wait-For { [Desk]::Windows() | Where-Object { $_.Program -like '*-setup*' -and $_.Kind -ne 'TWizardForm' } | Select-Object -First 1 } 25
     Check 'the installer says that it is still open' $question
+    $button = 'Try again', 'Retry' | Where-Object { $question -and (Find-Part $question $_) }
     if ($question) { Save-Picture 'still-open' $question } else { Save-Picture 'failed'; [Desk]::Windows() | ForEach-Object { "        $_" } }
     [Desk]::NtResumeProcess($running.Handle) | Out-Null
-    if ($question) { Invoke-Click $question 'Retry' | Out-Null }
+    if ($button) { Invoke-Click $question $button | Out-Null }
     Check 'and goes on once it has closed' (Wait-For { $running.HasExited -and (App) } 60)
-    (App).CloseMainWindow() | Out-Null
+    (App)?.CloseMainWindow() | Out-Null
     Check 'the new one closes too' (Wait-For { !(Get-Process simple_video_editor -ErrorAction Ignore) } 15)
 }
 

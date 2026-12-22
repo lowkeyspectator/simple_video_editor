@@ -22,8 +22,8 @@ DefaultDirName={autopf}\{#Name}
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 DisableFinishedPage=yes
-; Setup closes the app itself, see CloseApp. Otherwise it would leave that to Windows' Restart Manager, which closes every
-; program that has one of the files open. That brought down the whole machine that tries this installer.
+; Setup closes the app itself, see CloseApp. Windows' Restart Manager would also close every other program that just looks
+; into one of the app's files. On GitHub's machines that was the program that runs the tests.
 CloseApplications=no
 ArchitecturesAllowed=x64compatible or arm64
 ArchitecturesInstallIn64BitMode=x64compatible or arm64
@@ -70,6 +70,7 @@ Type: filesandordirs; Name: "{localappdata}\{#Name}\Cache"
 
 [Messages]
 SetupWindowTitle=%1
+SetupAppTitle={#Name}
 WizardReady={#Name}
 ReadyLabel1=Watch your videos, press one button to keep the best moments, and share them.
 ReadyLabel2b=Click Install to add it to the Start menu and open it. You don't need to be an administrator, and you can remove it at any time in Windows Settings, under Apps.%n%nIt is free and open source. It contains parts by Microsoft and others. By installing it you accept their terms, which come with it in the file Licenses.txt.
@@ -113,8 +114,9 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
+  { Windows names the buttons, "Try again" or "Retry", so the text doesn't }
   while not CloseApp do
-    if SuppressibleMsgBox('{#Name} is still open. If it is exporting, let it finish or stop it. Then click Retry.', mbInformation, MB_RETRYCANCEL, IDCANCEL) = IDCANCEL then
+    if SuppressibleMsgBox('{#Name} is still open. If it is exporting, let it finish or stop it, and then try again.', mbInformation, MB_RETRYCANCEL, IDCANCEL) = IDCANCEL then
     begin
       Result := '{#Name} is still open, so nothing was changed.';
       Exit;
