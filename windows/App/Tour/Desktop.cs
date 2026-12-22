@@ -1,0 +1,168 @@
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+using Microsoft.Win32;
+
+namespace SimpleVideoEditor.Tour;
+
+/// <summary>The screen, the mouse, the keyboard and the settings of this Windows. Only meant for throwaway test machines.</summary>
+internal static unsafe partial class Desktop
+{
+    // MARK: Screen
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct Mode
+    {
+        public fixed char Device[32];
+        public ushort Spec, Driver, Size, Extra;
+        public uint Fields;
+        public int X, Y;
+        public uint Orientation, FixedOutput;
+        public short Color, Duplex, YResolution, TTOption, Collate;
+        public fixed char Form[32];
+        public ushort LogPixels;
+        public uint Bits, Width, Height, Flags, Frequency, M1, M2, M3, M4, M5, M6, M7, M8;
+    }
+
+    [DllImport("user32", CharSet = CharSet.Unicode)] private static extern bool EnumDisplaySettingsW(string? device, int index, Mode* mode);
+    [DllImport("user32", CharSet = CharSet.Unicode)] private static extern int ChangeDisplaySettingsW(Mode* mode, uint flags);
+    [DllImport("user32")] private static extern nint SetProcessDpiAwarenessContext(nint context);
+    [DllImport("user32")] private static extern int GetSystemMetrics(int what);
+
+    public static Rectangle Whole => new(0, 0, GetSystemMetrics(0), GetSystemMetrics(1));
+
+    /// <summary>The biggest picture this machine offers, up to an ordinary laptop's.</summary>
+    public static string Enlarge()
+    {
+        SetProcessDpiAwarenessContext(-4);
+        Mode best = default;
+        for (var i = 0; ; i++)
+        {
+            var mode = new Mode { Size = (ushort)sizeof(Mode) };
+            if (!EnumDisplaySettingsW(null, i, &mode)) break;
+            if (mode.Bits == 32 && mode.Width <= 1920 && mode.Height <= 1200 && (long)mode.Width * mode.Height > (long)best.Width * best.Height) best = mode;
+        }
+        if (best.Width > 0) ChangeDisplaySettingsW(&best, 0);
+        Thread.Sleep(1500);
+        return $"{Whole.Width}×{Whole.Height}";
+    }
+
+    public static Bitmap Capture(Rectangle area)
+    {
+        var picture = new Bitmap(area.Width, area.Height, PixelFormat.Format24bppRgb);
+        using var g = Graphics.FromImage(picture);
+        g.CopyFromScreen(area.Location, default, area.Size);
+        return picture;
+    }
+
+    // MARK: Mouse and keyboard
+
+    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    private struct Input
+    {
+        [FieldOffset(0)] public uint Type;
+        [FieldOffset(8)] public int X;
+        [FieldOffset(12)] public int Y;
+        [FieldOffset(16)] public int Data;
+        [FieldOffset(20)] public uint Flags;
+        [FieldOffset(8)] public ushort Key;
+        [FieldOffset(10)] public ushort Scan;
+        [FieldOffset(12)] public uint KeyFlags;
+    }
+
+    [DllImport("user32")] private static extern uint SendInput(uint count, Input* inputs, int size);
+    [DllImport("user32")] private static extern uint MapVirtualKeyW(uint code, uint kind);
+
+    private static void Send(params Input[] inputs) { fixed (Input* p = inputs) SendInput((uint)inputs.Length, p, sizeof(Input)); }
+
+    private static Input At(double x, double y, uint flags, int data = 0) =>
+        new() { X = (int)Math.Round(x * 65535 / (Whole.Width - 1)), Y = (int)Math.Round(y * 65535 / (Whole.Height - 1)), Flags = flags | 0x8000 | 0x1, Data = data };
+
+    public static void Point(double x, double y) { Send(At(x, y, 0)); Thread.Sleep(30); }
+    public static void Press(double x, double y, bool right = false) => Send(At(x, y, right ? 0x8u : 0x2u));
+    public static void Release(double x, double y, bool right = false) => Send(At(x, y, right ? 0x10u : 0x4u));
+
+    public static void Click(double x, double y, bool right = false)
+    {
+        Point(x, y);
+        Press(x, y, right);
+        Thread.Sleep(40);
+        Release(x, y, right);
+    }
+
+    public static void Drag(double x, double y, double toX, double toY, int steps = 12)
+    {
+        Point(x, y);
+        Press(x, y);
+        for (var i = 1; i <= steps; i++) { Send(At(x + (toX - x) * i / steps, y + (toY - y) * i / steps, 0)); Thread.Sleep(16); }
+        Thread.Sleep(60);
+        Release(toX, toY);
+    }
+
+    public static void Wheel(double x, double y, int notches) { Point(x, y); Send(At(x, y, 0x800, notches * 120)); }
+
+    /// <summary>Presses keys together, such as 0x11 (Ctrl) and 'Z'.</summary>
+    public static void Keys(params ushort[] keys)
+    {
+        // Arrows, Delete, Home and the like share their scan codes with the number pad.
+        static uint Extended(ushort k) => k is >= 0x21 and <= 0x28 or 0x2D or 0x2E ? 1u : 0;
+        Input Key(ushort k, bool up) => new() { Type = 1, Key = k, Scan = (ushort)MapVirtualKeyW(k, 0), KeyFlags = Extended(k) | (up ? 2u : 0) };
+        foreach (var k in keys) { Send(Key(k, false)); Thread.Sleep(15); }
+        foreach (var k in keys.Reverse()) { Send(Key(k, true)); Thread.Sleep(15); }
+    }
+
+    public static void Type(string text)
+    {
+        foreach (var c in text) { Send(new Input { Type = 1, Scan = c, KeyFlags = 4 }, new Input { Type = 1, Scan = c, KeyFlags = 6 }); Thread.Sleep(15); }
+    }
+
+    // MARK: Settings
+
+    [DllImport("user32", CharSet = CharSet.Unicode)] private static extern nint SendMessageTimeoutW(nint window, uint message, nint w, string l, uint flags, uint time, out nint result);
+    [DllImport("user32", CharSet = CharSet.Unicode)] private static extern bool SystemParametersInfoW(uint action, uint size, Contrast* data, uint how);
+    [StructLayout(LayoutKind.Sequential)] private struct Contrast { public uint Size, Flags; public char* Scheme; }
+
+    private static void Tell(string what) => SendMessageTimeoutW(0xffff, 0x1A, 0, what, 2, 3000, out _);
+
+    public static void Dark(bool on)
+    {
+        using var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+        foreach (var name in (string[])["AppsUseLightTheme", "SystemUsesLightTheme"]) key.SetValue(name, on ? 0 : 1, RegistryValueKind.DWord);
+        Tell("ImmersiveColorSet");
+        Thread.Sleep(900);
+    }
+
+    public static void HighContrast(bool on)
+    {
+        fixed (char* scheme = "High Contrast Black")
+        {
+            var contrast = new Contrast { Size = (uint)sizeof(Contrast), Flags = on ? 1u : 0, Scheme = scheme };
+            SystemParametersInfoW(0x43, contrast.Size, &contrast, 3);
+        }
+        Thread.Sleep(3500);
+    }
+
+    /// <summary>Text size in Settings, as a percentage. Read by apps when they start.</summary>
+    public static void TextSize(int percent)
+    {
+        using var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Accessibility");
+        key.SetValue("TextScaleFactor", percent, RegistryValueKind.DWord);
+        Tell("Accessibility");
+        Thread.Sleep(600);
+    }
+
+    // MARK: Windows
+
+    [DllImport("user32")] public static extern bool MoveWindow(nint window, int x, int y, int width, int height, bool repaint);
+    [DllImport("user32")] public static extern bool SetForegroundWindow(nint window);
+    [DllImport("user32")] private static extern int GetWindowRect(nint window, int* rect);
+    [DllImport("dwmapi")] private static extern int DwmGetWindowAttribute(nint window, int what, int* rect, int size);
+
+    /// <summary>What can be seen of a window, without its invisible edges.</summary>
+    public static Rectangle Bounds(nint window)
+    {
+        var r = stackalloc int[4];
+        if (DwmGetWindowAttribute(window, 9, r, 16) != 0) GetWindowRect(window, r);
+        return Rectangle.Intersect(Rectangle.FromLTRB(r[0], r[1], r[2], r[3]), Whole);
+    }
+}

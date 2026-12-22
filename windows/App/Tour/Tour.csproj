@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- WPF is only here for its accessibility client, which finds the app's buttons the way Narrator does. -->
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>SimpleVideoEditor.Tour</RootNamespace>
+    <AssemblyName>tour</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="System.Windows.Automation" />
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
+</Project>
