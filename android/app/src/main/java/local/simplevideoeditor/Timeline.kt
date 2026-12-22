@@ -113,6 +113,14 @@ private class Lens(first: Span) {
     }
 }
 
+/**
+ * Which frames of a video of this [length] are in [view], when there is one every [step] seconds. The view can swing a
+ * little past both ends, and a video that was just closed has no length at all.
+ */
+internal fun frames(view: Span, length: Double, step: Double): IntRange =
+    if (length <= 0 || step <= 0) IntRange.EMPTY
+    else max(0, floor(view.start / step).toInt()) until min(ceil(view.end / step), ceil(length / step - 1e-6)).toInt()
+
 /** Where a moment on the timeline comes from. */
 private class Spot(val uri: Uri, val seconds: Double)
 
@@ -151,10 +159,10 @@ fun FilmStrip(editor: Editor, height: Dp, modifier: Modifier = Modifier, touchin
         if (width <= 0 || deck.duration <= 0) return@LaunchedEffect
         snapshotFlow {
             val step = step()
-            Triple(step, floor(lens.now.start / step).toInt(), min(ceil(lens.now.end / step), ceil(deck.duration / step - 1e-6)).toInt())
-        }.collectLatest { (step, from, to) ->
+            step to frames(lens.now, deck.duration, step)
+        }.collectLatest { (step, places) ->
             coroutineScope {
-                for (i in from until to) {
+                for (i in places) {
                     val t = i * step
                     val key = (t * 1000).toLong()
                     if (key in loaded) continue
@@ -208,7 +216,7 @@ fun FilmStrip(editor: Editor, height: Dp, modifier: Modifier = Modifier, touchin
             clipPath(outline) {
                 drawRect(dark, Offset(left, top), Size(right - left, tall))
                 val step = step()
-                for (i in floor(lens.now.start / step).toInt() until min(ceil(lens.now.end / step), ceil(deck.duration / step - 1e-6)).toInt()) {
+                for (i in frames(lens.now, deck.duration, step)) {
                     val a = x(i * step)
                     val b = x((i + 1) * step)
                     val place = Rect(a, top, b + 0.5f, top + tall)
