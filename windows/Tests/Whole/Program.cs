@@ -254,6 +254,7 @@ Part("watch", () =>
             app.Keys(HomeKey);
             Rest(1);
             Desktop.Keys(Space);
+            Desktop.Point(Desktop.Whole.Width / 2, Desktop.Whole.Height / 2);      // the controls stay while the pointer is on them
             Rest(0.3);
             var with = Load(2);
             Rest(2.5);
