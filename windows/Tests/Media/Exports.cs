@@ -71,9 +71,11 @@ internal static class Exports
             var watch = Stopwatch.StartNew();
             await engine.ExportAsync(await Plan(engine, [.. clips], tidy: false), ExportSettings.Original, file);
             double length = Movie.Read(file).Duration, wanted = clips.Sum(c => c.End - c.Start);
-            Check.Note($"{clips.Count} clips, {length:0.000} s instead of {wanted:0.000}, in {watch.Elapsed.TotalSeconds:0.0} s");
+            var took = watch.Elapsed.TotalSeconds;
+            var seen = new Seen(file);
+            var shown = seen.Lasting(length).Select(p => p.Number).ToList();
+            Check.Note($"{clips.Count} clips, {length:0.000} s instead of {wanted:0.000}, in {took:0.0} s, {shown.Count} pictures ({seen.Pictures.Count - shown.Count} hidden)");
             Check.Near(length, numbers.Count / 30.0, 0.001, "length");
-            var shown = new Seen(file).Pictures.Select(p => p.Number).ToList();
             Check.That(shown.SequenceEqual(numbers), $"it shows {Facts.Ranges(shown)} instead of {Facts.Ranges(numbers)}");
             File.Delete(file);
 
@@ -224,8 +226,7 @@ internal static class Exports
             foreach (var (p, time) in reel.Pictures((count, seconds))) expected.Add((expected.Count * (double)seconds / count, Films.NumberAt(p.Source, p.Source.Frames.Index(time))));
             Check.That((seen.Width, seen.Height) == reel.Size(settings), $"it is {seen.Width}x{seen.Height} instead of {reel.Size(settings)}, and its index says {movie.Video!.Stored}");
         }
-        // Joining can leave a few pictures in the file that are gone in a blink, or only begin when it is over.
-        var shown = seen.Pictures.Where((p, i) => (i + 1 == seen.Pictures.Count ? movie.Duration : seen.Pictures[i + 1].Time) - p.Time > 0.0005).ToList();
+        var shown = seen.Lasting(movie.Duration);
         Check.Note($"{reel.Duration:0.00} s in {took:0.00} s, {shown.Count} pictures ({seen.Pictures.Count - shown.Count} hidden), {new FileInfo(file).Length / 1000} kB, {movie.Video!.Codec}, beeps {string.Join(" ", seen.Beeps.Select(b => $"{b.At:0.000}/{b.Pitch:0}Hz/{b.Level:0.00}"))}");
         Check.That(Boxes.IndexFirst(file), "the index isn't in front");
         // Pictures with ten bits per colour can't be made again everywhere.
