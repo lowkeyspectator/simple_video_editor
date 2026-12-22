@@ -1048,9 +1048,9 @@ enum Joiner {
             }
         }
         let wide = most > 4_000_000_000
-        var sizes: (video: [Int], audio: [Int]) = ([], []), offsets: [Int64] = []
+        var sizes: (video: [Int], audio: [Int]) = ([], []), offsets: [Int64] = [], kinds: [Int] = []       // of the key pictures, HEVC only
         let type = box("ftyp", Data("mp42".utf8) + number(1) + Data("isommp42".utf8))
-        let space = index(picture, sound, decode, chunks, ([Int](repeating: 0, count: total), [Int](repeating: 0, count: sound.count)), [Int64](repeating: 0, count: chunks.count), wide)
+        let space = index(picture, sound, decode, chunks, ([Int](repeating: 0, count: total), [Int](repeating: 0, count: sound.count)), [Int64](repeating: 0, count: chunks.count), [], wide)
 
         guard FileManager.default.createFile(atPath: url.path, contents: nil) else { throw Failure("The video couldn't be saved there.") }
         let file = try FileHandle(forWritingTo: url)
@@ -1078,6 +1078,7 @@ enum Joiner {
                         d = try files.read(f.source, p)
                         d = try prepared(d, look, from: look.prefix, to: look.prefix, picture.variants[look.sets], key: key, sets: picture.inBand, first: first)
                     }
+                    if key, look.hevc { kinds.append(try units(d, prefix: look.prefix).map { Int(d[$0.lowerBound] >> 1 & 63) }.first { $0 < 32 } ?? 0) }
                     sizes.video.append(d.count)
                     try put(d)
                     step += 1
@@ -1088,7 +1089,7 @@ enum Joiner {
         }
         try file.write(contentsOf: waiting)
         guard wide || at < 1 << 32 else { throw Failure("The finished video is larger than expected. Please try again.") }
-        let body = at - Int64(type.count + space.count) - 16, done = index(picture, sound, decode, chunks, sizes, offsets, wide)
+        let body = at - Int64(type.count + space.count) - 16, done = index(picture, sound, decode, chunks, sizes, offsets, kinds, wide)
         guard done.count == space.count else { throw Failure("The finished video didn't pass its check, so nothing was saved. Please try again.") }
         // A small body has the usual short header, after an empty box that fills the room for a long one.
         let head = body + 8 < 1 << 32 ? box("free") + number(Int(body + 8)) + Data("mdat".utf8) : number(1) + Data("mdat".utf8) + number(Int(body + 16), 8)
@@ -1138,7 +1139,7 @@ enum Joiner {
     }
 
     private static func index(_ p: Picture, _ s: Sound, _ decode: [Int64], _ chunks: [(video: Bool, count: Int)],
-                              _ sizes: (video: [Int], audio: [Int]), _ offsets: [Int64], _ wide: Bool) -> Data {
+                              _ sizes: (video: [Int], audio: [Int]), _ offsets: [Int64], _ kinds: [Int], _ wide: Bool) -> Data {
         let now = Int(Date().timeIntervalSince1970) + 2_082_844_800, movie = Int(p.timescale)
         let heard = Int((Double(s.count * s.frames) / Double(s.rate) * Double(movie)).rounded())
         func matrix(_ t: CGAffineTransform) -> Data {
@@ -1177,8 +1178,22 @@ enum Joiner {
         if early.contains(where: { $0 != 0 }) { timing += box("ctts", runs(early)) }
         let keys = p.keys.indices.filter { p.keys[$0] }
         timing += box("stss", keys.reduce(into: number(0) + number(keys.count)) { $0 += number($1 + 1) })
+        var kind = Data()
+        if p.first.looks[0].hevc {
+            // Says which kind each key picture is. Without it Apple's players start at an open one to show the few
+            // pictures just before it, which need the key picture before that, and fail. All kinds are listed and
+            // every key picture has a run of its own, so that the size doesn't depend on the kinds.
+            var runs = Data(), n = 0, next = 0
+            for (i, k) in keys.enumerated() {
+                if k > next { runs += number(k - next) + number(0); n += 1 }
+                runs += number(1) + number(i < kinds.count && (16...21).contains(kinds[i]) ? kinds[i] - 15 : 0)
+                (n, next) = (n + 1, k + 1)
+            }
+            if p.keys.count > next { runs += number(p.keys.count - next) + number(0); n += 1 }
+            kind = box("sgpd", number(1 << 24) + Data("sync".utf8) + number(1) + number(6) + Data(16...21)) + box("sbgp", number(0) + Data("sync".utf8) + number(n) + runs)
+        }
         let length = Int(p.length)
-        let video = track(true, p.entry, scale: movie, length: length, shown: length, edit: Data(), timing: timing, sizes: sizes.video)
+        let video = track(true, p.entry, scale: movie, length: length, shown: length, edit: Data(), timing: timing, sizes: sizes.video, extra: kind)
         var audio = Data()
         if s.count > 0 {
             // Says plainly that the sound starts at 0, and that a packet needs the one before it. Unless a file

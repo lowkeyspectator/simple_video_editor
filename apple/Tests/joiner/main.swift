@@ -339,17 +339,29 @@ func check(_ name: String, _ cuts: [Cut], sound: Bool = true, output: String? = 
         expect(limits.count >= 2 * (v.keys.count + 1) && limits.allSatisfy { $0 == limits[0] }, name + ": the same limits everywhere", "\(limits.count) of \(Set(limits.map { "\($0)" }))")
     }
 
+    if hevc {       // the kind of every key picture, as the header gives it
+        let trak = traks.first { !inside($0, "mdia/minf/vmhd").isEmpty }!
+        let d = inside(trak, "mdia/minf/stbl/sgpd").first ?? Data(), b = inside(trak, "mdia/minf/stbl/sbgp").first ?? Data()
+        var told: [Int] = []
+        if d.count > 16, b.count >= 12, d.dropFirst(4).prefix(4) == Data("sync".utf8), b.dropFirst(4).prefix(4) == Data("sync".utf8) {
+            for i in 0..<int(b, 8) { let e = int(b, 16 + i * 8); told += [Int](repeating: e == 0 ? -1 : Int(d[d.startIndex + 15 + e]), count: int(b, 12 + i * 8)) }
+        }
+        let real = v.pts.indices.map { i in v.keys.contains(i) ? types(Data(data[v.offsets[i]..<v.offsets[i] + v.sizes[i]]), hevc: true).first { $0 < 32 } ?? -2 : -1 }
+        expect(told == real, name + ": the header names the kind of every key picture", "\(Set(real).sorted())")
+    }
+
     // Jumping straight to a time must give the right picture too, above all at the start and around the cuts.
     let g = AVAssetImageGenerator(asset: AVURLAsset(url: out)); g.requestedTimeToleranceBefore = .zero; g.requestedTimeToleranceAfter = .zero
     var bad: [String] = []
-    let spots = [0, 1, 2, 3] + ends.dropLast().prefix(6).flatMap { e in let k = want.firstIndex { $0.time > e - 0.0001 } ?? 0; return [k - 1, k, k + 1] } + [want.count - 1]
+    // In HEVC every picture is tried, because those shown just before an open key picture need the one before it.
+    let spots = hevc && want.count < 400 ? Array(want.indices) : [0, 1, 2, 3] + ends.dropLast().prefix(6).flatMap { e in let k = want.firstIndex { $0.time > e - 0.0001 } ?? 0; return [k - 1, k, k + 1] } + [want.count - 1]
     for k in Set(spots).sorted() where want.indices.contains(k) {
         let next = k + 1 < want.count ? want[k + 1].time : at
-        let image = try await g.image(at: CMTime(seconds: (want[k].time + next) / 2, preferredTimescale: 60000)).image
+        guard let image = try? await g.image(at: CMTime(seconds: (want[k].time + next) / 2, preferredTimescale: 60000)).image else { bad.append("nothing for \(want[k].number)"); continue }
         let n = read(image)
         if n != want[k].number { bad.append("\(n) for \(want[k].number)") }
     }
-    expect(bad.isEmpty, name + ": jumping lands on the right picture", bad.prefix(5).joined(separator: ", "))
+    expect(bad.isEmpty, name + ": jumping lands on the right picture", "\(Set(spots).count) tried, \(bad.count) wrong " + bad.prefix(5).joined(separator: ", "))
     print(String(format: "   took %.2f s", took))
 }
 func read(_ image: CGImage) -> Int {
