@@ -150,6 +150,12 @@ struct Cinema: View {
                 controls.transition(.opacity)
             }
             #if os(iOS)
+            // Along the top edge an iPad passes touches on to buttons only, so the picture never gets that tap.
+            if !visible {
+                Button { chrome.reveal() } label: { Color.clear.frame(height: 72).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).accessibilityHidden(true)
+                    .frame(maxHeight: .infinity, alignment: .top)
+            }
             // With no keyboard shortcut to press, adding must stay one tap away while the rest is hidden.
             if !visible, m.isVideo {
                 CaptureButton().padding(26)
