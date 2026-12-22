@@ -109,6 +109,14 @@ internal sealed class Output(Plan plan)
         w.U32((uint)Math.Round(width * lane.Like.PixelAspect) << 16); w.U32((uint)height << 16);
         w.Close();
 
+        if (!picture)
+        {
+            // Plays all of it from the start. Without this, Apple's players guess how much of the sound to skip.
+            w.Open("edts"); w.Open("elst", big ? 1 : 0); w.U32(1);
+            Long(Length(lane)); Long(0); w.U32(0x10000);
+            w.Close(); w.Close();
+        }
+
         w.Open("mdia");
         w.Open("mdhd", big ? 1 : 0);
         Dates();
