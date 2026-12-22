@@ -9,6 +9,8 @@
     <Copyright>MIT License</Copyright>
     <InvariantGlobalization>false</InvariantGlobalization>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- The app shows no web pages. What else it leaves out is in Directory.Build.targets. -->
+    <WebView2EnableCsWinRTProjectionExcludeCoreRef>true</WebView2EnableCsWinRTProjectionExcludeCoreRef>
     <!-- The interop layer is written for speed; everything else stays in safe code. -->
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
     <WarningsAsErrors>nullable</WarningsAsErrors>

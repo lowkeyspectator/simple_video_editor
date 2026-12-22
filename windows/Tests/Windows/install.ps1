@@ -1,42 +1,97 @@
-# Installs the app the way the installer does without asking, starts it, opens a video with it, and removes it again.
-# Only for GitHub's throwaway machines. Needs the folder with the installer.
+# Installs the app the way a person does, opens a video with it, updates it while it runs and removes it again.
+# Needs the folder with the installer.
 param($From)
-if ($env:GITHUB_ACTIONS -ne 'true') { exit 1 }
 $ErrorActionPreference = 'Stop'
+. $PSScriptRoot\desk.ps1
 $failed = 0
 function Check($what, $so) { if ($so) { "ok      $what" } else { "FAILED  $what"; $script:failed++ } }
 
 $setup = Get-ChildItem $From -Recurse -Filter *-setup.exe | Select-Object -First 1
 '{0}: {1:0.0} MB' -f $setup.Name, ($setup.Length / 1MB)
-$began = [Diagnostics.Stopwatch]::StartNew()
-Start-Process $setup.FullName '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=setup.log' -Wait
-'Installed in {0:0.0} s' -f $began.Elapsed.TotalSeconds
 $folder = "$env:LOCALAPPDATA\Programs\simple_video_editor"
 $exe = "$folder\simple_video_editor.exe"
 $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\simple_video_editor.lnk"
 $entry = 'HKCU:\Software\Classes\Applications\simple_video_editor.exe'
-Check 'the app is in its folder' (Test-Path $exe)
-Check 'it is in the Start menu' (Test-Path $link)
-Check 'it is offered for videos' ((Get-Item "$entry\SupportedTypes").Property -contains '.mp4')
+$listed = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{C16E2285-1FA9-40A3-B6F5-1A3636144B6C}_is1'
+$own = "$env:LOCALAPPDATA\simple_video_editor"
+$highlights = "$([Environment]::GetFolderPath('MyVideos'))\simple_video_editor"
+function App { Get-Process simple_video_editor -ErrorAction Ignore | Where-Object MainWindowHandle -NE 0 }
+$usual = [Desk]::Usual('.mp4')
+
+"`nInstalling by hand"
+function Open-Setup {
+    Start-Process $setup.FullName
+    $window = Wait-For { [Desk]::Windows() | Where-Object Kind -EQ TWizardForm } 40
+    if (!$window) { Save-Picture 'no-window'; [Desk]::Windows(); throw 'The installer has no window.' }
+    Start-Sleep 1
+    [Desk]::Windows() | Where-Object Kind -EQ TWizardForm
+}
+[Desk]::Dark($true)
+$window = Open-Setup
+Save-Picture 'setup-dark' $window
+Get-Process $window.Program | Stop-Process
+[Desk]::Dark($false)
+$window = Open-Setup
+Save-Picture 'setup' $window
+Invoke-Click $window 'Install'
+$began = [Diagnostics.Stopwatch]::StartNew()
+Start-Sleep -Milliseconds 700
+Save-Picture 'setup-installs' $window
+Check 'one click on Install is enough, and the app opens' (Wait-For { App } 90)
+'        after {0:0.0} s' -f $began.Elapsed.TotalSeconds
+Check 'the installer has closed itself' (Wait-For { !([Desk]::Windows() | Where-Object Kind -EQ TWizardForm) } 10)
+if ($failed) { Save-Picture 'failed'; [Desk]::Windows() | ForEach-Object { "        $_" } }
+Start-Sleep 3
+Save-Picture 'installed'
 $bytes = [IO.File]::ReadAllBytes($exe)
 $kind = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 60) + 4)
 Check 'it is the version for this processor' ($kind -eq $(if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 0xAA64 } else { 0x8664 }))
+Check 'its terms came with it' (Test-Path "$folder\Licenses.txt")
+Check 'it is in the Start menu' (Test-Path $link)
+$about = Get-ItemProperty $listed -ErrorAction Ignore
+Check "Windows lists it among the installed apps: $($about.DisplayName) $($about.DisplayVersion) by $($about.Publisher), $([Math]::Round($about.EstimatedSize / 1KB)) MB" $about
 
-$home2 = $env:SIMPLE_VIDEO_EDITOR_HOME = Join-Path $env:TEMP "home-$(Get-Random)"
-$app = Start-Process $exe -PassThru
-for ($i = 0; $i -lt 300 -and !$app.HasExited -and $app.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 100; $app.Refresh() }
-Start-Sleep 3
-Check 'it starts' (!$app.HasExited -and $app.MainWindowHandle -ne 0)
-Get-Content "$home2\problems.txt" -ErrorAction Ignore
+"`nOpening a video with it"
+$offered = [Desk]::Offered('.mp4')
+$offered | ForEach-Object { "        $_" }
+Check '"Open with" offers it for videos' ($offered -match [Regex]::Escape($exe))
+Check "what opens videos by itself is as before: $usual" ([Desk]::Usual('.mp4') -eq $usual)
+$sample = Get-Item 'windows\App\Tour\videos\Final*.mp4'
+$video = Join-Path ([Environment]::GetFolderPath('MyVideos')) $sample.Name
+Copy-Item -LiteralPath $sample.FullName $video
+$first = (App).Id
+Check 'it can be told to open one' ([Desk]::OpenWith($video, $exe))
+Check 'the open window shows that video' (Wait-For { (App).MainWindowTitle -like 'Final*simple_video_editor' } 15)
+Check 'without opening the app twice' (Wait-For { @(Get-Process simple_video_editor).Count -eq 1 -and (App).Id -eq $first } 5)
+"        its title: $((App).MainWindowTitle)"
+Start-Sleep 2
+Save-Picture 'open-with'
 
-# A newer version has to be able to replace one that is running.
-Start-Process $setup.FullName '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=again.log' -Wait
-Check 'installing again closes it first' $app.WaitForExit(1000)
-Check 'and it is still there' (Test-Path $exe)
+"`nUpdating while it runs"
+$running = App
+$again = Start-Process $setup.FullName '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=again.log' -Wait -PassThru
+Check "installing again works (code $($again.ExitCode))" ($again.ExitCode -eq 0 -and (Test-Path $exe))
+Check 'and closes the running app first, the way its own X does' ($running.HasExited -and (Select-String -Quiet 'The app has closed' again.log))
 
-$kept = New-Item -ItemType File -Force "$env:LOCALAPPDATA\simple_video_editor\settings.json"
-Start-Process "$folder\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
-for ($i = 0; $i -lt 50 -and (Test-Path $folder); $i++) { Start-Sleep -Milliseconds 200 }
-Check 'removing it leaves nothing of the program' (!(Test-Path $folder) -and !(Test-Path $link) -and !(Test-Path $entry))
-Check 'but the settings stay' (Test-Path $kept)
-if ($failed) { "$failed checks failed."; Get-Content setup.log -Tail 40; exit 1 }
+"`nRemoving while it runs"
+Start-Process $link
+Check 'it opens from the Start menu' (Wait-For { App } 30)
+Start-Sleep 2
+foreach ($file in "$highlights\highlights.json", "$highlights\Shots\one.mp4", "$own\Cache\one.jpg") { if (!(Test-Path $file)) { New-Item -ItemType File -Force $file | Out-Null } }
+$running = App
+Start-Process "$folder\unins000.exe"
+$question = Wait-For { [Desk]::Windows() | Where-Object Title -Match 'Uninstall' }
+Start-Sleep 1
+Save-Picture 'remove' $question
+Invoke-Click $question 'Yes'
+$done = Wait-For { [Desk]::Windows() | Where-Object { $_.Title -match 'Uninstall' -and $_.Handle -ne $question.Handle -and (Find-Part $_ 'OK') } } 40
+Check 'it says that it is done' $done
+if ($done) { Save-Picture 'removed' $done; Invoke-Click $done 'OK' } else { Save-Picture 'failed'; [Desk]::Windows() | ForEach-Object { "        $_" } }
+Check 'the running app was closed' $running.HasExited
+Check 'nothing of the program is left' (Wait-For { !(Test-Path $folder) -and !(Test-Path $link) -and !(Test-Path $entry) -and !(Test-Path $listed) } 15)
+Get-ChildItem $folder -Recurse -ErrorAction Ignore | ForEach-Object { "        left: $($_.FullName)" }
+Check 'the highlights, their footage and the settings are' ((Test-Path "$highlights\highlights.json") -and (Test-Path "$highlights\Shots\one.mp4") -and (Test-Path "$own\settings.json"))
+Check 'what can be made again is not' (!(Test-Path "$own\Cache"))
+Check 'it noted no problems' (!(Test-Path "$own\problems.txt"))
+Get-Content "$own\problems.txt" -ErrorAction Ignore
+if ($failed) { "`n$failed checks failed."; Get-Content again.log -Tail 60 -ErrorAction Ignore; exit 1 }

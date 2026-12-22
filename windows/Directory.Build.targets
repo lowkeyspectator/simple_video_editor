@@ -1,0 +1,41 @@
+<Project>
+  <!-- Which files go with the app. The Windows App SDK brings one for everything it can do and takes a list of those to
+       leave out. A normal build leaves them out too, so the tour would show it if one were missed. -->
+  <Target Name="LeaveOutTheUnused" Condition="'$(WindowsAppSDKSelfContained)' == 'true'"
+          BeforeTargets="AddMicrosoftWindowsAppSDKPayloadFilesFromComponents" DependsOnTargets="GetWindowsAppSDKNativePlatform">
+    <PropertyGroup>
+      <Native>runtimes-framework\win-$(NativePlatform)\native\</Native>
+    </PropertyGroup>
+    <ItemGroup>
+      <!-- Microsoft's own few words in 85 more languages. Windows takes the English ones when its language isn't there. -->
+      <MicrosoftWindowsAppSDKFilesExcluded Include="%(WindowsAppSdkComponentPackages.Identity)$(Native)**\*.mui" Exclude="%(WindowsAppSdkComponentPackages.Identity)$(Native)en-us\Microsoft.ui.xaml.dll.mui" />
+      <!-- Pivot, and the pickers for dates, times and lists -->
+      <MicrosoftWindowsAppSDKFilesExcluded Include="%(WindowsAppSdkComponentPackages.Identity)$(Native)**\Microsoft.UI.Xaml.Phone.dll" />
+      <!-- 3D scenes -->
+      <MicrosoftWindowsAppSDKFilesExcluded Include="%(WindowsAppSdkComponentPackages.Identity)$(Native)**\DwmSceneI.dll" />
+      <!-- Maps -->
+      <MicrosoftWindowsAppSDKFilesExcluded Include="%(WindowsAppSdkComponentPackages.Identity)$(Native)**\map.html" />
+      <!-- Visual Studio's designer -->
+      <MicrosoftWindowsAppSDKFilesExcluded Include="%(WindowsAppSdkComponentPackages.Identity)$(Native)**\Microsoft.UI.Designer.dll" />
+      <!-- Restarting the app, and push notifications -->
+      <MicrosoftWindowsAppSDKFilesExcluded Include="%(WindowsAppSdkComponentPackages.Identity)$(Native)**\RestartAgent.exe" />
+      <MicrosoftWindowsAppSDKFilesExcluded Include="%(WindowsAppSdkComponentPackages.Identity)$(Native)**\PushNotificationsLongRunningTask.ProxyStub.dll" />
+      <!-- Descriptions of what the app never calls. Windows may need those of what it does call. -->
+      <MicrosoftWindowsAppSDKFilesExcluded Include="%(WindowsAppSdkComponentPackages.Identity)metadata\Microsoft.Security.*.winmd" />
+      <MicrosoftWindowsAppSDKFilesExcluded Include="%(WindowsAppSdkComponentPackages.Identity)metadata\Microsoft.Windows.*.winmd" Exclude="%(WindowsAppSdkComponentPackages.Identity)metadata\Microsoft.Windows.AppLifecycle.winmd;%(WindowsAppSdkComponentPackages.Identity)metadata\Microsoft.Windows.ApplicationModel.Resources.winmd;%(WindowsAppSdkComponentPackages.Identity)metadata\Microsoft.Windows.Foundation.winmd;%(WindowsAppSdkComponentPackages.Identity)metadata\Microsoft.Windows.Storage.Pickers.winmd" />
+    </ItemGroup>
+  </Target>
+  <!-- What comes from the packages in the ordinary way: the web view, background tasks, and finding an installed Windows App
+       SDK, which the app brings itself. -->
+  <Target Name="LeaveOutTheUnusedFromPackages" Condition="'$(WindowsAppSDKSelfContained)' == 'true'" AfterTargets="ResolvePackageAssets">
+    <ItemGroup>
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)" Condition="'%(Filename)' == 'WebView2Loader' or '%(Filename)' == 'Microsoft.Windows.ApplicationModel.Background.UniversalBGTask' or '%(Filename)' == 'Microsoft.WindowsAppRuntime.Bootstrap'" />
+    </ItemGroup>
+  </Target>
+  <!-- The app's own .pri file already holds the texts and sizes from these. -->
+  <Target Name="LeaveOutWhatIsThereTwice" Condition="'$(WindowsAppSDKSelfContained)' == 'true'" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Filename)%(Extension)' == 'Microsoft.UI.pri' or '%(Filename)%(Extension)' == 'Microsoft.UI.Xaml.Controls.pri'" />
+    </ItemGroup>
+  </Target>
+</Project>

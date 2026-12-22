@@ -31,7 +31,7 @@ jobs:
           part media '^windows/(Media|Tests/Media|Core/Sound)/'
           part app '^windows/App/'
           part joined '^windows/(Core/Mp4|Tests/(Core|Windows/watch|videos))'
-          part package '^windows/(Core/|Media/|App/([^T]|T[^o])|package|setup|Directory|Tests/Windows/(install|greeting))|^LICENSE'
+          part package '^windows/(Core/|Media/|App/([^T]|T[^o])|package|setup|Directory|Tests/Windows/(start|install|desk|greeting))|^LICENSE'
           cat "$GITHUB_OUTPUT"
   videos:
     name: Test videos
@@ -147,12 +147,12 @@ jobs:
     needs: changed
     if: needs.changed.outputs.package == 'true'
     # One at a time, and of those that wait only the newest.
-    concurrency: { group: "package-${{ matrix.os }}" }
+    concurrency: { group: "zip-${{ matrix.os }}" }
     strategy:
       fail-fast: false
       matrix: { os: [windows-latest, windows-11-vs2026-arm] }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - name: Install Media Foundation, which Windows Server leaves out
@@ -162,26 +162,20 @@ jobs:
       - shell: pwsh
         run: windows/package.ps1
       - uses: actions/upload-artifact@v7
-        if: always()
-        with: { path: windows/artifacts/package/*.zip, archive: false, if-no-files-found: ignore }
-      - name: See how Windows greets a downloaded copy
-        if: always()
-        continue-on-error: true
-        shell: pwsh
-        run: windows/Tests/Windows/greeting.ps1
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with: { name: "greeting-${{ runner.arch }}", path: windows/artifacts/greeting, if-no-files-found: ignore }
+        with: { path: windows/artifacts/package/*.zip, archive: false }
+      - shell: pwsh
+        run: windows/Tests/Windows/start.ps1
   installer:
     name: Installer
     needs: package
+    # Also if the app doesn't start, to know about the rest.
     if: ${{ !cancelled() && (needs.package.result == 'success' || needs.package.result == 'failure') }}
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
-        with: { pattern: simple_video_editor-*.zip, path: zips }
+        with: { pattern: simple_video_editor-*.zip, path: zips, merge-multiple: true, skip-decompress: true }
       - shell: pwsh
         run: windows/setup.ps1 zips
       - uses: actions/upload-artifact@v7
@@ -193,14 +187,38 @@ jobs:
       fail-fast: false
       matrix: { os: [windows-latest, windows-11-vs2026-arm] }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
-        with: { pattern: simple_video_editor-*-setup.exe, path: setup }
+        with: { pattern: simple_video_editor-*-setup.exe, path: setup, merge-multiple: true }
       - name: Install Media Foundation, which Windows Server leaves out
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: Install-WindowsFeature Server-Media-Foundation | Format-List Success
       - shell: pwsh
+        timeout-minutes: 6
         run: windows/Tests/Windows/install.ps1 setup
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: "install-${{ runner.arch }}", path: windows/artifacts/pictures, if-no-files-found: ignore }
+  greeting:
+    name: How Windows greets a download (${{ matrix.os }})
+    needs: installer
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, windows-11-vs2026-arm] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { pattern: simple_video_editor-*-setup.exe, path: setup, merge-multiple: true }
+      - shell: pwsh
+        timeout-minutes: 3
+        continue-on-error: true
+        run: windows/Tests/Windows/greeting.ps1 setup
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: "greeting-${{ runner.arch }}", path: windows/artifacts/pictures, if-no-files-found: ignore }

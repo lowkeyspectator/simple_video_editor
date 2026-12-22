@@ -1,34 +1,37 @@
-# Opens the finished zip the way a person does after downloading it, and takes pictures of what Windows says about it.
-# Only for GitHub's throwaway machines, after package.ps1.
-if ($env:GITHUB_ACTIONS -ne 'true') { exit 1 }
-$pictures = New-Item -ItemType Directory -Force windows\artifacts\greeting
-Add-Type -AssemblyName System.Drawing, System.Windows.Forms
-function Picture($name) {
-    $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-    $picture = [System.Drawing.Bitmap]::new($area.Width, $area.Height)
-    [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
-    $picture.Save("$pictures\$name.png")
+# Opens the installer the way a person does after downloading it, and takes pictures of what Windows says about it.
+# Needs the folder with the installer.
+param($From)
+$ErrorActionPreference = 'Stop'
+. $PSScriptRoot\desk.ps1
+"SmartScreen for apps: $((Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer).SmartScreenEnabled)"
+"SmartScreen by policy: $((Get-ItemProperty HKLM:\SOFTWARE\Policies\Microsoft\Windows\System -ErrorAction Ignore).EnableSmartScreen)"
+"Smart App Control (0 off, 1 on, 2 evaluating): $((Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy -ErrorAction Ignore).VerifiedAndReputablePolicyState)"
+"User Account Control: $((Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System).EnableLUA)"
+
+# The mark that a browser leaves on a download
+$setup = Get-ChildItem $From -Recurse -Filter *-setup.exe | Select-Object -First 1
+$downloads = New-Item -ItemType Directory -Force "$env:USERPROFILE\Downloads"
+$setup = Copy-Item $setup.FullName $downloads -PassThru
+Set-Content $setup.FullName -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3`r`nHostUrl=https://github.com/"
+"Mark: $((Get-Content $setup.FullName -Stream Zone.Identifier) -join ' ')"
+
+# Explorer opens it, so that a question from Windows doesn't hold this up.
+$before = [Desk]::Windows().Handle
+Start-Process explorer.exe "`"$($setup.FullName)`""
+foreach ($second in 4, 8, 14) {
+    Start-Sleep $(if ($second -eq 14) { 6 } else { 4 })
+    "After $second s:"
+    $new = [Desk]::Windows() | Where-Object Handle -NotIn $before
+    $new | ForEach-Object { "  $_" }
+    Save-Picture "greeting-$second"
 }
-'Settings: ' + (Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer).SmartScreenEnabled
-Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System | Format-List EnableLUA, ConsentPromptBehaviorAdmin, EnableSmartScreen
-Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy -ErrorAction Ignore | Format-List VerifiedAndReputablePolicyState
-
-# The mark a browser leaves on a download. Explorer passes it on to what it unpacks.
-$zip = Get-Item windows\artifacts\package\*.zip
-Set-Content $zip.FullName -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3`r`nHostUrl=https://github.com/"
-$to = New-Item -ItemType Directory -Force (Join-Path $env:TEMP "unpacked-$(Get-Random)")
-$shell = New-Object -ComObject Shell.Application
-$shell.Namespace($to.FullName).CopyHere($shell.Namespace($zip.FullName).Items(), 0x14)
-$exe = "$to\simple_video_editor\simple_video_editor.exe"
-for ($i = 0; $i -lt 60 -and !(Test-Path $exe); $i++) { Start-Sleep 1 }
-Start-Sleep 5
-'Mark on the program: ' + ((Get-Content $exe -Stream Zone.Identifier -ErrorAction Ignore) -join ' ')
-
-Picture 'before'
-$env:SIMPLE_VIDEO_EDITOR_HOME = "$to\home"
-$shell.ShellExecute($exe)
-foreach ($seconds in 4, 8) {
-    Start-Sleep $seconds
-    Picture "after-$seconds"
-    Get-Process | Where-Object MainWindowTitle | ForEach-Object { "  $($_.ProcessName): $($_.MainWindowTitle)" }
+foreach ($window in $new) {
+    "What $window says:"
+    [Windows.Automation.AutomationElement]::FromHandle($window.Handle).FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) |
+        ForEach-Object { "  $($_.Current.ControlType.ProgrammaticName) $($_.Current.Name)" } | Select-Object -First 40
+    if (Find-Part $window 'More info') {
+        Invoke-Click $window 'More info'
+        Start-Sleep 2
+        Save-Picture 'greeting-more'
+    }
 }
