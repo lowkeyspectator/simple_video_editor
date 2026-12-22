@@ -7,7 +7,7 @@ namespace SimpleVideoEditor.Sound;
 /// evenly as the PC's own clock. A sound device has one too, which is never quite as fast, so this one always leans
 /// towards it a little, too little for anybody to see. All moments are in ticks of Stopwatch.
 /// </summary>
-internal sealed class Clock
+internal sealed class SoundClock
 {
     private const double Patience = 0.5;    // seconds to wait for the first sound
     private const double Glide = 0.5;       // seconds in which most of a small difference goes away

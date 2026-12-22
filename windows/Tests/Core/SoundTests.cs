@@ -255,17 +255,17 @@ public class SoundTests
     }
 }
 
-public class ClockTests
+public class SoundClockTests
 {
     private static long Ticks(double seconds) => 1_000_000_000 + (long)(seconds * Stopwatch.Frequency);
 
     /// <summary>What it says at a moment about that moment.</summary>
-    private static double Now(Clock clock, double seconds) => clock.At(Ticks(seconds), Ticks(seconds));
+    private static double Now(SoundClock clock, double seconds) => clock.At(Ticks(seconds), Ticks(seconds));
 
     [Fact]
     public void WaitsForTheFirstSound()
     {
-        var clock = new Clock();
+        var clock = new SoundClock();
         clock.Start(5, 100, 2, wait: true, Ticks(0));
         Assert.Equal(5, clock.At(Ticks(0.4), Ticks(0.3)));
         // A hundredth of a second had been heard five thousandths ago.
@@ -279,7 +279,7 @@ public class ClockTests
     [Fact]
     public void DoesntNeedSound()
     {
-        var clock = new Clock();
+        var clock = new SoundClock();
         Assert.False(clock.Running);
         clock.Start(3, 10, 1, wait: false, Ticks(0));
         Assert.Equal(4, Now(clock, 1), 6);
@@ -301,7 +301,7 @@ public class ClockTests
     public void FollowsTheSoundDevice(double speed, double rate)
     {
         var random = new Random(1);
-        var clock = new Clock();
+        var clock = new SoundClock();
         clock.Start(0, 1000, rate, wait: true, Ticks(0));
         double before = 0;
         for (var i = 1; i < 3000; i++)
@@ -323,7 +323,7 @@ public class ClockTests
     [Fact]
     public void NeverGoesBack()
     {
-        var clock = new Clock();
+        var clock = new SoundClock();
         clock.Start(0, 1000, 1, wait: true, Ticks(0));
         double before = 0, shown = 0;
         for (var i = 1; i < 400; i++)
@@ -341,7 +341,7 @@ public class ClockTests
     [Fact]
     public void GoesOnWhereItWasWhenThePCWakesUp()
     {
-        var clock = new Clock();
+        var clock = new SoundClock();
         clock.Start(0, 1000, 1, wait: false, Ticks(0));
         for (var i = 0; i <= 100; i++) Now(clock, i * 0.01);
         Assert.Equal(1, Now(clock, 3600), 4);
