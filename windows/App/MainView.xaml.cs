@@ -19,6 +19,7 @@ public sealed partial class MainView : UserControl
     {
         this.window = window;
         InitializeComponent();
+        AppName.Text = App.Called;
         dialogs = new(this);
         Motion.Appear(Stage, scale: 0.97f, seconds: 0.28);
         Motion.Appear(Clips, x: 40);
@@ -86,7 +87,7 @@ public sealed partial class MainView : UserControl
     {
         Browsing = false;
         var watching = editor.Showing.Screen != Screen.Library;
-        window.Title = editor.Showing is { Screen: Screen.Video, File: { } file } ? $"{new ClipName(file).Title} – simple_video_editor" : "simple_video_editor";
+        window.Title = editor.Showing is { Screen: Screen.Video, File: { } file } ? $"{new ClipName(file).Title} – {App.Called}" : App.Called;
         if (watching == (Stage.Visibility == Visibility.Visible)) return;
         var player = Cinema();
         Stage.Visibility = Look.When(watching);

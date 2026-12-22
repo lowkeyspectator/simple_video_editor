@@ -19,7 +19,7 @@ public sealed partial class MainWindow : Window
         Handle = WinRT.Interop.WindowNative.GetWindowHandle(this);
         Native.Cloak(Handle, true);
         edge = InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
-        Title = "simple_video_editor";
+        Title = App.Called;
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "icon.ico"));
         ExtendsContentIntoTitleBar = true;
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;

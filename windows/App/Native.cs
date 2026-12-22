@@ -33,6 +33,10 @@ internal static partial class Native
     public static void End() => TerminateProcess(GetCurrentProcess(), 0);
     public static void Hide(nint window) => ShowWindow(window, 0);
 
+    [LibraryImport("kernel32")] private static unsafe partial int GetCurrentPackageFullName(ref uint length, char* name);
+    /// <summary>Whether the app was installed as a package, as the Microsoft Store does it.</summary>
+    public static unsafe bool Packaged { get { uint length = 0; return GetCurrentPackageFullName(ref length, null) != 15700; } }
+
     [LibraryImport("dwmapi")] private static partial int DwmSetWindowAttribute(nint window, int what, in int value, int size);
     /// <summary>A cloaked window is there in every way, only nobody can see it.</summary>
     public static void Cloak(nint window, bool on) => DwmSetWindowAttribute(window, 13, on ? 1 : 0, sizeof(int));
