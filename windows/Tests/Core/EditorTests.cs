@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using SimpleVideoEditor.Mp4;
 
 namespace SimpleVideoEditor.Tests;
@@ -88,6 +90,99 @@ public class EditorTests
         Assert.Equal((2, 15, bench.Footage), (again.Jump, again.Quick, again.Folder));
         await Ui.Until(() => again.Videos.Count == 1);
         Assert.Equal(file, again.Videos[0].File);
+    });
+
+    /// <summary>
+    /// A Mac can give the highlights music and fades. Whatever is done to them here, both must still be there afterwards,
+    /// and so must the music's own file. The same goes for anything else that another version saved.
+    /// </summary>
+    [Fact]
+    public void KeepsWhatOtherVersionsSavedWhateverHappens() => Ui.Run(async () =>
+    {
+        using var bench = new Bench();
+        var editor = bench.Editor;
+        string file = bench.Media.Make(bench.Footage, "Game.mkv", 600), other = bench.Media.Make(bench.Footage, "Another one.mkv", 600);
+        var shots = Directory.CreateDirectory(Path.Combine(bench.Home, "Shots")).FullName;
+        string song = Path.Combine(shots, "music-6F9619FF-8B86-D011-B42D-00CF4FC964FF.m4a"), unused = Path.Combine(shots, "0123456789abcdef.mkv");
+        File.WriteAllText(song, "la la la");
+        string Clip(string title, string path) => $$"""
+            { "id": "{{Guid.NewGuid()}}", "path": {{JsonSerializer.Serialize(path)}}, "title": "{{title}}", "start": 10, "end": 20,
+              "sourceDuration": 600, "sourceSize": {{new FileInfo(path).Length}}, "effects": [ { "name": "{{title}}", "by": 0.25 } ] }
+            """;
+        var saved = $$"""
+            { "fade": "crossfade", "shots": [ {{Clip("one", file)}}, {{Clip("two", other)}} ], "later": [ 1, null, { "a": {} } ],
+              "music": { "file": "{{Path.GetFileName(song)}}", "title": "Song", "volume": 0.5, "beat": 120 } }
+            """;
+        File.WriteAllText(bench.List, saved);
+        var before = JsonNode.Parse(saved)!;
+
+        async Task Check(int clips, string after)
+        {
+            Assert.True(await editor.FinishAsync(TimeSpan.FromSeconds(10)), $"never finished after {after}");
+            var list = JsonNode.Parse(File.ReadAllText(bench.List))!;
+            foreach (var name in (string[])["fade", "music", "later"]) Assert.True(JsonNode.DeepEquals(before[name], list[name]), $"“{name}” is gone after {after}");
+            var all = list["shots"]!.AsArray();
+            Assert.True(clips == all.Count, $"{all.Count} clips instead of {clips} after {after}");
+            foreach (var clip in all)
+                if ((string?)clip!["title"] is ("one" or "two") and var title) Assert.True((string?)clip["effects"]?[0]?["name"] == title, $"a clip's effects are gone after {after}");
+            Assert.True(File.Exists(song), $"the music's file is gone after {after}");
+        }
+
+        editor.Start();
+        await Check(2, "opening it");
+        var one = editor.Shots[0].Id;
+        await editor.ShowAsync(Showing.Trim(one));
+        editor.Select(12, 18);
+        await Check(2, "trimming");
+        editor.Seek(15);
+        editor.Split();
+        await Check(3, "splitting");
+        editor.Duplicate(one);
+        editor.Move(one, 2);
+        editor.SetPace(one, 0.5);
+        editor.SetLevel(one, 0.25);
+        await Check(4, "duplicating, moving and adjusting");
+        editor.Undo();
+        editor.Undo();
+        editor.Redo();
+        await Check(4, "undo and redo");
+        await editor.ShowAsync(Showing.Video(file));
+        editor.Select(100, 110);
+        editor.AddSelection();
+        await editor.AddWholeAsync([other]);
+        await Check(6, "adding clips");
+
+        editor.GoHome();
+        var folder = Directory.CreateDirectory(Path.Combine(bench.Folder, "moved")).FullName;
+        File.Move(file, Path.Combine(folder, "Game.mkv"));
+        editor.Folder = folder;
+        await Ui.Until(() => editor.Shots.Count(s => s.Path.StartsWith(folder, StringComparison.Ordinal)) == 4);
+        await Check(6, "finding a video that was moved");
+        File.Delete(other);
+        foreach (var copy in Directory.GetFiles(shots, "*.mkv")) File.Delete(copy);
+        editor.Refresh();
+        var two = editor.Shots.First(s => s.Path == other).Id;
+        await Ui.Until(() => !editor.Located.ContainsKey(two));
+        await editor.RelinkAsync(two, bench.Media.Make(Path.Combine(bench.Folder, "elsewhere"), "Another version.mkv", 600));
+        await Check(6, "choosing another version of a video");
+
+        foreach (var s in editor.Shots) editor.Remove(s.Id);
+        await Check(0, "removing every clip");
+        for (var i = 0; i < 6; i++) editor.Undo();
+        await Check(6, "bringing them back");
+        for (var i = 0; i < 2; i++)
+        {
+            File.WriteAllText(unused, "a copy that no clip needs");
+            editor = await bench.Restart();
+            await Ui.Until(() => !File.Exists(unused));
+            await Check(6, "opening the app again");
+        }
+        Assert.True(await editor.FinishAsync(TimeSpan.FromSeconds(10)));
+        File.WriteAllText(bench.List, "damaged");
+        editor = await bench.Restart();
+        Assert.Contains("damaged", editor.Problem?.Text);
+        editor.Remove(editor.Shots[0].Id);
+        await Check(5, "coming back from the backup");
     });
 
     [Fact]

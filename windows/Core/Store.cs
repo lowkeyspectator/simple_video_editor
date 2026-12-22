@@ -37,8 +37,9 @@ public sealed partial class Store(string home)
         string? aside = null;
         try { aside = SetAside(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         var where = aside is null ? "" : $" It was kept as {aside}.";
-        if (Read(Backup) is not { Shots.Count: > 0 } older) return ([], $"Your saved highlights list couldn't be read.{where} A new list was started.");
-        kept = older.Other;
+        var older = Read(Backup);
+        kept = older?.Other;
+        if (older is not { Shots.Count: > 0 }) return ([], $"Your saved highlights list couldn't be read.{where} A new list was started.");
         return (older.Shots, $"Your highlights list was damaged.{where} These are the clips you had when you opened the app the last time.");
     }
 
@@ -260,7 +261,8 @@ public sealed partial class Store(string home)
 
     /// <summary>
     /// Keeps the list as it was when the app opened, in case something goes wrong later, and removes copies that neither
-    /// it nor the one before it uses any more. Never touches files it didn't make, and does nothing if there was no list.
+    /// it nor the one before it uses any more. Never touches files it didn't make, such as the music a Mac put there, and
+    /// does nothing if there was no list.
     /// </summary>
     public void Tidy(IReadOnlyCollection<Shot> shots)
     {
