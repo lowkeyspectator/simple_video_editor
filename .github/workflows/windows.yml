@@ -9,6 +9,49 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 # Of every test only one runs at a time, and of those that wait only the newest: many pushes come at once.
 jobs:
+  # Only once: are jumps in the sound of hours of video slow in real recordings, too?
+  recordings:
+    name: Long recordings
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions: { contents: read, actions: read }
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { name: videos, path: videos, run-id: 51021467791, github-token: "${{ github.token }}" }
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          mkdir long
+          # Sound made in one go, as recorders write it.
+          time ffmpeg -v error -nostdin -stream_loop 539 -i videos/silent.mp4 -f lavfi -i "sine=frequency=300:sample_rate=48000:duration=10780" -map 0:v -map 1:a -c:v copy -c:a aac -aac_coder fast -ac 1 -b:a 64k -t 10780 long/regular.mp4
+          # The same with every other packet a forty-eight thousandth of a second late, as phones write it whose clocks wobble.
+          ffmpeg -v error -nostdin -i long/regular.mp4 -c copy -bsf:a "setts=ts=TS+mod(N\,2)" long/uneven.mp4
+          ffmpeg -v error -nostdin -i long/regular.mp4 -c copy -movflags frag_keyframe+empty_moov+default_base_moof long/fragments.mp4
+          ls -l long
+          for f in long/*.mp4; do echo "$f"; ffmpeg -v trace -i "$f" 2>&1 | grep -E "track\[[0-9]\]\.(stts|ctts|stsc|stco)\.entries|\.entries = " | head -8; done || true
+      - uses: actions/upload-artifact@v7
+        with: { name: long, path: long, retention-days: 1 }
+  jumps:
+    name: Jumps (${{ matrix.os }})
+    needs: recordings
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, windows-11-vs2026-arm] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: long, path: long }
+      - name: Install Media Foundation, which Windows Server leaves out
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: Install-WindowsFeature Server-Media-Foundation | Format-List Success
+      - shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
+          if "%PROCESSOR_ARCHITECTURE%"=="ARM64" (call "%VS%\VC\Auxiliary\Build\vcvarsall.bat" arm64) else (call "%VS%\VC\Auxiliary\Build\vcvarsall.bat" x64)
+          cl /nologo /EHsc /std:c++20 /O2 /DUNICODE /D_UNICODE windows\Tests\Windows\hang.cpp /Fe:jumps.exe || exit /b 1
+          jumps.exe long\regular.mp4 long\uneven.mp4 long\fragments.mp4
   changed:
     name: What changed
     runs-on: ubuntu-latest
