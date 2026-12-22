@@ -232,7 +232,7 @@ object Render {
         private fun silence(wanted: Long) {
             val size = min(min(wanted, left), CHUNK).toInt()
             left -= size
-            replaceOutputBuffer(size).apply { while (hasRemaining()) put(0) }.flip()
+            replaceOutputBuffer(size).put(ByteArray(size)).flip()
         }
 
         private fun bytes(time: Long) = (time * inputAudioFormat.sampleRate / 1e6).roundToLong() * inputAudioFormat.bytesPerFrame

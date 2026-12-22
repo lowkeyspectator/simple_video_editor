@@ -107,6 +107,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.edit
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.withResumed
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -122,8 +124,14 @@ fun ExportSheet(editor: Editor) {
     val settings = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
     var picked by rememberSaveable { mutableStateOf<String?>(null) }
     val choice = remember(options, picked) { options?.run { read(picked) ?: read(settings.getString(KEPT, null))?.let(::again) ?: first } }
-    // Only so that a notification can tell how it went. The export doesn't wait for the answer.
+    val owner = LocalLifecycleOwner.current
+    // Only so that a notification can tell how it went. The export doesn't wait for the answer, and many are done before it is worth asking.
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(running) {
+        if (!running || Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return@LaunchedEffect
+        delay(1500)
+        owner.withResumed { ask.launch(Manifest.permission.POST_NOTIFICATIONS) }
+    }
 
     var before by remember { mutableStateOf(stage) }
     LaunchedEffect(stage) {
@@ -142,8 +150,6 @@ fun ExportSheet(editor: Editor) {
         // Only a wish that differs from what is suggested anyway is kept for next time.
         settings.edit { if (choice == options.first || choice.original) remove(KEPT) else putString(KEPT, choice.written) }
         editor.export(choice)
-        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-            ask.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     Holder(running, editor::closeExport) { low, leave ->

@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import java.io.File
 import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -39,7 +40,9 @@ class Frames(private val context: Context) {
         val key = key(uri, seconds, height, exact)
         memory[key]?.let { return it }
         return withContext(Dispatchers.IO) {
-            gate.withPermit { memory[key] ?: read(uri, seconds, height, exact)?.asImageBitmap()?.also { it.prepareToDraw(); memory.put(key, it) } }
+            suspend fun get() = gate.withPermit { memory[key] ?: read(uri, seconds, height, exact)?.asImageBitmap()?.also { it.prepareToDraw(); memory.put(key, it) } }
+            // While it is busy playing, a phone may have none to give. A moment later it does.
+            get() ?: run { delay(500); get() }
         }
     }
 
@@ -78,10 +81,14 @@ class Frames(private val context: Context) {
         return sum / 192 < 14
     }
 
-    /** Android 10 sometimes gives a picture before it is filled in, which comes out as one flat green. */
+    /** Android 10 sometimes gives a picture before it is filled in, above all while a video plays. It comes out as one flat green, and is better left out. */
     private fun read(uri: Uri, seconds: Double, height: Int, exact: Boolean): Bitmap? {
-        repeat(if (Build.VERSION.SDK_INT == 29) 3 else 0) { ask(uri, seconds, height, exact).let { if (it == null || !blank(it)) return it } }
-        return ask(uri, seconds, height, exact)
+        if (Build.VERSION.SDK_INT > 29) return ask(uri, seconds, height, exact)
+        for (wait in listOf(0L, 5, 20, 60, 150, 300)) {
+            if (wait > 0) Thread.sleep(wait)
+            ask(uri, seconds, height, exact).let { if (it == null || !blank(it)) return it }
+        }
+        return null
     }
 
     private fun blank(b: Bitmap): Boolean {
