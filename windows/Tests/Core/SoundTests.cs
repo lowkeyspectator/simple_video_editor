@@ -86,9 +86,13 @@ public class SoundTests
     {
         var result = Speed(pace, Tone(440, 48000, 8, 2));
         Assert.InRange(result.Length / 2 / 48000.0, 8 / pace, 8 / pace + 0.4);
-        var (tone, noise) = Listen(result.AsSpan(9600, 48000), 440);
-        Assert.InRange(tone, 0.47, 0.51);
-        Assert.InRange(noise, 0, 0.03);
+        // A tenth of a second at a time, because the pitch may be off by a few hundredths of a percent.
+        for (var at = 9600; at < 96000; at += 9600)
+        {
+            var (tone, noise) = Listen(result.AsSpan(at, 9600), 440);
+            Assert.InRange(tone, 0.47, 0.51);
+            Assert.InRange(noise, 0, 0.03);
+        }
     }
 
     [Theory]

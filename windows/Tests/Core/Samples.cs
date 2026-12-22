@@ -98,15 +98,13 @@ internal static class Samples
         }
     }
 
-    /// <summary>When the sound that ffmpeg gives us begins, on the video's own timeline.</summary>
-    public static double SoundStart(string file) => double.Parse(Probe(file, "a:0", "stream=start_time"), CultureInfo.InvariantCulture);
-
-    /// <summary>When each beep starts, counted in samples from the beginning of the sound.</summary>
+    /// <summary>When each beep starts, on the video's own timeline.</summary>
     public static List<double> Beeps(string file) => [.. Remembered(file, "beeps", () => Listen(file))];
 
     private static List<double> Listen(string file)
     {
-        var data = MemoryMarshal.Cast<byte, short>(Run("ffmpeg", "-v", "error", "-i", file, "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "s16le", "-"));
+        // Sound that starts late or has a gap is filled up with silence, so that counting samples gives the time.
+        var data = MemoryMarshal.Cast<byte, short>(Run("ffmpeg", "-v", "error", "-i", file, "-map", "0:a:0", "-af", "aresample=48000:async=1:min_hard_comp=0.01:first_pts=0", "-ac", "1", "-f", "s16le", "-"));
         var beeps = new List<double>();
         var quiet = 48000;
         for (var i = 0; i < data.Length; i++)

@@ -163,7 +163,7 @@ public abstract class Joining(ITestOutputHelper log)
         {
             if (pictures is null) expected.AddRange(Expected(file, start, end, at));
             if (beeps is null && Movie.Read(file).Sound is not null)
-                foreach (var beep in Samples.Beeps(file).Select(b => b + Samples.SoundStart(file)).Where(b => b > start && b < end))
+                foreach (var beep in Samples.Beeps(file).Where(b => b > start && b < end))
                     (beep > start + 0.01 && beep < end - 0.04 ? beats : maybe).Add(at + beep - start);
             maybe.Add(at += end - start);
         }
