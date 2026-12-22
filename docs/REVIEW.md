@@ -21,7 +21,7 @@ It picks the best moments out of long videos and joins them into one highlights 
 | The picture is always landscape (`Engine.makeReel`) | Upright phone videos get black bars at the sides |
 | Every re-encoded export is HEVC | Some older devices and apps can't play it |
 | Originals of different codecs can be joined untouched | The result may not play in some players |
-| HDR footage is exported as Rec. 709 without saying so | Colours can change |
+| HDR footage is exported as Rec. 709, except in "Original" | Colours can change. After version 2.1.2 the export window says so |
 | Undo has no redo | A mistaken undo is lost |
 | No way to point a missing clip at a moved video | The clip has to be made again if its copy is gone too |
 | Signed for local use only, not notarized | Other people's Macs will warn or refuse to open it |

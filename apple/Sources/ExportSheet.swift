@@ -12,15 +12,17 @@ final class ExportChoice: ObservableObject {
     let mismatched: [String]        // clips that can't be joined untouched, so the original isn't offered
     let adjusted: [String]          // clips with their own speed or volume, likewise
     let extras: String?             // music or fades, likewise
+    let hdr: Bool                   // some clips are HDR, which only the original keeps
     let tallest: Int                // the footage's picture height and frame rate
     let usual: Int
     let bytes: Int64
     let seconds: Double
 
-    init(mismatched: [String] = [], adjusted: [String] = [], extras: String? = nil, tallest: Int = 1080, usual: Int = 30, bytes: Int64 = 0, seconds: Double = 0) {
+    init(mismatched: [String] = [], adjusted: [String] = [], extras: String? = nil, hdr: Bool = false, tallest: Int = 1080, usual: Int = 30, bytes: Int64 = 0, seconds: Double = 0) {
         self.mismatched = mismatched
         self.adjusted = adjusted
         self.extras = extras
+        self.hdr = hdr
         self.tallest = tallest
         self.usual = usual
         self.bytes = bytes
@@ -28,7 +30,7 @@ final class ExportChoice: ObservableObject {
         height = mismatched.isEmpty && adjusted.isEmpty && extras == nil ? 0 : 1080
     }
     convenience init(_ reel: Reel) {
-        self.init(mismatched: reel.needsConversion, adjusted: reel.adjusted, extras: reel.extras, tallest: reel.shortSide,
+        self.init(mismatched: reel.needsConversion, adjusted: reel.adjusted, extras: reel.extras, hdr: reel.hdr, tallest: reel.shortSide,
                   usual: Int(reel.video.frameDuration.timescale), bytes: reel.bytes, seconds: reel.duration)
     }
 
@@ -187,6 +189,7 @@ private struct ExportOptions: View {
         } else if choice.fps > choice.usual {
             lines.append("Your footage is \(choice.usual) fps, so \(choice.fps) fps repeats frames and won't look smoother.")
         }
+        if choice.height != 0, choice.hdr { lines.append("HDR footage gets normal colours, so it looks right on every screen.") }
         if choice.height != 0, choice.compatible { lines.append("Uses H.264, which plays almost anywhere but makes a bigger file.") }
         return lines.joined(separator: " ")
     }

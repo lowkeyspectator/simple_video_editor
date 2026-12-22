@@ -395,6 +395,17 @@ try await check("h264", three(a, b))
 try await check("h264 with reordering", three(ab, bb))
 try await check("hevc", three(e, f))
 try await check("hevc hdr", three(t, u))
+if only == nil || "hevc hdr".contains(only!) {      // the export window warns about HDR, because other qualities don't keep it
+    func shot(_ r: Recipe) async throws -> Shot { _ = try await source(r); return Shot(path: r.url.path, title: r.name, start: 0, end: 1, sourceDuration: try await Engine.videoDuration(r.url), sourceSize: fileSize(r.url.path)!) }
+    let plain = try await shot(Recipe(name: "plain")), bright = try await shot(t), none = file("no copies")
+    let one = try await Engine.makeReel([plain], copies: none).hdr, two = try await Engine.makeReel([plain, bright], copies: none).hdr
+    expect(!one && two, "hdr: is noticed in one of several clips, and only there", "\(one) \(two)")
+    let out = file("hdr-480.mp4"); remove(out)
+    try await Engine.export([bright], copies: none, to: out, settings: ExportSettings(height: 480)) { _ in }
+    let f = try await AVURLAsset(url: out).loadTracks(withMediaType: .video)[0].load(.formatDescriptions)[0]
+    let curve = CMFormatDescriptionGetExtension(f, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String
+    expect(curve == AVVideoTransferFunction_ITU_R_709_2, "hdr: gets normal colours in 480p", curve ?? "none")
+}
 try await check("two encoders", three(ab, plain))
 try await check("two encoders, other way round", three(plain, ab))
 try await check("from the very start", [Cut(clip: ab, from: 0, to: 8), Cut(clip: e.codec == .hevc ? bb : bb, from: 0, to: 8)])

@@ -159,6 +159,7 @@ struct Reel {
     var needsConversion: [String]   // clips whose shape or rotation can't be joined untouched
     var adjusted: [String]          // clips with their own speed or volume, which an untouched copy can't hold
     var extras: String?             // music or fades, which it can't hold either
+    var hdr: Bool                   // whether any clip is HDR, which only an untouched copy keeps
     var composition: AVMutableComposition
     var video: AVMutableVideoComposition
     var audio: AVAudioMix?          // only when a level changes or there is music
@@ -181,6 +182,7 @@ enum Engine {
         let fps: Float
         let range: CMTimeRange
         let rate: Double        // bytes a second
+        let hdr: Bool
 
         init(_ url: URL, title: String) async throws {
             let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
@@ -189,7 +191,9 @@ enum Engine {
                 throw EngineError.noVideo(title)
             }
             video = v
-            (natural, transform, fps, range) = try await v.load(.naturalSize, .preferredTransform, .nominalFrameRate, .timeRange)
+            let kinds: [AVMediaCharacteristic]
+            (natural, transform, fps, range, kinds) = try await v.load(.naturalSize, .preferredTransform, .nominalFrameRate, .timeRange, .mediaCharacteristics)
+            hdr = kinds.contains(.containsHDRVideo)
             audio = try await asset.loadTracks(withMediaType: .audio).first
             audioRange = try await audio?.load(.timeRange) ?? .invalid
             rate = range.duration.seconds > 0 ? Double(fileSize(url.path) ?? 0) / range.duration.seconds : 0
@@ -387,6 +391,7 @@ enum Engine {
         mix?.inputParameters = sound
         return Reel(needsConversion: Array(Set(odd.map(\.title))).sorted(),
                     adjusted: Array(Set(shots.filter(\.adjusted).map(\.title))).sorted(), extras: finish.extras(clips: shots.count),
+                    hdr: pieces.contains { $0.source.hdr },
                     composition: comp, video: vc, audio: mix, starts: starts, duration: cursor.seconds,
                     directPlayback: joins.isEmpty && shapes.allSatisfy { $0.natural == first.natural && $0.transform == first.transform },
                     bytes: Int64(bytes))
