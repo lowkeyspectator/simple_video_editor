@@ -228,7 +228,7 @@ internal static class Exports
             Check.That((seen.Width, seen.Height) == reel.Size(settings), $"it is {seen.Width}x{seen.Height} instead of {reel.Size(settings)}, and its index says {movie.Video!.Stored}");
         }
         var shown = seen.Lasting(movie.Duration);
-        Check.Note($"{reel.Duration:0.00} s in {took:0.00} s, {shown.Count} pictures ({seen.Pictures.Count - shown.Count} hidden), {new FileInfo(file).Length / 1000} kB, {movie.Video!.Codec}, beeps {string.Join(" ", seen.Beeps.Select(b => $"{b.At:0.000}/{b.Pitch:0}Hz/{b.Level:0.00}"))}");
+        Check.Note($"{reel.Duration:0.00} s in {took:0.00} s, {shown.Count} pictures ({seen.Pictures.Count - shown.Count} hidden), {new FileInfo(file).Length / 1000} kB{(original ? $" (the window says {reel.Bytes / 1000})" : "")}, {movie.Video!.Codec}, beeps {string.Join(" ", seen.Beeps.Select(b => $"{b.At:0.000}/{b.Pitch:0}Hz/{b.Level:0.00}"))}");
         Check.That(Boxes.IndexFirst(file), "the index isn't in front");
         // Pictures with ten bits per colour can't be made again everywhere.
         if (original && Path.GetFileName(first.File) != "hdr.mp4") Check.That(shown.Count == seen.Pictures.Count, "the pictures at the cuts weren't made again");

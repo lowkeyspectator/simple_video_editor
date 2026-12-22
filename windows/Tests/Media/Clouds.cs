@@ -3,8 +3,6 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using Windows.Security.Cryptography;
 using Windows.Storage.Provider;
-using Windows.Win32.UI.Shell;
-using Windows.Win32.UI.Shell.PropertiesSystem;
 
 namespace SimpleVideoEditor.Media.Tests;
 
@@ -14,7 +12,8 @@ internal static class Clouds
     public static async Task All(Engine engine)
     {
         await Check.Run("Facts about videos that are only in the cloud", Facts);
-        await Check.Run("Facts about a cloud that Windows shows in its own windows", Shown);
+        await Check.Run("Notices when a video was downloaded, or taken off the disk", Watch);
+        await Check.Run("Shows the picture that the cloud's own program has", () => Pictures(engine));
         foreach (var policy in Enum.GetValues<CloudFolder.Policy>())
         {
             await Check.Run($"Lists videos in the cloud without a download ({policy})", () => Library(engine, policy));
@@ -43,18 +42,14 @@ internal static class Clouds
         return file;
     }
 
+    /// <summary>What the engine relies on, and what Windows' own words leave open.</summary>
     private static void Facts()
     {
-        using var cloud = new CloudFolder();
-        var film = Films.At(Film);
-        Check.Note($"an ordinary file: {Look(film)}, length {Shell.Length(film)}, picture {Size(Shell.Picture(film, 320))}");
-        Check.Note($"in the cloud: {Look(cloud.Add("one.mp4", film))}");
-        foreach (var f in new DirectoryInfo(cloud.Folder).EnumerateFiles()) Check.Note($"in a list: marks {(int)f.Attributes:X}, {f.Length} bytes, changed {f.LastWriteTimeUtc:s} instead of {File.GetLastWriteTimeUtc(film):s}; {Asked(cloud)}");
-        Questions(cloud, film);
-
+        using var cloud = new CloudFolder { Wait = 40 };
+        Check.Note($"an ordinary file: {Look(Films.At(Film))}");
         // Reading a little of a big one, first with the file still open, and then closed.
-        cloud.Wait = 40;
         var part = cloud.Add("part.mp4", Big(48));
+        Check.Note($"in the cloud: {Look(part)}");
         using (var file = File.OpenRead(part))
         {
             file.ReadExactly(new byte[4096]);
@@ -62,54 +57,43 @@ internal static class Clouds
             Check.Note($"after reading 4096 bytes: {Look(part)}");
         }
         Thread.Sleep(1000);
-        Check.Note($"a second after closing it: {Look(part)}; {Asked(cloud)}; stopped: {string.Join("; ", cloud.Stopped)}; trouble: {string.Join("; ", cloud.Trouble)}");
+        Check.Note($"a second after closing it: {Look(part)}; {Asked(cloud)}; stopped: {string.Join("; ", cloud.Stopped)}");
 
-        // What tells about a change in the folder?
-        var seen = new List<string>();
-        using var marks = Watch(NotifyFilters.Attributes);
-        using var rest = Watch(NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size);
-        FileSystemWatcher Watch(NotifyFilters what)
-        {
-            var watcher = new FileSystemWatcher(cloud.Folder) { NotifyFilter = what };
-            watcher.Created += (_, e) => { lock (seen) seen.Add($"{what}: {e.Name} is new"); };
-            watcher.Changed += (_, e) => { lock (seen) seen.Add($"{what}: {e.Name} changed"); };
-            watcher.EnableRaisingEvents = true;
-            return watcher;
-        }
-        string Seen(string file) { Thread.Sleep(500); lock (seen) { var said = string.Join(", ", seen.Where(s => s.Contains(file)).GroupBy(s => s).Select(g => $"{g.Count()} times {g.Key}")); seen.Clear(); return said; } }
+        // How long after a download is the mark still there?
         cloud.Wait = 0;
-        var watched = cloud.Add("watched.mp4", film);
-        Check.Note($"when it was added: {Seen("watched")}");
-        File.ReadAllBytes(watched);
-        Check.Note($"when it was downloaded: {Seen("watched")}");
-        CloudFolder.Empty(watched);
-        Check.Note($"when it was emptied: {Seen("watched")}");
+        foreach (var (name, film) in new[] { ("small.mp4", Films.At(Film)), ("large.mp4", Big(48)) })
+        {
+            var file = cloud.Add(name, film);
+            var watch = Stopwatch.StartNew();
+            Cloud.Fetch(file, null, default);
+            var took = watch.ElapsedMilliseconds;
+            while (Cloud.Away(new(file)) && watch.ElapsedMilliseconds < took + 5000) Thread.Sleep(1);
+            Check.Note($"{name}: downloaded in {took} ms, and {watch.ElapsedMilliseconds - took} ms later: {Look(file)}");
+        }
     }
 
-    private static void Questions(CloudFolder cloud, string film)
+    /// <summary>The library learns from the folder that a video was downloaded, or taken off the disk again.</summary>
+    private static void Watch()
     {
-        foreach (var how in new[] { GETPROPERTYSTOREFLAGS.GPS_DEFAULT, GETPROPERTYSTOREFLAGS.GPS_FASTPROPERTIESONLY, GETPROPERTYSTOREFLAGS.GPS_BESTEFFORT, GETPROPERTYSTOREFLAGS.GPS_EXTRINSICPROPERTIES, GETPROPERTYSTOREFLAGS.GPS_EXTRINSICPROPERTIESONLY })
-        {
-            var file = cloud.Add($"length {how}.mp4", film);
-            Check.Note($"length with {how}: {Shell.Length(file, how)}; {Asked(cloud)}");
-        }
-        foreach (var how in new[] { SIIGBF.SIIGBF_THUMBNAILONLY | SIIGBF.SIIGBF_INCACHEONLY, SIIGBF.SIIGBF_THUMBNAILONLY, SIIGBF.SIIGBF_THUMBNAILONLY | SIIGBF.SIIGBF_BIGGERSIZEOK })
-        {
-            var file = cloud.Add($"picture {(int)how}.mp4", film);
-            Check.Note($"picture with {how}: {Size(Shell.Picture(file, 320, how))}; {Asked(cloud)}");
-        }
-        var learned = cloud.Add("learned.mp4", film);
-        File.ReadAllBytes(learned);
-        Check.Note($"once all of it was read: {Look(learned)}; {Asked(cloud)}");
-        Check.Note($"length {Shell.Length(learned)}, picture {Size(Shell.Picture(learned, 320))}");
-        Check.Note($"taken off the disk again: 0x{CloudFolder.Empty(learned):X}, {Look(learned)}");
-        Check.Note($"length {Shell.Length(learned)}, picture {Size(Shell.Picture(learned, 320))}, a bigger one {Size(Shell.Picture(learned, 640))}; {Asked(cloud)}");
-        foreach (var trouble in cloud.Trouble) Check.Note(trouble);
+        using var cloud = new CloudFolder();
+        var file = cloud.Add("watched.mp4", Films.At(Film));
+        var changes = 0;
+        using var watcher = new FileSystemWatcher(cloud.Folder) { NotifyFilter = NotifyFilters.Attributes };
+        watcher.Changed += (_, _) => Interlocked.Increment(ref changes);
+        watcher.EnableRaisingEvents = true;
+        Cloud.Fetch(file, null, default);
+        Check.That(SpinWait.SpinUntil(() => Volatile.Read(ref changes) > 0, 3000), "nothing was said about the download");
+        Thread.Sleep(500);
+        Interlocked.Exchange(ref changes, 0);
+        Check.That(CloudFolder.Empty(file) == 0, "it couldn't be taken off the disk");
+        Check.That(SpinWait.SpinUntil(() => Volatile.Read(ref changes) > 0, 3000), "nothing was said when it was taken off the disk");
     }
 
-    private static void Shown()
+    /// <summary>OneDrive's own program gives Windows pictures of videos that aren't here. This one does the same.</summary>
+    private static async Task Pictures(Engine engine)
     {
         var id = $"SveTests!{WindowsIdentity.GetCurrent().User}!one";
+        using var pictures = new CloudPictures();
         try
         {
             using var cloud = new CloudFolder(register: folder =>
@@ -123,9 +107,15 @@ internal static class Clouds
                 };
                 try { StorageProviderSyncRootManager.Register(about); }
                 catch (Exception e) { throw new NotHere($"Windows didn't take the folder: 0x{e.HResult:X8} {e.Message}"); }
+                Check.Note(CloudPictures.Serve(id));
             });
-            Check.Note($"in the cloud: {Look(cloud.Add("one.mp4", Films.At(Film)))}");
-            Questions(cloud, Films.At(Film));
+            var file = cloud.Add("one.mp4", Films.At(Film));
+            var watch = Stopwatch.StartNew();
+            var picture = await engine.PictureAsync(new(file, 3, 480, 3));
+            Check.Note($"{Size(picture)}, {watch.ElapsedMilliseconds} ms, the cloud's program was asked {pictures.Asked} times, length {await engine.LengthAsync(file)}");
+            Check.That(picture is not null && Films.Number(picture) == CloudPictures.Number, "it isn't the picture from the cloud's program");
+            var asked = Asked(cloud);
+            Check.That(asked == "nothing asked for" && Cloud.Stored(file) == 0, asked);
         }
         finally
         {
@@ -184,6 +174,13 @@ internal static class Clouds
         Check.Near(await engine.LengthAsync(film) ?? 0, 20, 0.01, "length in the library");
         var picture = await engine.PictureAsync(new(film, 3, 640, 0));
         Check.That(picture is not null && Films.Number(picture) == 90, $"picture {Size(picture)}");
+
+        // Later Windows needs the space for something else.
+        Check.That(!engine.Away(new(film)), "it is said to be away");
+        Check.That(CloudFolder.Empty(film) == 0, "it couldn't be taken off the disk");
+        Check.That(engine.Away(new(film)), $"nobody noticed that it is gone: {Look(film)}");
+        try { await engine.OpenAsync(film); Check.That(false, "it was opened"); }
+        catch (EditorException e) { Check.That(e.Message.Contains("only in the cloud"), e.Message); }
     }
 
     private static async Task Stop(Engine engine, CloudFolder.Policy policy)
@@ -238,8 +235,10 @@ internal static class Clouds
         cloud.Connect();
         await engine.FetchAsync(file);
         Check.That(!engine.Away(new(file)), $"still away: {Look(file)}");
+        // Whoever opens a file that is gone says so.
         File.Delete(file);
-        try { await engine.FetchAsync(file); Check.That(false, "a file that is gone was downloaded"); }
+        await engine.FetchAsync(file);
+        try { await engine.OpenAsync(file); Check.That(false, "a file that is gone was opened"); }
         catch (EditorException e) { Check.Note($"gone: {e.Message}"); }
     }
 

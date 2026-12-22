@@ -15,13 +15,13 @@ namespace SimpleVideoEditor.Media;
 internal static unsafe class Shell
 {
     /// <summary>Null when Windows doesn't know.</summary>
-    public static double? Length(string file, GETPROPERTYSTOREFLAGS how = GETPROPERTYSTOREFLAGS.GPS_DEFAULT)
+    public static double? Length(string file)
     {
         using var item = Item(file);
         if (item is null) return null;
         var id = IPropertyStore.IID_Guid;
         void* found;
-        if (item.Ptr->GetPropertyStore(how, &id, &found).Failed) return null;
+        if (item.Ptr->GetPropertyStore(GETPROPERTYSTOREFLAGS.GPS_DEFAULT, &id, &found).Failed) return null;
         using var store = new Com<IPropertyStore>((IPropertyStore*)found);
         var key = PInvoke.PKEY_Media_Duration;
         var value = new PROPVARIANT();
@@ -33,13 +33,13 @@ internal static unsafe class Shell
 
     /// <summary>Null when Windows has none.</summary>
     /// <param name="width">The longest side it may have.</param>
-    public static Picture? Picture(string file, int width, SIIGBF how = SIIGBF.SIIGBF_THUMBNAILONLY)
+    public static Picture? Picture(string file, int width)
     {
         using var item = Item(file);
         using var pictures = item?.As<IShellItemImageFactory>();
         if (pictures is null) return null;
         HBITMAP bitmap;
-        if (pictures.Ptr->GetImage(new SIZE(width, width), how, &bitmap).Failed) return null;
+        if (pictures.Ptr->GetImage(new SIZE(width, width), SIIGBF.SIIGBF_THUMBNAILONLY, &bitmap).Failed) return null;
         try { return Read(bitmap); }
         finally { PInvoke.DeleteObject(new HGDIOBJ(bitmap.Value)); }
     }

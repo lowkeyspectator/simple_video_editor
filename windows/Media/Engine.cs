@@ -57,17 +57,22 @@ public sealed class Engine : IMedia, IDisposable
 
     // Downloaded, although Windows still says that they are only in the cloud. Some systems never tell the difference.
     private readonly HashSet<(string File, long Bytes, DateTime Modified)> here = [];
+    private static (string, long, DateTime) Version(FileInfo file) => (file.FullName, file.Length, file.LastWriteTimeUtc);
 
     public bool Away(FileInfo file)
     {
-        if (!Cloud.Away(file)) return false;
-        lock (here) return !here.Contains((file.FullName, file.Length, file.LastWriteTimeUtc));
+        if (Cloud.Away(file)) lock (here) return !here.Contains(Version(file));
+        // What Windows says about this one is true, so it counts again if the file is taken off the disk later.
+        if (file.Exists) lock (here) here.Remove(Version(file));
+        return false;
     }
 
     public Task FetchAsync(string file, IProgress<double>? progress = null, CancellationToken cancel = default) => Task.Factory.StartNew(() =>
     {
         Cloud.Fetch(file, progress, cancel);
-        if (new FileInfo(file) is var now && Cloud.Away(now)) lock (here) here.Add((now.FullName, now.Length, now.LastWriteTimeUtc));
+        // Windows may need a moment to notice.
+        for (var left = 40; left > 0 && Cloud.Away(new(file)); left--) Thread.Sleep(25);
+        if (new FileInfo(file) is var now && Cloud.Away(now)) lock (here) here.Add(Version(now));
     }, cancel, TaskCreationOptions.LongRunning, TaskScheduler.Default).WaitAsync(cancel);
 
     /// <summary>How many seconds a video in the library lasts. Null when it can't be played, and for a video in the cloud when Windows doesn't know. It is never downloaded for this.</summary>

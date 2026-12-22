@@ -50,7 +50,7 @@ internal static unsafe class Cloud
         // Some companies keep old files elsewhere, with programs that only notice when somebody reads.
         if (error != 0 && !cancel.IsCancellationRequested && !refusals.Contains(error)) error = Read(file, progress, cancel);
         cancel.ThrowIfCancellationRequested();
-        if (error == 0) return;
+        if (error is 0 or 2 or 3) return;       // whoever opens a file that is gone will say so
         // Windows shows a message about downloads, too, and somebody stopped this one there.
         if (error == Stopped) throw new OperationCanceledException();
         var title = new ClipName(file).Title;
