@@ -23,13 +23,15 @@ public sealed class Chrome
     public Chrome()
     {
         timer.IsRepeating = false;
-        timer.Tick += (_, _) =>
-        {
-            var left = until - Environment.TickCount64;
-            if (left > 0) { timer.Interval = TimeSpan.FromMilliseconds(left); timer.Start(); }
-            // Narrator reads what is on screen, so nothing may vanish while it runs.
-            else if (holding.Count == 0 && !keyboard && !AutomationPeer.ListenerExists(AutomationEvents.AutomationFocusChanged)) Set(true);
-        };
+        timer.Tick += (_, _) => Careful.Do(Due);
+    }
+
+    private void Due()
+    {
+        var left = until - Environment.TickCount64;
+        if (left > 0) { timer.Interval = TimeSpan.FromMilliseconds(left); timer.Start(); }
+        // Narrator reads what is on screen, so nothing may vanish while it runs.
+        else if (holding.Count == 0 && !keyboard && !AutomationPeer.ListenerExists(AutomationEvents.AutomationFocusChanged)) Set(true);
     }
 
     private void Set(bool idle)

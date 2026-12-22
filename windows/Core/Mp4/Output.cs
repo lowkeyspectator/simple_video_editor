@@ -30,11 +30,11 @@ internal sealed class Output(Plan plan)
                 if (p.Lead is not null) copier.Put(p.Lead);
                 if (p.File is null) continue;
                 var done = 0;
-                foreach (var (at, value) in p.Changes ?? [])
+                foreach (var (at, length, made) in p.Changes ?? [])
                 {
                     copier.Copy(p.File, p.From + done, at - done);
-                    copier.Put([value]);
-                    done = at + 1;
+                    copier.Put(made);
+                    done = at + length;
                 }
                 copier.Copy(p.File, p.From + done, p.Length - done);
             }
@@ -183,6 +183,14 @@ internal sealed class Output(Plan plan)
         }
         w.Close();
 
+        if (packets.Exists(p => p.Start == Picture.OpenStart))
+        {
+            // Some pictures are stored after such a key picture, but shown before it, and lean on the one before. Apple's
+            // players can't jump to those unless the index says what sort of key picture each one is.
+            var starts = packets.Select(p => p.Start).Where(s => s > 0).Distinct().Order().ToList();
+            w.Open("sgpd", 1); w.Text("sync"); w.U32(1); w.U32(starts.Count); foreach (var s in starts) w.U8(s); w.Close();
+            w.Open("sbgp", 0); w.Text("sync"); Runs(packets.Count, i => starts.IndexOf(packets[i].Start) + 1); w.Close();
+        }
         if (lane.Like.Codec == "mp4a")
         {
             // Tells players to decode one packet early after a jump, so the sound starts cleanly.

@@ -20,6 +20,13 @@ internal sealed partial class Session
         Rest(0.35);
     }
 
+    /// <summary>Closes the app and tells how it ended. Zero is how it should be, and -1 means that it didn't.</summary>
+    public int End()
+    {
+        AskToClose();
+        return process.WaitForExit(12000) ? process.ExitCode : -1;
+    }
+
     /// <summary>What Windows wrote down about programs that ended by a mistake.</summary>
     public static string Crashes(DateTime since)
     {

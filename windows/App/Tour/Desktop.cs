@@ -100,6 +100,27 @@ internal static unsafe partial class Desktop
         }
     }
 
+    /// <summary>How many consoles of other programs came up by themselves so far.</summary>
+    public static int Consoles;
+
+    /// <summary>GitHub's machine for Arm opens a console every few minutes, right over the app. From now on, each is put out of sight at once.</summary>
+    public static void Guard()
+    {
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") return;
+        new Thread(() =>
+        {
+            for (; ; Thread.Sleep(20))
+                foreach (var kind in (string[])["ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS"])
+                    for (var window = FindWindowExW(0, 0, kind, null); window != 0; window = FindWindowExW(0, window, kind, null))
+                    {
+                        if (!IsWindowVisible(window) || Mine(window) || Ours(window)) continue;
+                        ShowWindow(window, 0);
+                        Consoles++;
+                        Console.WriteLine($"        a console came up: {Describe(window)}");
+                    }
+        }) { IsBackground = true }.Start();
+    }
+
     /// <summary>Another program that belongs to the test, while there is one.</summary>
     public static uint Helper;
     private static bool Mine(nint window) { GetWindowThreadProcessId(window, out var id); return id == Environment.ProcessId || id == Helper; }
@@ -201,10 +222,15 @@ internal static unsafe partial class Desktop
     public static void Point(double x, double y) { Send(At(x, y, 0)); Thread.Sleep(30); }
     public static void Press(double x, double y, bool right = false)
     {
+        Clear(x, y);
+        Send(At(x, y, right ? 0x8u : 0x2u));
+    }
+    /// <summary>Makes sure that what the mouse does here is done to the tested program.</summary>
+    private static void Clear(double x, double y)
+    {
         nint Below() => GetAncestor(WindowFromPoint(new() { X = (int)x, Y = (int)y }), 2);
         if (!Ours(Below())) Uncover();
-        if (!Ours(Below())) throw new($"Another window is at {x:0}, {y:0}, so nothing was clicked: {Describe(Below())}");
-        Send(At(x, y, right ? 0x8u : 0x2u));
+        if (!Ours(Below())) throw new($"Another window is at {x:0}, {y:0}, so the mouse wasn't used there: {Describe(Below())}");
     }
     public static void Release(double x, double y, bool right = false) => Send(At(x, y, right ? 0x10u : 0x4u));
 
@@ -225,7 +251,7 @@ internal static unsafe partial class Desktop
         Release(toX, toY);
     }
 
-    public static void Wheel(double x, double y, int notches) { Point(x, y); Send(At(x, y, 0x800, notches * 120)); }
+    public static void Wheel(double x, double y, int notches) { Point(x, y); Clear(x, y); Send(At(x, y, 0x800, notches * 120)); }
 
     /// <summary>Presses keys together, such as 0x11 (Ctrl) and 'Z'.</summary>
     public static void Keys(params ushort[] keys)

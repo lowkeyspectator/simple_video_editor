@@ -1,5 +1,4 @@
 using System.Numerics;
-using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Hosting;
 
 namespace SimpleVideoEditor.Views;
@@ -11,11 +10,7 @@ public static class Motion
 
     public static bool On => Look.Desktop.AnimationsEnabled;
 
-    static Motion()
-    {
-        var queue = DispatcherQueue.GetForCurrentThread();
-        Look.Desktop.AnimationsEnabledChanged += (_, _) => queue.TryEnqueue(() => set.ForEach(s => s()));
-    }
+    static Motion() => Look.Desktop.AnimationsEnabledChanged += (_, _) => Careful.Later(() => set.ForEach(s => s()));
 
     /// <summary>Does something now, and again whenever animations are switched on or off. For parts that stay around.</summary>
     private static void Keep(Action apply)

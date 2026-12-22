@@ -209,14 +209,14 @@ internal static class Picture
     /// <summary>What a stored picture means to a decoder, told from its first bytes.</summary>
     internal static Role RoleOf(byte[] entry, SafeFileHandle file, long at, int size)
     {
-        foreach (var (_, header, hevc, layers) in Pieces(entry, file, at, size))
+        foreach (var p in Pieces(entry, file, at, size))
         {
-            if (hevc)
+            if (p.Hevc)
             {
-                int kind = (header >> 9) & 63, layer = (header & 7) - 1;
-                if (kind < 32) return kind == 21 ? Role.Open : kind is >= 16 and <= 20 ? Role.Fresh : kind <= 14 && kind % 2 == 0 && layer == layers - 1 ? Role.Spare : Role.Ordinary;
+                var layer = (p.Header & 7) - 1;
+                if (p.Kind < 32) return p.Kind == OpenStart ? Role.Open : p.Kind is >= 16 and <= 20 ? Role.Fresh : p.Kind <= 14 && p.Kind % 2 == 0 && layer == p.Layers - 1 ? Role.Spare : Role.Ordinary;
             }
-            else if (((header >> 8) & 31) is >= 1 and <= 5 and var kind) return kind == 5 ? Role.Fresh : (header >> 13 & 3) == 0 ? Role.Spare : Role.Ordinary;
+            else if (p.Kind is >= 1 and <= 5) return p.Kind == 5 ? Role.Fresh : (p.Header >> 13 & 3) == 0 ? Role.Spare : Role.Ordinary;
         }
         return Role.Unknown;
     }
@@ -228,42 +228,64 @@ internal static class Picture
     internal static int Mark(byte[] entry, SafeFileHandle file, long at, int size)
     {
         var first = Pieces(entry, file, at, size).Take(2).ToList();
-        if (first.Count < 2 || (first[0].Hevc ? first[0].Header >> 9 & 63 : first[0].Header >> 8 & 31) != (first[0].Hevc ? 35 : 9)) return 0;
+        if (first.Count < 2 || first[0].Kind != (first[0].Hevc ? 35 : 9)) return 0;
         return first[1].At - Packing(entry)!.Value.Prefix;
     }
 
-    /// <summary>The changes that make decoders forget everything before a picture that is only an open start.</summary>
-    internal static (int At, byte Value)[] Freshen(byte[] entry, SafeFileHandle file, long at, int size) =>
-        [.. Pieces(entry, file, at, size).Where(p => p.Hevc && ((p.Header >> 9) & 63) == 21).Select(p => (p.At, (byte)((p.Header >> 8 & 0x81) | 18 << 1)))];
+    /// <summary>What HEVC calls a picture that is an open start, and one that makes decoders forget everything before it.</summary>
+    internal const byte OpenStart = 21, FreshStart = 18;
 
-    /// <summary>A stored picture is a row of pieces, each led by its length. Gives where each piece's own first two bytes are, and what they say.</summary>
-    private static IEnumerable<(int At, int Header, bool Hevc, int Layers)> Pieces(byte[] entry, SafeFileHandle file, long at, int size)
+    /// <summary>What sort of key picture one is, in HEVC's numbers from 16 to 23. 0 for other pictures and codecs.</summary>
+    internal static byte StartOf(byte[] entry, SafeFileHandle file, long at, int size) =>
+        Packing(entry)?.Box == "hvcC" ? (byte)Pieces(entry, file, at, size).Select(p => p.Kind).FirstOrDefault(k => k is >= 16 and <= 23) : (byte)0;
+
+    /// <summary>The first byte of a part of an open start, which makes it a fresh one.</summary>
+    internal static byte Fresh(byte first) => (byte)(first & 0x81 | FreshStart << 1);
+
+    /// <summary>The changes that make decoders forget everything before a picture that is only an open start.</summary>
+    internal static Change[] Freshen(byte[] entry, SafeFileHandle file, long at, int size) =>
+        [.. Pieces(entry, file, at, size).Where(p => p.Hevc && p.Kind == OpenStart).Select(p => new Change(p.At, 1, [Fresh(p.Start[0])]))];
+
+    /// <summary>One of the pieces that a stored picture is made of.</summary>
+    /// <param name="At">Where it begins, after its length.</param>
+    /// <param name="Header">Its first two bytes.</param>
+    /// <param name="Layers">How many layers the recording has that slow decoders can leave out, with the one they can't.</param>
+    /// <param name="Start">As much of it as was read. The next piece takes the place of this.</param>
+    internal readonly record struct Piece(int At, int Length, int Header, bool Hevc, int Layers, ArraySegment<byte> Start)
+    {
+        /// <summary>What it is, in its codec's numbers.</summary>
+        internal int Kind => Hevc ? Header >> 9 & 63 : Header >> 8 & 31;
+    }
+
+    /// <summary>A stored picture is a row of pieces, each led by its length.</summary>
+    internal static IEnumerable<Piece> Pieces(byte[] entry, SafeFileHandle file, long at, int size)
     {
         if (Packing(entry) is not (var box, var prefix)) yield break;
         var hevc = box == "hvcC";
         var layers = 0;
         foreach (var (type, start, _) in Box.In(entry, 86, entry.Length)) if (type == "hvcC") layers = (entry[start + 21] >> 3) & 7;
-        var head = new byte[prefix + 2];
-        for (long p = 0; p + head.Length <= size;)
+        var head = new byte[prefix + 24];
+        for (long p = 0; p + prefix + 2 <= size;)
         {
-            if (RandomAccess.Read(file, head, at + p) < head.Length) yield break;
+            var got = RandomAccess.Read(file, head.AsSpan(0, (int)Math.Min(head.Length, size - p)), at + p);
+            if (got < prefix + 2) yield break;
             long length = 0;
             for (var i = 0; i < prefix; i++) length = length << 8 | head[i];
-            if (length == 0) yield break;       // nothing but zeros, as in a download with a hole
-            yield return ((int)p + prefix, head[prefix] << 8 | head[prefix + 1], hevc, layers);
+            // Nothing but zeros, as in a download with a hole, or damaged.
+            if (length == 0 || p + prefix + length > size) yield break;
+            yield return new((int)p + prefix, (int)length, head[prefix] << 8 | head[prefix + 1], hevc, layers, new(head, prefix, (int)Math.Min(length, got - prefix)));
             p += prefix + length;
         }
     }
 
-    /// <summary>The decoder's start-up data (SPS, PPS and so on) as it would appear inside the picture data.</summary>
-    internal static byte[]? StartUp(byte[] entry)
+    /// <summary>Pieces as they are stored in a picture.</summary>
+    internal static byte[] Pack(List<byte[]> pieces, int prefix)
     {
-        if (Packing(entry) is not (_, var prefix)) return null;
         var w = new BoxWriter();
-        foreach (var set in Sets(entry))
+        foreach (var piece in pieces)
         {
-            for (var i = prefix - 1; i >= 0; i--) w.U8((byte)(set.Length >> (8 * i)));
-            w.Bytes(set);
+            for (var i = prefix - 1; i >= 0; i--) w.U8((byte)(piece.Length >> (8 * i)));
+            w.Bytes(piece);
         }
         return w.Done();
     }

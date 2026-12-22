@@ -18,6 +18,49 @@ internal sealed partial class Session : IDisposable
         Console.WriteLine($"{(good ? "ok      " : "FAILED  ")}{what}");
     }
 
+    /// <summary>
+    /// Does one part of a test. A console that comes up in the middle of it takes a click or a key, or closes a menu. When
+    /// something went wrong in such a part, nobody can tell why, so it starts over with all files as they were.
+    /// </summary>
+    /// <param name="root">Holds everything that the app reads and writes.</param>
+    /// <param name="passing">A folder in it that no other part needs.</param>
+    public static void Undisturbed(string root, string passing, Action part)
+    {
+        var kept = $"{root} kept";
+        var whole = Copied(root, kept, passing);
+        for (var again = 0; ; again++)
+        {
+            var (consoles, failures) = (Desktop.Consoles, Failures);
+            part();
+            if (Failures == failures || Desktop.Consoles == consoles || again == 2 || !whole || !Copied(kept, root, passing)) return;
+            Failures = failures;
+            Console.WriteLine("\n        A console came up in the middle of this part, so what went wrong in it doesn't count, and it starts over.");
+        }
+    }
+
+    /// <summary>Makes a folder hold the same files as another one, if they can be read right now.</summary>
+    private static bool Copied(string from, string to, string except)
+    {
+        try
+        {
+            Directory.CreateDirectory(to);
+            foreach (var file in Directory.GetFiles(to, "*", SearchOption.AllDirectories)) File.Delete(file);
+            foreach (var file in Directory.GetFiles(from, "*", SearchOption.AllDirectories))
+            {
+                var name = Path.GetRelativePath(from, file);
+                if (name.StartsWith(except + Path.DirectorySeparatorChar)) continue;
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(to, name))!);
+                File.Copy(file, Path.Combine(to, name));
+            }
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Console.WriteLine($"        This part can't start over: {e.Message}");
+            return false;
+        }
+    }
+
     /// <summary>Whether the app gets the rights it has for people, instead of those of an administrator.</summary>
     public static bool Plainly;
 
@@ -52,6 +95,7 @@ internal sealed partial class Session : IDisposable
         try { Desktop.Activate(Window); }
         catch { Dispose(); throw; }     // or the next one would only wake this one up
         if (!Desktop.Front(0)) Check(false, "the app's window comes to the front");
+        Thread.Sleep(300);      // Windows can lose a click in the first moment that the window is there
     }
 
     /// <summary>Watches the middle of the screen for some seconds, and keeps a picture whenever it has changed. Returns when that was.</summary>
@@ -175,17 +219,23 @@ internal sealed partial class Session : IDisposable
     public long Memory { get { process.Refresh(); return process.WorkingSet64; } }
     public bool Running { get { process.Refresh(); return !process.HasExited; } }
 
-    public void AskToClose() => process.CloseMainWindow();
+    private bool asked;
+    public void AskToClose() { asked = true; process.CloseMainWindow(); }
 
     public void Close()
     {
-        if (Running) process.CloseMainWindow();
+        if (Running) AskToClose();
         Check(process.WaitForExit(12000), "the app closes");
     }
 
     public void Dispose()
     {
-        if (Running) { process.CloseMainWindow(); if (!process.WaitForExit(6000)) process.Kill(); }
+        var early = !Running && !asked;
+        if (Running) AskToClose();
+        if (!process.WaitForExit(6000)) process.Kill();
+        // A crash leaves a number that says what kind it was.
+        else if (process.ExitCode != 0) Check(false, $"the app crashed, it ended with 0x{process.ExitCode:X8}");
+        else if (early) Console.WriteLine("        The app had ended before it was asked to.");
         process.Dispose();
     }
 }

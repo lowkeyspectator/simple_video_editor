@@ -103,12 +103,16 @@ static std::vector<Seen> pictures(const wchar_t* path, bool jumping) {
     printf("  pictures %zu, seen %zu: %s\n  pictures whose stated length is wrong: %d\n", all.size(), seen.size(), runs(seen).c_str(), odd);
 
     if (!jumping) return seen;
-    // Jumping: read on from wherever Windows starts to the picture on screen at that time.
-    int wrong = 0, jumps = 0; srand(5); double slowest = 0;
+    // Jumping: read on from wherever Windows starts to the picture on screen at that time. Windows' reader sometimes waits forever when it
+    // comes from close to the end and hasn't reached it, with any video. The app avoids that by opening the file anew, and so does this.
+    int wrong = 0, jumps = 0; srand(5); double slowest = 0, last = 0; bool over = true;
+    const double risky = seen.empty() ? 0 : seen[seen.size() - min(seen.size(), (size_t)100)].time;
     for (int i = 0; i < 25 && !seen.empty(); i++) {
         size_t k = (size_t)rand() % seen.size(); double want = seen[k].time + 0.002; snprintf(doing, sizeof doing, "going to %.4f, jump %d", want, i + 1); LARGE_INTEGER a, b, f; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a);
+        if (!over && last >= risky && (bad(MFCreateSourceReaderFromURL(path, nullptr, &r), "open") || !decode(r.Get()))) break;
         PROPVARIANT z; InitPropVariantFromInt64((LONGLONG)(want * 1e7), &z); if (bad(r->SetCurrentPosition(GUID_NULL, z), "jump")) break;
-        Seen now{ -1, -1 }, after; while (next(r.Get(), after) && after.time <= want) now = after;
+        Seen now{ -1, -1 }, after{ -1, -1 }; while (!(over = !next(r.Get(), after)) && after.time <= want) now = after;
+        last = after.time;
         QueryPerformanceCounter(&b); slowest = max(slowest, (double)(b.QuadPart - a.QuadPart) / f.QuadPart); jumps++;
         if (now.number != seen[k].number) { if (wrong++ < 4) printf("  jump to %.4f shows %.4f #%d, not #%d\n", want, now.time, now.number, seen[k].number); }
     }

@@ -13,6 +13,10 @@ public sealed record Picture(int Width, int Height, byte[] Pixels);
 /// <summary>Reads and writes video files with Media Foundation.</summary>
 public sealed class Engine : IMedia, IDisposable
 {
+    /// <summary>Something went wrong that nobody has to be told about, but that is worth writing down. Comes from any thread.</summary>
+    public static event Action<Exception>? Noticed;
+    internal static void Notice(Exception what) => Noticed?.Invoke(what);
+
     private readonly Opener opener;
     private readonly Gpus gpus = new();
     private readonly Stills stills;
@@ -58,15 +62,17 @@ public sealed class Engine : IMedia, IDisposable
     {
         var video = await OpenAsync(file, cancel);
         if (!video.HasSound) return null;
-        using var sound = new SoundReader(video.Playable, video.SoundLead);
+        using var sound = new SoundReader(video);
         return Levels.Read(sound, first, blocks, cancel);
     }, cancel);
 
-    public Task ExportAsync(Reel reel, ExportSettings settings, string destination, IProgress<double>? progress = null, CancellationToken cancel = default) => Task.Factory.StartNew(() =>
+    public Task<double?> SongAsync(string file, CancellationToken cancel = default) => Task.Run(() => Songs.Length(file), cancel).WaitAsync(cancel);
+
+    public Task<string> ExportAsync(Reel reel, ExportSettings settings, string destination, IProgress<double>? progress = null, CancellationToken cancel = default) => Task.Factory.StartNew(() =>
     {
         var files = reel.Pieces.Select(p => p.Source).DistinctBy(s => s.File).ToDictionary(s => s.File);
         using var patches = new Scraps();
-        new Exporter(reel, settings, new Remaker(f => files[f], patches.Folder).Make, progress, cancel).Run(destination);
+        return new Exporter(reel, settings, new Remaker(f => files[f], patches.Folder).Make, progress, cancel).Run(destination);
     }, cancel, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
     /// <summary>Null when the picture can't be read.</summary>

@@ -53,6 +53,8 @@ internal sealed class FakeMedia : IMedia
     public (Reel Reel, ExportSettings Settings, string Destination)? Exported { get; private set; }
     public TaskCompletionSource? Hold { get; set; }
     public Exception? Trouble { get; set; }
+    /// <summary>Where a finished video goes when the file to replace is in use.</summary>
+    public string? Instead { get; set; }
     /// <summary>While set, opening this file waits.</summary>
     public (string File, TaskCompletionSource Until)? Slow { get; set; }
 
@@ -91,14 +93,16 @@ internal sealed class FakeMedia : IMedia
         return Loudness is { } loud ? [.. Enumerable.Range(first, blocks).Select(b => Enumerable.Repeat(loud(b), Levels.Count).ToArray())] : null;
     }
 
-    public async Task ExportAsync(Reel reel, ExportSettings settings, string destination, IProgress<double>? progress = null, CancellationToken cancel = default)
+    public async Task<string> ExportAsync(Reel reel, ExportSettings settings, string destination, IProgress<double>? progress = null, CancellationToken cancel = default)
     {
         progress?.Report(0.5);
         if (Hold is { } hold) await hold.Task.WaitAsync(cancel);
         if (Trouble is { } trouble) throw trouble;
-        File.WriteAllText(destination, "a video");
+        var file = Instead ?? destination;
+        File.WriteAllText(file, "a video");
         Exported = (reel, settings, destination);
         progress?.Report(1);
+        return file;
     }
 }
 

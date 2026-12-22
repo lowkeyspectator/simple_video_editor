@@ -1,10 +1,9 @@
-# Uses the installer the way a person does, in four parts that build on each other. Each is a step of its own on GitHub,
+# Uses the installer the way a person does, in three parts that build on each other. Each is a step of its own on GitHub,
 # which shows where it stopped even if the whole machine hangs. Needs the folder with the installer.
-param($From, [ValidateSet('install', 'open', 'update', 'remove')] $Part)
+param($From, [ValidateSet('install', 'use', 'remove')] $Part)
 $ErrorActionPreference = 'Stop'
 . $PSScriptRoot\desk.ps1
 [Desk]::Limit(150)
-[Desk]::Guard('simple_video_editor')
 $failed = 0
 function Check($what, $so) { if ($so) { "ok      $what" } else { "FAILED  $what"; $script:failed++ } }
 
@@ -18,6 +17,7 @@ $listed = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{C16E2285-1
 $own = "$env:LOCALAPPDATA\simple_video_editor"
 $highlights = "$([Environment]::GetFolderPath('MyVideos'))\simple_video_editor"
 function App { Get-Process simple_video_editor -ErrorAction Ignore | Where-Object MainWindowHandle -NE 0 }
+
 function Open-Setup {
     Start-Process $setup.FullName
     $window = Wait-For { [Desk]::Windows() | Where-Object Kind -EQ TWizardForm } 40
@@ -54,7 +54,7 @@ if ($Part -eq 'install') {
     Check "Windows lists it among the installed apps: $($about.DisplayName) $($about.DisplayVersion) by $($about.Publisher), $([Math]::Round($about.EstimatedSize / 1KB)) MB" $about
 }
 
-if ($Part -eq 'open') {
+if ($Part -eq 'use') {
     $offered = [Desk]::Offered('.mp4')
     $offered | ForEach-Object { "        $_" }
     Check '"Open with" offers it for videos' ($offered -match [Regex]::Escape($exe))
@@ -71,14 +71,31 @@ if ($Part -eq 'open') {
     "        its title: $((App).MainWindowTitle)"
     Start-Sleep 2
     Save-Picture 'open-with'
-}
 
-if ($Part -eq 'update') {
+    "`nUpdating in the middle of playing"
+    # Soon after the app started, because the program that runs all this for GitHub still looks into the app's files then.
+    # Setup must leave it alone.
     $running = App
     $again = Start-Process $setup.FullName '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=again.log' -Wait -PassThru
     Check "installing again works (code $($again.ExitCode))" ($again.ExitCode -eq 0 -and (Test-Path $exe))
     Check 'and closes the running app first, the way its own X does' ($running.HasExited -and (Select-String -Quiet 'The app has closed' again.log))
     if ($failed) { Get-Content again.log -Tail 60 -ErrorAction Ignore }
+
+    "`nUpdating while the app can't close yet"
+    Start-Process $link
+    $running = Wait-For { App } 30
+    Start-Sleep 2
+    [Desk]::NtSuspendProcess($running.Handle) | Out-Null
+    Invoke-Click (Open-Setup) 'Install' -Once | Out-Null
+    $question = Wait-For { [Desk]::Windows() | Where-Object { $_.Program -like '*-setup*' -and $_.Kind -ne 'TWizardForm' } | Select-Object -First 1 } 25
+    Check 'the installer says that it is still open' $question
+    $button = 'Try again', 'Retry' | Where-Object { $question -and (Find-Part $question $_) }
+    if ($question) { Save-Picture 'still-open' $question } else { Save-Picture 'failed'; [Desk]::Windows() | ForEach-Object { "        $_" } }
+    [Desk]::NtResumeProcess($running.Handle) | Out-Null
+    if ($button) { Invoke-Click $question $button | Out-Null }
+    Check 'and goes on once it has closed' (Wait-For { $running.HasExited -and (App) } 60)
+    (App)?.CloseMainWindow() | Out-Null
+    Check 'the new one closes too' (Wait-For { !(Get-Process simple_video_editor -ErrorAction Ignore) } 15)
 }
 
 if ($Part -eq 'remove') {

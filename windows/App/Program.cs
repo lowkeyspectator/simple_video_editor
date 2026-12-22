@@ -11,11 +11,13 @@ public static class Program
     [STAThread]
     private static void Main()
     {
+        App.Reached("the program");
         WinRT.ComWrappersSupport.InitializeComWrappers();
         if (HandOver()) return;
+        App.Reached("no other copy");
         Application.Start(_ =>
         {
-            SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
+            SynchronizationContext.SetSynchronizationContext(new Careful(DispatcherQueue.GetForCurrentThread()));
             new App();
         });
     }

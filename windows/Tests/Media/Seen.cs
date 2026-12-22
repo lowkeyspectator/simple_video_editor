@@ -64,6 +64,11 @@ internal sealed unsafe class Seen
         Beeps = Listen(blocks, ears.Rate, ears.Channels);
     }
 
+    /// <summary>Without the few that joining can leave in a file although they are gone in a blink, or only begin when it is over.</summary>
+    /// <param name="length">The file's, in seconds.</param>
+    public List<(double Time, int Number, int Visible)> Lasting(double length) =>
+        Pictures.Where((p, i) => (i + 1 == Pictures.Count ? length : Pictures[i + 1].Time) - p.Time > 0.0005).ToList();
+
     /// <summary>Finds every beep in the first channel.</summary>
     /// <param name="threshold">Compressed sound can be heard very faintly a little before it begins. That doesn't count.</param>
     public static List<Beep> Listen(List<(double At, float[] Samples)> blocks, int rate, int channels, float threshold = 0.09f)

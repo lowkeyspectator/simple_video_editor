@@ -18,7 +18,8 @@ Console.OutputEncoding = System.Text.Encoding.UTF8;
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 Console.WriteLine($"Screen: {Desktop.Enlarge()}, {Environment.ProcessorCount} processor cores");
 Desktop.Dark(true);
-// Some of these machines open a console now and then, right over the app.
+Desktop.Guard();
+// Other windows may still come up over the app.
 new Thread(() => { while (true) { Thread.Sleep(400); Desktop.Uncover(); } }) { IsBackground = true }.Start();
 
 const ushort Ctrl = 0x11, Shift = 0x10, Alt = 0x12, Enter = 0x0D, Esc = 0x1B, Space = 0x20, End = 0x23, HomeKey = 0x24, Left = 0x25, Right = 0x27, F11 = 0x7A;
@@ -60,7 +61,11 @@ void Put(string from, string name, int days)
 
 void Part(string name, Action run)
 {
-    if (parts.Length > 0 && !parts.Contains(name)) return;
+    if (parts.Length == 0 || parts.Contains(name)) Undisturbed(root, "Finished", () => Try(name, run));
+}
+
+void Try(string name, Action run)
+{
     var clock = Stopwatch.StartNew();
     Console.WriteLine($"\n{name}");
     Desktop.Uncover();
@@ -80,15 +85,26 @@ void Part(string name, Action run)
     Console.WriteLine($"        {clock.Elapsed.TotalSeconds:0} s");
 }
 
-Session Open() => new(exe, home);
+Session Open()
+{
+    var app = new Session(exe, home);
+    // Windows passes a click on only a tenth of a second after the window came up, which is sooner than a person can click.
+    Rest(0.5);
+    return app;
+}
 
 /// <summary>The numbers can only be read where a video fills the screen. Going back to the library leaves the full screen.</summary>
 void Fill(Session app)
 {
-    if (Desktop.Bounds(app.Window) is var now && now.Width >= Desktop.Whole.Width && now.Height >= Desktop.Whole.Height) return;
-    app.Keys(F11);
-    Rest(1);
+    // The key may have gone to a window that came up just then.
+    for (var i = 0; i < 3 && Desktop.Bounds(app.Window) is var now && (now.Width < Desktop.Whole.Width || now.Height < Desktop.Whole.Height); i++)
+    {
+        app.Keys(F11);
+        Rest(1);
+    }
 }
+
+var nothing = 0;
 
 /// <summary>Watches what is on the screen, and once more if a window of another program came up meanwhile.</summary>
 Watched Look(Session app, double seconds, Action begin)
@@ -97,7 +113,14 @@ Watched Look(Session app, double seconds, Action begin)
     {
         begin();
         var seen = Numbers.Watch(seconds);
-        if (again == 5 || Desktop.Front(0)) return seen;
+        var alone = Desktop.Front(0);
+        if (seen.Seen.All(s => s.Number < 0))
+        {
+            // To know what was there instead.
+            using var picture = Desktop.Capture(Desktop.Whole);
+            picture.Save(Path.Combine(Out, $"no-numbers-{++nothing}.png"));
+        }
+        if (again == 5 || alone) return seen;
         Console.WriteLine("        another window came up, so once more");
         Desktop.Uncover();
         Desktop.Activate(app.Window);
@@ -231,13 +254,22 @@ Part("watch", () =>
         }
         if (film == films[0])
         {
-            // What is left when only the picture moves.
+            // Looking at the screen holds up everything that is drawn there, so this is what it takes while nobody looks.
+            for (var i = 0; i < 5 && !app.Has("Playback speed, 1 times", 0); i++) Say('[');
+            double Load(double seconds)
+            {
+                var (work, clock) = (app.Work, Stopwatch.StartNew());
+                Rest(seconds);
+                return (app.Work - work).TotalSeconds / clock.Elapsed.TotalSeconds * 100;
+            }
             app.Keys(HomeKey);
+            Rest(1);
             Desktop.Keys(Space);
-            Rest(4.5);
-            var (work, clock) = (app.Work, Stopwatch.StartNew());
-            Rest(5);
-            Console.WriteLine($"        with the controls out of sight it takes {(app.Work - work).TotalSeconds / clock.Elapsed.TotalSeconds * 100:0} %");
+            Desktop.Point(Desktop.Whole.Width / 2, Desktop.Whole.Height / 2);      // the controls stay while the pointer is on them
+            Rest(0.3);
+            var with = Load(2);
+            Rest(2.5);
+            Console.WriteLine($"        while nobody looks it takes {with:0} % with the controls, and {Load(5):0} % without them");
             using (var picture = Desktop.Capture(Desktop.Whole)) picture.Save(Path.Combine(Out, "controls-hidden.png"));
             app.Keys(Space);
         }
@@ -288,7 +320,8 @@ void Play(Session app, string what, Expected due)
     {
         for (var i = 0; i < 3 && !app.Has("Watch video, Crowd*", 0.5); i++) { app.Keys(Alt, Left); Rest(0.5); }
         Fill(app);
-        var (x, y) = Middle(app.Get("Play highlights*"));
+        // The button's tooltip has the same name, and lies over a video.
+        var (x, y) = Middle(app.Get("Play highlights*", ControlType.Button));
         Desktop.Click(x, y);
     });
     var trouble = seen.Compare(due, 1, out var summary);
@@ -310,10 +343,23 @@ string? Export(Session app, string choice, bool smaller, string name)
     app.Click("Export…", ControlType.Button);
     Rest(2);
     var file = Path.Combine(finished, $"{name}.mp4");
-    Desktop.Keys(Ctrl, 'A');
-    Desktop.Type(file);
     var clock = Stopwatch.StartNew();
-    app.Keys(Enter);
+    // A window of another program may come up and take some of what is typed.
+    for (var i = 0; i < 5; i++)
+    {
+        if (i > 0) { Desktop.Uncover(); Desktop.Activate(Numbers.GetLastActivePopup(app.Window)); }
+        try
+        {
+            Desktop.Keys(Alt, 'N');
+            Desktop.Keys(Ctrl, 'A');
+            Desktop.Type(file);
+            clock.Restart();
+            Desktop.Keys(Enter);
+        }
+        catch (Exception) when (i < 4) { continue; }
+        for (var w = 0; w < 10 && app.Has("Save As", 0); w++) Rest(0.3);
+        if (!app.Has("Save As", 0)) break;
+    }
     if (app.See(e => e.Current.Name is "Your highlights are ready" or "Something went wrong", 150)?.Current.Name is not "Your highlights are ready")
     {
         var said = string.Join(" ", app.Names().Where(n => n.Contains("“The ")));

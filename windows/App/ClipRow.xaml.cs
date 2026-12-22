@@ -28,11 +28,12 @@ public sealed partial class ClipRow : UserControl
         var found = editor.Located.TryGetValue(id, out var footage);
         var missing = !found && !editor.Looking;
 
-        Heading.Text = $"Clip {Index + 1}";
+        Heading.Text = $"Clip {Index + 1}{(missing ? "  ·  Missing" : "")}";
         var parts = new List<string> { missing ? "Missing" : $"{shot.Duration:0.0} s" };
         if (shot.Pace != 1) parts.Add(Look.Rate(shot.Pace));
         if (shot.Loudness == 0) parts.Add("Muted"); else if (shot.Loudness < 1) parts.Add(Look.Percent(shot.Loudness));
-        Details.Text = string.Join("  ·  ", parts);
+        // The name tells which video to look for.
+        Details.Text = missing ? shot.Title : string.Join("  ·  ", parts);
 
         Art.Visibility = Look.Unless(missing);
         Lost.Visibility = Search.Visibility = Look.When(missing);
@@ -46,7 +47,7 @@ public sealed partial class ClipRow : UserControl
         Mark.Style = (Style)Resources[active ? "MarkPlaying" : "MarkResting"];
 
         Description = $"Clip {Index + 1} of {editor.Shots.Count}, {shot.Title}, {string.Join(", ", parts)}{(active ? ", playing now" : "")}";
-        ToolTipService.SetToolTip(Face, $"{shot.Title}\nClick to trim. Drag to reorder.");
+        ToolTipService.SetToolTip(Face, $"{shot.Title}\nClick to {(missing ? "find the video" : "trim")}. Drag to reorder.");
     }
 
     private void Entered(object sender, PointerRoutedEventArgs e) { near = true; Update(); }

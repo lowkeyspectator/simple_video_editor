@@ -47,17 +47,23 @@ public sealed partial class App : Application
             // Everything is saved as it happens, so carrying on is better than losing a running export.
             e.Handled = Window is not null;
         };
+        // Nothing helps on any other thread. But a bug report can say what it was.
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Note((Exception)e.ExceptionObject);
     }
 
     protected override void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
     {
+        Reached("WinUI");
         Settings = new(Path.Combine(Local, "settings.json"));
+        Engine.Noticed += Note;
         Engine = new();
         Player = new(Engine);
         Editor = new(new Store(Home), Settings, Engine, Player);
         GrowIcons();
+        Reached("editor");
         Window = new();
-        Editor.Start();
+        Reached("window");
+        Careful.Do(Editor.Start);       // whatever happens in there, the window has to be seen
         Window.Appear();
 
         Open(Environment.GetCommandLineArgs());
@@ -70,9 +76,25 @@ public sealed partial class App : Application
                 ILaunchActivatedEventArgs launch => [.. Words().Matches(launch.Arguments).Select(m => m.Value.Trim('"'))],
                 _ => []
             };
-            Window.DispatcherQueue.TryEnqueue(() => Open(words));
+            Careful.Later(() => Open(words));
         };
+#if DRIVE
+        Stumble(Environment.GetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_STUMBLE"));
+#endif
     }
+
+#if DRIVE
+    /// <summary>One mistake on purpose. The tour looks whether the app lives on.</summary>
+    private static async void Stumble(string? where)
+    {
+        var left = where is null ? 0 : 1;
+        void Fall() { if (left-- > 0) throw new InvalidOperationException($"On purpose, in {where}."); }
+        if (where == "an event of XAML") Window.View.SizeChanged += (_, _) => Fall();
+        await Task.Delay(1000);
+        if (where == "the queue") Careful.Later(Fall);
+        if (where == "a method that waited") Fall();
+    }
+#endif
 
     /// <summary>Icons grow with the text size that is chosen in Windows, but half as much, so the words keep their room.</summary>
     private void GrowIcons()
@@ -92,9 +114,35 @@ public sealed partial class App : Application
     // XAML says that something went wrong inside it, but not what. The last few exceptions before it do.
     private static readonly Queue<Exception> behind = new();
 
+    private static readonly System.Text.StringBuilder reached = new();
+
+    /// <summary>Notes how long after its start the app got here. It only counts in a build for the tour.</summary>
+    [System.Diagnostics.Conditional("DRIVE")]
+    public static void Reached(string what, bool last = false)
+    {
+        reached.Append($"{what} {(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds:0}, ");
+        if (last) Jot("start.txt", $"{reached}\n");
+    }
+
+    [ThreadStatic] private static bool jotting;
+
+    /// <summary>Writes something down for the tour, which may be reading it right now. It only counts in a build for that.</summary>
+    [System.Diagnostics.Conditional("DRIVE")]
+    public static void Jot(string file, string words)
+    {
+        if (jotting) return;
+        jotting = true;
+        try { File.AppendAllText(Path.Combine(Home, file), words); }
+        catch (IOException) { }
+        jotting = false;
+    }
+
+    private static int noted;
+
     /// <summary>Keeps the details of something unexpected, for a bug report.</summary>
     public static void Note(Exception e)
     {
+        if (Interlocked.Increment(ref noted) > 50) return;      // the same mistake can come with every frame
         try
         {
             string causes;

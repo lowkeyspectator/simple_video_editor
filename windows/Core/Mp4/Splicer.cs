@@ -78,7 +78,7 @@ public static class Splicer
             made = 0.85;
             plan.Fill(remake(movies[cuts[0].File], patches, Portion.Of(progress, 0, made), cancel));
         }
-        plan.Finish();
+        plan.Finish(cancel);
         cancel.ThrowIfCancellationRequested();
         new Output(plan).Write(output, Portion.Of(progress, made, 1 - made), cancel);
     }

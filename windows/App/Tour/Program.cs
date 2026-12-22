@@ -14,6 +14,7 @@ Out = Path.GetFullPath(args[2]);
 var parts = args[3..];
 Directory.CreateDirectory(Out);
 Console.OutputEncoding = System.Text.Encoding.UTF8;
+Desktop.Guard();
 Console.WriteLine($"Screen: {Desktop.Enlarge()}");
 Plainly = true;
 
@@ -88,11 +89,73 @@ void Round(string name)
     app.Close();
 }
 
-/// <summary>What the app had to do in each of the last seconds. It only counts in a build for this tour.</summary>
-void Worked(string what, string home, int seconds)
+/// <summary>Fills the screen and goes back. The film has to reach every edge, and the window has to look as before.</summary>
+void Fill(Session app, string name)
 {
-    var notes = Path.Combine(root, home, "work.txt");
-    if (File.Exists(notes)) Console.WriteLine($"        {what}, layouts/frames/slowest frame in ms of each second: {string.Join("  ", File.ReadAllText(notes).Split(' ', StringSplitOptions.RemoveEmptyEntries).TakeLast(seconds))}");
+    app.Settle();
+    var place = System.Drawing.Rectangle.Intersect(System.Drawing.Rectangle.Inflate(Desktop.Bounds(app.Window), 2, 2), Desktop.Whole);
+    var frame = Desktop.Frame(app.Window);
+    using var before = Desktop.Capture(place);
+    app.Keys(F11);
+    Rest(1);
+    app.Shot(name);
+    var seams = Desktop.Seams(Desktop.Whole);
+    Check(seams == "", $"in full screen the picture reaches every edge ({seams}{Desktop.Frame(app.Window)})");
+    app.Keys(Esc);
+    app.Settle();
+    using var after = Desktop.Capture(place);
+    var (now, changed) = (Desktop.Frame(app.Window), Desktop.Changed(before, after));
+    Check(changed < 60 && now == frame, $"afterwards the window is as it was ({changed} dots differ{(now == frame ? "" : $", and it is {now} after {frame}")})");
+    if (changed >= 60) app.Shot($"{name}-after");
+}
+
+/// <summary>Reads from the dots on the screen whether the strip and the line below it show the clip that is chosen, no longer and no shorter.</summary>
+void Measure(Session app, string when)
+{
+    var line = app.Get("Position in video", ControlType.Slider);
+    var length = ((RangeValuePattern)line.GetCurrentPattern(RangeValuePattern.Pattern)).Current.Maximum;
+    // The knob counts as a part of the line. At one of its ends it would make the line longer than it is, and on the yellow part it would cover that.
+    ((RangeValuePattern)line.GetCurrentPattern(RangeValuePattern.Pattern)).SetValue(length * 0.75);
+    app.Settle();
+    var (start, end) = (app.Get("Start of the clip"), app.Get("End of the clip"));
+    var (strip, all, a, b) = (app.Get("Trim strip").Current.BoundingRectangle, line.Current.BoundingRectangle, start.Current.BoundingRectangle, end.Current.BoundingRectangle);
+    // The sky is as bright everywhere in this video. Outside the clip it is dimmed to a third.
+    var sky = Desktop.Row(strip.Left, a.Top + a.Height * 0.3, strip.Width).Select(Desktop.Light).ToArray();
+    int[] Cut(double from, double to) => sky[(int)Math.Clamp(from - strip.Left, 0, sky.Length)..(int)Math.Clamp(to - strip.Left, 0, sky.Length)];
+    var inside = Cut(a.Right + 1, b.Left - 1);
+    var usual = inside.Order().ElementAt(inside.Length / 2);
+    var (dark, bright) = (inside.Count(d => d < usual * 0.6), Cut(strip.Left, a.Left - 1).Concat(Cut(b.Right + 1, strip.Right)).Count(d => d > usual * 0.6));
+    Check(dark == 0 && bright < 6, $"{when} exactly what isn't chosen is dimmed (dark {dark} of {inside.Length} dots inside, bright {bright} outside)");
+    // The yellow part is a little higher than the line, so nothing else is beside its uppermost dots.
+    var gold = Desktop.Row(all.Left, all.Top + all.Height / 2 - 2.5 * a.Width / 16, all.Width);
+    bool Yellow(System.Drawing.Color c) => c is { R: > 200, G: > 160, B: < 120 };
+    double from = app.Value(start) / length * all.Width, to = app.Value(end) / length * all.Width;
+    int first = Array.FindIndex(gold, Yellow), last = Array.FindLastIndex(gold, Yellow) + 1;
+    Check(Math.Abs(first - from) <= 2 && Math.Abs(last - to) <= 2, $"{when} the yellow part of the line is as long as the clip (dots {first} to {last}, out of the times {from:0.0} to {to:0.0})");
+}
+
+/// <summary>What the app had to do in each of the last seconds. It only counts in a build for this tour.</summary>
+void Worked(string what, string home, int seconds) =>
+    Console.WriteLine($"        {what}, layouts/frames/slowest frame in ms of each second: {string.Join("  ", Notes(home, "work.txt").Split(' ', StringSplitOptions.RemoveEmptyEntries).TakeLast(seconds))}");
+
+/// <summary>What the app wrote down for this tour. It may be writing right now.</summary>
+string Notes(string home, string file)
+{
+    var path = Path.Combine(root, home, file);
+    if (!File.Exists(path)) return "";
+    using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+    return new StreamReader(stream).ReadToEnd();
+}
+
+/// <summary>Gives a file's whole path to one of Windows' own dialogs. The first one takes a while to open.</summary>
+void Name(Session app, string file, string shot = "")
+{
+    app.Has("File name:", 30);
+    Rest(1);
+    if (shot != "") app.Shot(shot);
+    Desktop.Keys(Ctrl, 'A');
+    Desktop.Type(file);
+    app.Keys(Enter);
 }
 
 object Saved(string file, double from, double to, double length, long? size = null) => new
@@ -102,18 +165,23 @@ object Saved(string file, double from, double to, double length, long? size = nu
 
 void Part(string name, Action run)
 {
-    if (parts.Length > 0 && !parts.Contains(name)) return;
+    if (parts.Length == 0 || parts.Contains(name)) Undisturbed(root, "Many videos", () => Try(name, run));
+}
+
+void Try(string name, Action run)
+{
     var clock = Stopwatch.StartNew();
     var began = DateTime.Now;
     Console.WriteLine($"\n{name}");
     Desktop.Uncover();
+    var failures = Failures;
     try { run(); }
     catch (Exception e)
     {
         Check(false, $"{name}: {e.Message}\n{e.StackTrace}");
-        Console.WriteLine(Crashes(began));
         if (File.Exists(Path.Combine(Out, "failed.png"))) File.Move(Path.Combine(Out, "failed.png"), Path.Combine(Out, $"failed-{name}.png"), true);
     }
+    if (Failures > failures) Console.WriteLine(Crashes(began));
     foreach (var notes in Directory.GetFiles(root, "problems.txt", SearchOption.AllDirectories))
     {
         Check(false, $"the app noted a problem:\n{File.ReadAllText(notes)}");
@@ -133,6 +201,7 @@ Part("start", () =>
         var appears = Appears(app, clock);
         var changes = Film($"start-{name}", 4);
         Console.WriteLine($"        {name}: the window appears after {appears.Result:0} ms, and the last change comes {changes.LastOrDefault() - appears.Result:0} ms later");
+        Console.WriteLine($"        {Notes("main", "start.txt").TrimEnd().Split('\n')[^1]}");
         app.CloseMainWindow();
         if (!app.WaitForExit(8000)) app.Kill();
     }
@@ -293,22 +362,7 @@ Part("watch", () =>
     app.Shot("added");
     app.Click("Undo");
     Check(app.Gone("Show your clip"), "Undo takes the clip out again");
-    app.Keys(F11);
-    Rest(1);
-    app.Shot("full-screen");
-    using (var picture = Desktop.Capture(Desktop.Whole))
-    {
-        var (w, h) = (picture.Width, picture.Height);
-        // The outermost dot against its neighbour, in the middle of each side.
-        bool Alike(int x, int y, int nextX, int nextY)
-        {
-            var (a, b) = (picture.GetPixel(x, y), picture.GetPixel(nextX, nextY));
-            return Math.Abs(a.R - b.R) + Math.Abs(a.G - b.G) + Math.Abs(a.B - b.B) < 24;
-        }
-        Check(Alike(0, h / 2, 1, h / 2) && Alike(w - 1, h / 2, w - 2, h / 2) && Alike(w / 3, 0, w / 3, 1) && Alike(w / 3, h - 1, w / 3, h - 2),
-            $"in full screen the picture reaches every edge ({Desktop.Frame(app.Window)})");
-    }
-    app.Keys(Esc);
+    Fill(app, "full-screen");
     app.Size(600, 760);
     app.Shot("watch-narrow");
     app.Close();
@@ -336,6 +390,19 @@ Part("cost", () =>
     app.Size(640, 480);
     Rest(3);
     Console.WriteLine($"        in a small window {app.Cost(4)}");
+    app.Size(1280, 860);
+    app.Keys(Space);
+    app.Get("Play");
+    var line = app.Get("Position in video").Current.BoundingRectangle;
+    Desktop.Click(line.X + line.Width * 0.98, line.Y + line.Height / 2);
+    app.Keys(Space);
+    Rest(3);
+    Check(app.Has("Play") && app.Value(app.Get("Position in video")) > 94, "a video stops at its end");
+    Rest(1);
+    var (work, clock) = (app.Work, Stopwatch.StartNew());
+    Rest(3);
+    var idle = (app.Work - work) / clock.Elapsed * 100;
+    Check(idle < 3, $"and then the app has nothing to do ({idle:0.0} % of one processor core)");
     app.Close();
 });
 
@@ -486,12 +553,8 @@ Part("export", () =>
     app.Shot("export-shape");
     app.Click("480p, Smallest file");
     app.Click("Export…", ControlType.Button);
-    Rest(2);
-    app.Shot("export-place");
     var file = Path.Combine(root, "Finished highlights.mp4");
-    Desktop.Keys(Ctrl, 'A');
-    Desktop.Type(file);
-    app.Keys(Enter);
+    Name(app, file, "export-place");
     Check(app.Has("Exporting highlights"), "the export runs");
     app.Shot("exporting");
     using (var picture = Desktop.Capture(Desktop.Whole)) picture.Save(Path.Combine(Out, "exporting-screen.png"));
@@ -510,6 +573,19 @@ Part("export", () =>
     Rest(3);
     using (var picture = Desktop.Capture(Desktop.Whole)) picture.Save(Path.Combine(Out, "share.png"));
     Desktop.CloseShare(660, 440);
+    app.Click("Done");
+    // The same name once more. Windows asks whether to replace that video, and then another program opens it.
+    app.Keys(Ctrl, 'E');
+    app.Get("Export highlights");
+    app.Click("480p, Smallest file");
+    app.Click("Export…", ControlType.Button);
+    Name(app, file);
+    app.Click("Yes", ControlType.Button);
+    app.Get("Exporting highlights");
+    using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read)) app.Has("Your highlights are ready", 120);
+    Rest(0.8);
+    app.Shot("exported-other-name");
+    Check(File.Exists(Path.Combine(root, "Finished highlights 2.mp4")) && app.Names().Any(n => n.Contains("“Finished highlights.mp4” is open in another app")), "a video that another program has open is kept, and the new one gets another name");
     app.Click("Done");
     app.Close();
 });
@@ -568,7 +644,7 @@ Part("touch", () =>
     Rest(0.4);
     Console.WriteLine($"        the letter L goes {Time() - now:0.000} s");
     app.Shot("touch-swiped");
-    Console.WriteLine($"        the focus went to {File.ReadAllText(Path.Combine(root, "main", "focus.txt"))[^200..]}");
+    Console.WriteLine($"        the focus went to {Notes("main", "focus.txt")[^200..]}");
     app.Letter('i');
     var start = app.Value(app.Get("Start of the clip"));
     Rest(1);
@@ -593,12 +669,24 @@ Part("dropped", () =>
     try
     {
         string[] some = [Directory.GetFiles(videos, "City*")[0], Directory.GetFiles(videos, "Beach*")[0]];
-        var end = Desktop.DropFiles(some, 660, 460, () => app.Shot("drop-anywhere"));
+        var words = false;
+        void Look(string shot, double patience) { words = app.Has("Add videos to highlights", patience); app.Shot(shot); }
+        var end = Desktop.DropFiles(some, 660, 460, () => Look("drop-anywhere", 4));
         Check(app.Has("Show all 2 clips"), $"videos can be dropped anywhere in the window ({end})");
+        Check(words, "and words say what will happen to them");
         app.FilmClick("film-clips", "Show all 2 clips");
         var (x, y) = Middle(app.Get("Clip 2 of 2*"));
-        end = Desktop.DropFiles([Directory.GetFiles(videos, "Riding*")[0]], x, y - 24, () => app.Shot("drop-between"));
+        end = Desktop.DropFiles([Directory.GetFiles(videos, "Riding*")[0]], x, y - 24, () => Look("drop-between", 0.3));
         Check(app.Has("Clip 2 of 3, Riding over the pass*"), $"or between two clips ({end})");
+        Check(!words, "where only a gap shows the place");
+        (x, y) = Middle(app.Get("Clip 3 of 3*"));
+        end = Desktop.DropFiles([Directory.GetFiles(videos, "First*")[0]], x, y + 20, () => app.Shot("drop-last"));
+        Check(app.Has("Clip 4 of 4, First snow*"), $"or after the last one ({end})");
+        app.Click("Clip 4 of 4*");
+        app.Keys(0x2E);
+        app.Keys(Alt, Left);
+        app.Click("Show all 3 clips");
+        (x, y) = Middle(app.Get("Clip 2 of 3*"));
         end = Desktop.DropFiles([Directory.GetFiles(videos, "Dancing*")[0]], x, y - 24, () => { }, plain: true);
         Check(app.Has("Clip 2 of 4, Dancing in the hall*", 4), $"also from programs that only give the names ({end})");
     }
@@ -673,9 +761,14 @@ Part("opened", () =>
         Desktop.Maximize(again.Window);
         again.Settle();
         again.Shot("maximised");
+        var seams = Desktop.Seams(Desktop.Bounds(again.Window));
         again.Click("Watch video, Sunset on the lake*");
         Rest(1);
+        again.Keys(Space);
         again.Shot("maximised-video");
+        seams += Desktop.Seams(Desktop.Bounds(again.Window));
+        Check(seams == "", $"a maximised window has no line at its edges ({seams}{Desktop.Frame(again.Window)})");
+        Fill(again, "maximised-full");
         again.Close();
     }
     using var last = new Session(exe, home);
@@ -701,20 +794,111 @@ Part("trouble", () =>
     app.Shot("problem");
     app.Click("OK");
     app.Click("Show all 2 clips");
-    Check(app.Has("Clip 2 of 2, Summer party, Missing"), "a clip whose video has gone says so");
+    Check(app.Has("Clip 2 of 2, Summer party, Missing") && app.Has("Summer party"), "a clip whose video has gone says so, and which one to look for");
     Rest(0.8);
     app.Shot("missing");
     app.Click("Find…");
-    Rest(2);
-    app.Shot("missing-find");
-    Desktop.Type(beach);
-    app.Keys(Enter);
+    Name(app, beach, "missing-find");
     Rest(1.5);
     app.Shot("missing-found");
     app.Close();
 });
 
-// The five screens that show what the app is, as sharp as this machine can draw them.
+// What happens outside of the app while it is open.
+// One mistake on purpose. The app has to note it and go on.
+Part("mistakes", () =>
+{
+    foreach (var where in (string[])["a method that waited", "the queue", "an event of XAML"])
+    {
+        Environment.SetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_STUMBLE", where);
+        try
+        {
+            using var app = new Session(exe, Home("mistakes", videos));
+            app.Size(1100, 800);
+            Rest(1.5);
+            var noted = Notes("mistakes", "problems.txt").Contains($"On purpose, in {where}.");
+            app.Click("Watch video, Sunset on the lake*");
+            Check(app.Has("Pause") && noted, $"after a mistake in {where} the app goes on, and it was noted");
+            File.Delete(Path.Combine(root, "mistakes", "problems.txt"));
+        }
+        finally { Environment.SetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_STUMBLE", null); }
+    }
+});
+
+// Something is always still on its way when the app is closed. It used to crash the app then.
+Part("closing", () =>
+{
+    var files = new[] { "City*", "Beach*", "Final*" }.Select(f => Directory.GetFiles(videos, f)[0]).ToArray();
+    (string Name, Action<Session> Do)[] ends =
+    [
+        ("a clip was removed", app =>
+        {
+            app.Click("Show all 3 clips");
+            app.Click("Clip 3 of 3*");
+            app.Get("Go back, Trim clip 3");
+            app.Keys(0x2E);
+            app.Has("Show all 2 clips");
+        }),
+        ("a video was closed", app =>
+        {
+            app.Click("Watch video, Sunset on the lake*");
+            app.Get("Pause");
+            app.Keys(Alt, Left);
+            app.Has("Watch video, Sunset on the lake*");
+        }),
+        ("a video was opened", app => app.Click("Watch video, Sunset on the lake*")),
+        ("the list was opened", app => app.Click("Show all 3 clips")),
+        ("the start", _ => { }),
+        ("a search", app => { app.Keys(Ctrl, 'F'); Desktop.Type("snow"); }),
+    ];
+    var (times, wrong) = (0, new List<string>());
+    for (; times < 3 * ends.Length; times++)
+    {
+        var home = Home("closing", videos);
+        File.WriteAllText(Path.Combine(home, "highlights.json"), System.Text.Json.JsonSerializer.Serialize(new { shots = files.Select(f => Saved(f, 2, 9, 16)) }));
+        var (name, act) = ends[times % ends.Length];
+        using var app = new Session(exe, home);
+        act(app);
+        if (app.End() is not 0 and var code) wrong.Add($"0x{code:X8} after {name}");
+    }
+    Check(wrong.Count == 0, $"closed right after something else, the app ends as it should ({times - wrong.Count} of {times} times{string.Concat(wrong.Select(w => $", {w}"))})");
+});
+
+Part("outside", () =>
+{
+    Desktop.Dark(false);
+    var folder = Path.Combine(root, "Camera");
+    Directory.CreateDirectory(folder);
+    var home = Home("outside", folder);
+    var (city, beach) = (Directory.GetFiles(videos, "City*")[0], Directory.GetFiles(videos, "Beach*")[0]);
+    File.Copy(city, Path.Combine(folder, Path.GetFileName(city)));
+    using var app = new Session(exe, home);
+    app.Size(1280, 860);
+    app.Get("Trim video, City at night*");
+    var copy = Path.Combine(folder, Path.GetFileName(beach));
+    File.Copy(beach, copy);
+    Check(app.Has("Trim video, Beach day*"), "a new video in the folder appears by itself");
+    app.Settle();
+    app.Shot("two-videos");
+    File.Delete(copy);
+    Check(app.Gone("Trim video, Beach day*"), "and one that is deleted goes away");
+    // Something else holds the place where the list is written.
+    using (new FileStream(Path.Combine(home, "highlights.json.new"), FileMode.Create, FileAccess.Write, FileShare.None))
+    {
+        app.RightClick("Trim video, City at night*");
+        app.Click("Add whole video to highlights");
+        app.AskToClose();
+        Check(app.Has("Close anyway", 15), "closing waits as long as the list can't be saved");
+        Rest(0.5);
+        app.Shot("closing-unsaved");
+    }
+    var clock = Stopwatch.StartNew();
+    while (app.Running && clock.Elapsed.TotalSeconds < 15) Rest(0.1);
+    Check(!app.Running, $"once it can, the app closes by itself ({clock.Elapsed.TotalSeconds:0.0} s)");
+    var list = Path.Combine(home, "highlights.json");
+    Check(File.Exists(list) && File.ReadAllText(list).Contains("City at night"), "and nothing is lost");
+});
+
 /// <summary>The pictures to show people, with something in every place. A window bigger than the screen gives finer ones.</summary>
 void Album(string name, bool dark, System.Drawing.Rectangle place)
 {
@@ -750,17 +934,18 @@ void Album(string name, bool dark, System.Drawing.Rectangle place)
     Desktop.Point(place.X + place.Width / 2, place.Y + place.Height / 2);
     Take("2-playing");
     app.Keys(Alt, Left);
-    app.Press("Show all 5 clips");
+    // With the mouse, or a frame would show what has the keyboard.
+    app.Click("Show all 5 clips");
+    Desktop.Point(2, 2);
     Take("4-clips");
     app.Keys(Esc);
     app.Keys(Ctrl, 'E');
-    app.Get("Export highlights");
+    app.Click("1080p, Best for sharing");
+    app.Click("Original*");
+    Desktop.Point(2, 2);
     Take("5-export");
     app.Press("Export…");
-    Rest(2);
-    Desktop.Keys(Ctrl, 'A');
-    Desktop.Type(Path.Combine(root, $"Summer highlights {name}", "Summer highlights.mp4"));
-    app.Keys(Enter);
+    Name(app, Path.Combine(root, $"Summer highlights {name}", "Summer highlights.mp4"));
     app.Get("Your highlights are ready", null, 120);
     Take("6-finished");
     app.Press("Done");
@@ -776,7 +961,7 @@ Part("best", () =>
         {
             var scale = Desktop.Scale(step);
             var place = step == 150 ? new System.Drawing.Rectangle(40, 20, Math.Min(1280 * scale / 100, Desktop.Whole.Width - 80), Math.Min(820 * scale / 100, Desktop.Whole.Height - 100))
-                : new System.Drawing.Rectangle(0, 0, 1280 * scale / 100, 820 * scale / 100);
+                : new System.Drawing.Rectangle(0, 0, 1280 * scale / 100, 860 * scale / 100);
             Console.WriteLine($"        {place.Width}×{place.Height} at {scale} %, on a screen of {Desktop.Whole.Width}×{Desktop.Whole.Height}");
             foreach (var dark in (bool[])[false, true])
             {
@@ -791,16 +976,32 @@ Part("best", () =>
         Desktop.Scale(100);
         Desktop.Enlarge();
     }
-    foreach (var step in (int[])[100, 125, 175])
+});
+
+// Most laptops use 125 or 150 %. One unit isn't a whole number of dots there, so what is drawn from units can be off.
+Part("scales", () =>
+{
+    foreach (var step in (int[])[100, 125, 150, 175])
     {
+        Desktop.Dark(step >= 150);
         var scale = Desktop.Scale(step);
         try
         {
-            using var app = new Session(exe, Home("best-light", videos));
-            app.Get("More options");
+            using var app = new Session(exe, Home("scales", videos));
             double theirs = Middle(app.Get("Close", ControlType.Button)).Y, ours = Middle(app.Get("More options")).Y;
             Check(Math.Abs(theirs - ours) <= 2, $"at {scale} % our buttons are in line with the window's ({ours:0} and {theirs:0})");
             app.Shot($"scale-{scale}");
+            app.Press("Watch video, Sunset on the lake*");
+            app.Get("Pause");
+            app.Keys(Space);
+            var line = app.Get("Position in video", ControlType.Slider).Current.BoundingRectangle;
+            Desktop.Click(line.X + line.Width * 0.4, line.Y + line.Height / 2);
+            Rest(0.5);
+            app.Letter('i');
+            app.Get("Start of the clip");
+            app.Settle();
+            app.Shot($"scale-{scale}-trim");
+            Measure(app, $"at {scale} %");
             app.Close();
         }
         finally { Desktop.Scale(100); }
@@ -819,6 +1020,46 @@ Part("text", () =>
     Desktop.Dark(false);
     Desktop.TextSize(200);
     try { Round("text"); } finally { Desktop.TextSize(100); }
+});
+
+// Only when it is asked for by name: the same few things over and over, to find what goes wrong once in a hundred times.
+if (parts.Contains("often")) Part("often", () =>
+{
+    Desktop.Dark(true);
+    var dice = new Random(7);
+    var (clock, done, last) = (Stopwatch.StartNew(), 0, new Queue<string>());
+    while (clock.Elapsed.TotalMinutes < 6)
+    {
+        using var app = new Session(exe, Home("often", videos));
+        app.Size(1280, 860);
+        app.Click("Watch video, Sunset on the lake*");
+        (string Name, Action Do)[] choices =
+        [
+            ("play or pause", () => app.Keys(Space)), ("play or pause", () => app.Keys(Space)), ("play or pause", () => app.Keys(Space)),
+            ("point", () => { Desktop.Point(640, 300); Desktop.Point(660, 320); }), ("point", () => { Desktop.Point(640, 300); Desktop.Point(660, 320); }),
+            ("wait", () => Rest(3)), ("look", () => app.Has("Position in video", 0)), ("look", () => app.Has("Position in video", 0)),
+            ("a frame", () => app.Keys(Shift, Right)), ("on", () => app.Letter('l')), ("back", () => app.Keys(Left)),
+            ("full screen", () => app.Keys(F11)), ("another video", () =>
+            {
+                // The first one may only let go of a selection.
+                app.Keys(Alt, Left);
+                app.Keys(Alt, Left);
+                Rest(0.4);
+                app.Click(((string[])["Watch video, Sunset on the lake*", "Trim video, Riding over the pass*", "Trim video, City at night*"])[dice.Next(3)]);
+            }),
+            ("choose", () => { app.Letter('i'); app.Has("Start of the clip", 2); app.Keys(Esc); }),
+            ("the line", () => { if (app.Find("Position in video", null, 0) is { } line && line.Current.BoundingRectangle is { IsEmpty: false } r) Desktop.Click(r.X + r.Width * dice.NextDouble(), r.Y + r.Height / 2); }),
+        ];
+        for (var i = 0; i < 120 && app.Running && clock.Elapsed.TotalMinutes < 6; i++, done++)
+        {
+            var (name, act) = choices[dice.Next(choices.Length)];
+            last.Enqueue($"{clock.Elapsed.TotalSeconds:0.0} {name}");
+            if (last.Count > 12) last.Dequeue();
+            try { act(); }
+            catch (Exception e) when (!app.Running) { Console.WriteLine($"        {e.Message}"); }
+        }
+        Check(app.Running, $"after {done} times it still runs{(app.Running ? "" : $" ({string.Join(", ", last)}, gone at {clock.Elapsed.TotalSeconds:0.0})")}");
+    }
 });
 
 Console.WriteLine($"\n{(Failures == 0 ? "Everything works." : $"{Failures} checks failed.")}");

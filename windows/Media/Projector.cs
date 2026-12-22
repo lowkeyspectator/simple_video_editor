@@ -57,7 +57,7 @@ internal sealed class Projector(Gpu gpu, Programme show, bool plain) : IDisposab
     private const double Lost = 2;
 
     private int part = -1, wanted;
-    private PictureReader? reader;
+    private PictureReader? reader, asked;
     private Opening? next;
     private bool ended;
 
@@ -70,6 +70,18 @@ internal sealed class Projector(Gpu gpu, Programme show, bool plain) : IDisposab
     public string File => show.Parts[wanted].File;
     /// <summary>When the picture appears, in the time of what is open.</summary>
     public double Time => show.TimeAt(part, Picture!.Time);
+
+    /// <summary>The graphics chip shows wrong pictures of this video. A new projector will do without it.</summary>
+    public bool Wrong => reader?.Wrong == true;
+
+    /// <summary>To be called once a picture is on the screen, because then there is time to find out whether it was right.</summary>
+    /// <param name="wrong">Called on another thread if it wasn't.</param>
+    public void Verify(Action wrong)
+    {
+        if (reader is not { } used || used == asked) return;
+        asked = used;
+        used.Ask()?.ContinueWith(_ => { if (used.Wrong || gpu.Judge is { Draws: false }) wrong(); }, TaskScheduler.Default);
+    }
 
     /// <summary>Gets the exact picture for a time, however long that takes.</summary>
     /// <param name="passing">Called for every picture on the way there. It is the current one meanwhile.</param>
@@ -130,7 +142,7 @@ internal sealed class Projector(Gpu gpu, Programme show, bool plain) : IDisposab
         // Paused right at the end of a part, when the first picture of the next one was already here.
         if (show.PartAt(time) != part) Find(time, cancel);
         ended = !reader!.Ahead();
-        if (next is not null && next.Part != part + 1)
+        if (next is not null && (next.Part != part + 1 || next.Wrong))
         {
             next.Drop();
             next = null;
@@ -186,6 +198,8 @@ internal sealed class Projector(Gpu gpu, Programme show, bool plain) : IDisposab
                 try
                 {
                     reader.At(source, 0, stop.Token);
+                    // With luck this is known before the part begins.
+                    reader.Ask();
                     return reader;
                 }
                 catch { reader.Dispose(); throw; }
@@ -197,6 +211,9 @@ internal sealed class Projector(Gpu gpu, Programme show, bool plain) : IDisposab
             work.WaitAsync(cancel).GetAwaiter().GetResult();
             return work.Result;
         }
+
+        /// <summary>Meanwhile the graphics chip turned out to get such videos wrong.</summary>
+        public bool Wrong => work.IsCompletedSuccessfully && work.Result.Wrong;
 
         /// <summary>Nobody needs it any more.</summary>
         public void Drop()

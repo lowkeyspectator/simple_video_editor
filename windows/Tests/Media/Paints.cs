@@ -18,6 +18,7 @@ internal static class Paints
         await Check.Run("Colours come out right", Ordinary);
         await Check.Run("HDR pictures look sensible", Bright);
         await Check.Run("HDR footage is as bright in an export as on the screen", Footage);
+        await Check.Run("Fades mix two pictures", Mixes);
         await Check.Run("Pictures on the graphics chip are the same as in memory", Textures);
         await Check.Run("The faster ways to draw give the same pictures", Shortcuts);
         await Check.Run("How long drawing takes", Speed);
@@ -140,6 +141,45 @@ internal static class Paints
         }
     }
 
+    /// <summary>One picture over another, and both over black.</summary>
+    private static void Mixes()
+    {
+        using var gpu = new Gpu();
+        using Painter one = new(gpu), other = new(gpu);
+        (double R, double G, double B) black = (0, 0, 0), red = (0.8, 0.2, 0.1), blue = (0.1, 0.3, 0.9);
+        using var below = Flat(Store(red, 0.2126, 0.0722, false, false), Colours.Usual, deep: false);
+        // The other one is from a camera with richer colours.
+        using var above = Flat(Store(Rich(blue), 0.2627, 0.0593, false, true), new(MFVideoTransferMatrix_BT2020_10, MFVideoTransFunc_709, MFVideoPrimaries_BT2020, MFNominalRange_16_235), deep: true);
+        var worst = 0.0;
+        foreach (var whole in new[] { true, false })
+        {
+            using var canvas = new Canvas(gpu, Side, Side, whole);
+            var pixels = new byte[whole ? Side * Side * 4 : Side * Side * 3 / 2];
+            foreach (var (lower, upper) in new[] { (1.0, 0.0), (1.0, 0.3), (1.0, 1.0), (0.6, 0.0), (0.6, 0.5), (0.0, 0.8), (0.0, 0.0) })
+            {
+                // Neither of them fills the canvas, and what was there before has to go.
+                one.Paint(below, 0, (0, 8, Side, 16), canvas, lower);
+                other.Paint(above, 0, (8, 0, 16, Side), canvas, upper, over: true);
+                canvas.Read(pixels, whole ? Side * 4 : Side);
+                var off = 0.0;
+                for (var i = 0; i < Side * Side; i++)
+                {
+                    int x = i % Side, y = i / Side, tint = Side * Side + y / 2 * Side + x / 2 * 2;
+                    var c = Mix(Mix(black, red, y is >= 8 and < 24 ? lower : 0), blue, x is >= 8 and < 24 ? upper : 0);
+                    var wanted = whole ? (c.R * 255, c.G * 255, c.B * 255) : Store(c, 0.2126, 0.0722, false, false);
+                    var found = whole ? (pixels[4 * i + 2], pixels[4 * i + 1], pixels[4 * i]) : (pixels[i], pixels[tint], pixels[tint + 1]);
+                    off = Math.Max(off, Math.Max(Math.Abs(found.Item1 - wanted.Item1), Math.Max(Math.Abs(found.Item2 - wanted.Item2), Math.Abs(found.Item3 - wanted.Item3))));
+                }
+                Check.That(off <= 3, $"{lower} of one and {upper} of the other over it {(whole ? "on a screen" : "in a video")}: {off:0.0} of 255 off somewhere");
+                worst = Math.Max(worst, off);
+            }
+        }
+        Check.Note($"no value is off by more than {worst:0.0} of 255");
+
+        static (double R, double G, double B) Mix((double R, double G, double B) a, (double R, double G, double B) b, double much) =>
+            (a.R + (b.R - a.R) * much, a.G + (b.G - a.G) * much, a.B + (b.B - a.B) * much);
+    }
+
     private static void Shortcuts()
     {
         using var gpu = new Gpu();
@@ -234,9 +274,9 @@ internal static class Paints
                 {
                     var picture = reader.At(5 + i / 30.0)!;
                     using var blank = encoder.Blank(default);
-                    using (var straight = Canvas.On(gpu, blank, width, height)) painter.Paint(picture, 0, (0, 0, width, height), straight);
+                    using (var straight = Canvas.On(gpu, blank, width, height)) Draw(picture, straight, mixed: i == 8);
                     gpu.Flush();
-                    if (i == 7) Compare(picture, blank);
+                    if (i is 7 or 8) Compare(picture, blank, mixed: i == 8);
                     encoder.Add(blank);
                 }
                 encoder.Finish();
@@ -246,16 +286,24 @@ internal static class Paints
         }
         finally { File.Delete(file); }
 
-        void Compare(Decoded picture, Com<IMFSample> texture)
+        void Draw(Decoded picture, Canvas canvas, bool mixed)
+        {
+            painter.Paint(picture, 0, (0, 0, width, height), canvas);
+            // The same one again, smaller and upside down.
+            if (mixed) painter.Paint(picture, 180, (160, 100, 320, 180), canvas, 0.4, over: true);
+        }
+
+        void Compare(Decoded picture, Com<IMFSample> texture, bool mixed)
         {
             using (var probe = Mf.Texture(texture, out _)) Check.That(probe is not null, "the picture isn't a texture");
             var wanted = new byte[width * height * 3 / 2];
-            painter.Paint(picture, 0, (0, 0, width, height), film);
+            Draw(picture, film, mixed);
             film.Read(wanted, width);
             var found = new byte[wanted.Length];
             using (var pixels = new Pixels(texture, width))
                 fixed (byte* to = found) Pixels.Copy(pixels.Data, pixels.Pitch, to, width, width, height * 3 / 2);
             Check.That(found.SequenceEqual(wanted), $"drawing into a texture gives another picture: {Glance.Difference(found, wanted) * 0.75:0.000} of 255 on average");
+            if (mixed) return;
 
             // Now the texture is what gets drawn.
             texture.Unknown->AddRef();

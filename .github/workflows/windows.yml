@@ -237,16 +237,11 @@ jobs:
         shell: pwsh
         timeout-minutes: 3
         run: windows/Tests/Windows/install.ps1 setup install
-      - name: Open a video with it
+      - name: Open a video with it, and update it while that plays
         if: ${{ !cancelled() }}
         shell: pwsh
         timeout-minutes: 3
-        run: windows/Tests/Windows/install.ps1 setup open
-      - name: Update it while it runs
-        if: ${{ !cancelled() }}
-        shell: pwsh
-        timeout-minutes: 3
-        run: windows/Tests/Windows/install.ps1 setup update
+        run: windows/Tests/Windows/install.ps1 setup use
       - name: Remove it while it runs
         if: ${{ !cancelled() }}
         shell: pwsh

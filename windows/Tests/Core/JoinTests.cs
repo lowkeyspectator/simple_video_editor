@@ -20,6 +20,21 @@ public class JoinTests(ITestOutputHelper log) : Joining(log)
     public void JoinsRecordingsFromDifferentEncoders(bool made) => Check("mixed.mp4",
         [new(Samples.Get("x264.mp4"), 3.5, 5), new(Samples.Get("count30.mp4"), 10.2, 12.2), new(Samples.Get("x264.mp4"), 7.1, 8), new(Samples.Get("count30nob.mp4"), 1.1, 3)], remake: With(made));
 
+    /// <summary>Two that have as little in common as x264 can manage. For H.264, start-up data in front of the pictures is all that decoders need.</summary>
+    [Theory, InlineData(true), InlineData(false)]
+    public void JoinsRecordingsWithOtherSettings(bool made)
+    {
+        string plain = Record("plain", "bframes=0:ref=1:cabac=0:8x8dct=0:weightp=0:slices=2"), rich = Record("rich", "bframes=4:b-pyramid=normal:ref=4:cabac=1:8x8dct=1:weightp=2:weightb=1");
+        Check("settings-h264.mp4", [new(plain, 3.5, 5), new(rich, 4.1, 7.1), new(plain, 7.1, 7.9), new(rich, 0.5, 1.2)], remake: With(made));
+
+        string Record(string name, string how)
+        {
+            var file = Samples.Output($"{name}-{(made ? "made" : "joined")}.mp4");
+            Samples.Run("ffmpeg", "-v", "error", "-nostdin", "-y", "-i", Samples.Get("count30.mp4"), "-t", "8", "-c:a", "copy", "-c:v", "libx264", "-preset", "veryfast", "-x264-params", $"keyint=60:min-keyint=60:{how}", file);
+            return file;
+        }
+    }
+
     [Theory, InlineData(true), InlineData(false)]
     public void JoinsHevcFromDifferentEncoders(bool made) => Check("mixed-hevc.mp4",
         [new(Samples.Get("hevc.mp4"), 3.5, 5), new(Samples.Get("hevc-open.mp4"), 10.2, 12.2), new(Samples.Get("hevc.mp4"), 7.1, 8)], remake: With(made));
@@ -155,6 +170,7 @@ public abstract class Joining(ITestOutputHelper log)
     {
         "av1.mp4" => [(1.2, 2.5), (4.1, 5.9), (0, 1.5)],
         "fast60.mp4" or "big.mp4" => [(3.5, 5), (7.2, 9.2), (1.1, 2)],
+        "early.mp4" => [(12.5, 15.2), (16, 17), (6.6, 8)],      // where the sound ends, after that, and before
         _ => [(3.5, 5), (10.2, 12.2), (7.1, 8)],
     };
 
@@ -174,12 +190,55 @@ public abstract class Joining(ITestOutputHelper log)
         })]);
     }
 
+    /// <summary>
+    /// The pictures of a video whose start-up data is taken away in front of them, so that only the header has any.
+    /// That is how Apple's decoder for HEVC sees every video.
+    /// </summary>
+    private static List<(double Time, int Number)> WithoutStartUp(string file)
+    {
+        var video = Movie.Read(file).Video!;
+        var data = File.ReadAllBytes(file);
+        for (var i = 0; i < video.Count; i++)
+            for (int at = (int)video.Offsets[i], end = at + video.Sizes[i]; at < end; at += 4 + System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(at)))
+                if ((data[at + 4] >> 1 & 63) is >= 32 and <= 34) data[at + 4] = 48 << 1;      // a type that means nothing
+        var bare = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName() + ".mp4");
+        File.WriteAllBytes(bare, data);
+        try { return Samples.Pictures(bare); }
+        finally { File.Delete(bare); }
+    }
+
+    /// <summary>What sort of key picture each one is, or 0 for the others: as the index says, and as the pictures say themselves.</summary>
+    private static (List<int> Said, List<int> Real) Starts(string file)
+    {
+        var (track, pictures) = Pieces(file);
+        var real = pictures.Select((p, i) => track.IsKey(i) ? p.Select(x => x[0] >> 1 & 63).First(k => k < 32) : 0).ToList();
+        var data = File.ReadAllBytes(file);
+        var tables = Inside(0, data.Length, "moov", "trak", "mdia", "minf", "stbl").ToList();
+        List<int> kinds = [0], said = [];
+        // The picture's track comes first.
+        foreach (var (type, start, end) in Box.In(data, tables[0].Start, tables[0].End))
+        {
+            if (type is not ("sgpd" or "sbgp")) continue;
+            Assert.Equal("sync"u8, data.AsSpan(start + 4, 4));
+            if (type == "sgpd")
+            {
+                Assert.Equal((1u, (uint)(end - start - 16)), (Box.U32(data, start + 8), Box.U32(data, start + 12)));
+                kinds.AddRange(data[(start + 16)..end].Select(k => (int)k));
+            }
+            else for (var at = start + 12; at < end; at += 8) said.AddRange(Enumerable.Repeat(kinds[(int)Box.U32(data, at + 4)], (int)Box.U32(data, at)));
+        }
+        return (said, real);
+
+        IEnumerable<(int Start, int End)> Inside(int from, int to, params string[] path) => path is [var first, .. var rest]
+            ? Box.In(data, from, to).Where(b => b.Type == first).SelectMany(b => Inside(b.Start, b.End, rest)) : [(from, to)];
+    }
+
     protected static Cut[] Usual(string name) => [.. Ranges(name).Select(r => new Cut(Samples.Get(name), r.Start, r.End))];
 
     /// <summary>Those whose pictures can be made again, as the app does with Windows' help.</summary>
     public static TheoryData<string> Common => new()
     {
-        "count30.mp4", "x264.mp4", "x264.mov", "fragmented.mp4", "trimmed.mp4", "late.mp4", "silent.mp4", "long.mp4", "hevc.mp4", "hevc-open.mp4", "hdr.mp4",
+        "count30.mp4", "x264.mp4", "x264.mov", "fragmented.mp4", "trimmed.mp4", "late.mp4", "early.mp4", "silent.mp4", "long.mp4", "hevc.mp4", "hevc-open.mp4", "hdr.mp4",
         "rotated.mp4", "tall.mp4", "uneven.mp4", "ntsc.mp4", "mono44.mp4", "surround.mp4", "fast60.mp4", "big.mp4",
     };
 
@@ -228,6 +287,12 @@ public abstract class Joining(ITestOutputHelper log)
         var movie = Movie.Read(output);
         Assert.Equal(at, movie.Duration, 0.002);
         Assert.Equal(seen.Count, movie.Video!.ShownTimes().All.Length);
+        if (movie.Video.Codec == "hvc1")
+        {
+            Assert.Equal(all.Select(p => p.Number), WithoutStartUp(output).Select(p => p.Number));
+            var (said, real) = Starts(output);
+            Assert.Equal(real.Contains(21) ? real : [], said);
+        }
 
         if (beeps is { Length: 0 }) return;
         if (beeps is not null) beats = [.. beeps];

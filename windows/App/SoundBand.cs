@@ -33,7 +33,8 @@ public sealed partial class SoundBand : Grid
     public void Paint(IEnumerable<(double X, double Width, double Height)> all, double width)
     {
         var k = XamlRoot?.RasterizationScale ?? 1;
-        int across = (int)Math.Ceiling(width * k), down = (int)Math.Round(High * k);
+        // As many dots as XAML gives this band, or they would be stretched and blurred.
+        int across = (int)Math.Ceiling(width * k - 0.01), down = (int)Math.Round(High * k, MidpointRounding.AwayFromZero);
         if (across < 1) return;
         if (paper is null || paper.PixelWidth != across || paper.PixelHeight != down)
         {

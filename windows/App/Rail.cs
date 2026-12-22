@@ -64,7 +64,7 @@ public sealed partial class Rail : Grid
             AutomationProperties.SetName(this, "Position in video");
         }
 
-        SizeChanged += (_, _) => Arrange();
+        SizeChanged += (_, _) => Careful.Do(Arrange);
         PointerPressed += Pressed;
         PointerMoved += Moved;
         PointerReleased += Released;
@@ -75,9 +75,13 @@ public sealed partial class Rail : Grid
         editor.PropertyChanged += Changed;
     }
 
+    // What the bars are stretched from. XAML rounds every size to whole dots, and this one has a whole number of them at
+    // any scale. A width of 1 would be 2 dots at 150 %, and everything a third too wide.
+    private const double Unit = 100;
+
     private static Rectangle Bar(string brush)
     {
-        var bar = new Rectangle { Width = 1, HorizontalAlignment = HorizontalAlignment.Left, RenderTransform = new CompositeTransform(), IsHitTestVisible = false };
+        var bar = new Rectangle { Width = Unit, HorizontalAlignment = HorizontalAlignment.Left, RenderTransform = new CompositeTransform(), IsHitTestVisible = false };
         Fill(bar, brush);
         return bar;
     }
@@ -112,14 +116,15 @@ public sealed partial class Rail : Grid
     /// <summary>Where a moment is on the line.</summary>
     public double At(double time) => X(time);
     private double X(double time) => Inset + Math.Clamp((time - origin) / span, 0, 1) * Room;
-    /// <summary>On a whole pixel, so edges stay sharp.</summary>
-    private double Sharp(double x) => XamlRoot is { RasterizationScale: var k } ? Math.Round(x * k) / k : x;
+    /// <summary>On a whole pixel, so edges stay sharp. Halves always go the same way, or a line that moves would jitter.</summary>
+    private double Sharp(double x) => XamlRoot is { RasterizationScale: var k } ? Math.Round(x * k, MidpointRounding.AwayFromZero) / k : x;
 
-    private static void Place(Rectangle bar, double x, double width)
+    /// <summary>Lets a bar reach from here to there.</summary>
+    private void Place(Rectangle bar, double from, double to)
     {
         var t = (CompositeTransform)bar.RenderTransform;
-        t.TranslateX = x;
-        t.ScaleX = Math.Max(0, width);
+        t.TranslateX = from = Sharp(from);
+        t.ScaleX = Math.Max(0, Sharp(to) - from) / Unit;
     }
 
     private void Arrange()
@@ -166,7 +171,7 @@ public sealed partial class Rail : Grid
         if (trimming)
         {
             cursor.Opacity = x < 0 ? 0 : 1;
-            Place(cursor, x - 1, 2);
+            Place(cursor, x - 1, x + 1);
         }
         else
         {
@@ -181,11 +186,11 @@ public sealed partial class Rail : Grid
         chosen.Opacity = range is null ? 0 : 1;
         if (range is not { } s) return;
         double a = Sharp(X(s.Start)), b = Sharp(X(s.End));
-        if (!trimming) { Place(chosen, a, Math.Max(3, b - a)); return; }
-        Place(chosen, a, b - a);
-        Place(chosenBelow, a, b - a);
+        if (!trimming) { Place(chosen, a, Math.Max(a + 3, b)); return; }
+        Place(chosen, a, b);
+        Place(chosenBelow, a, b);
         Place(before, 0, a);
-        Place(after, b, ActualWidth - b);
+        Place(after, b, ActualWidth);
         // The handles sit outside the range, so even a very short one can be grabbed.
         start.X = a - Grip;
         end.X = b;
@@ -199,7 +204,7 @@ public sealed partial class Rail : Grid
         if (editor.Showing is { Screen: Screen.Video, File: { } file })
         {
             foreach (var shot in editor.Shots)
-                if (string.Equals(shot.Path, file, StringComparison.OrdinalIgnoreCase)) Add(shot.Start, Math.Max(3, shot.Length / span * Room), 6, "RailUsedBrush");
+                if (string.Equals(shot.Path, file, StringComparison.OrdinalIgnoreCase)) Add(X(shot.Start), Math.Max(3, X(shot.End) - X(shot.Start)), 6, "RailUsedBrush");
             foreach (var moment in editor.Moments)
             {
                 var dot = new Ellipse { Width = 5, Height = 5, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, RenderTransform = new TranslateTransform { X = X(moment) - 2.5, Y = -10 } };
@@ -207,13 +212,13 @@ public sealed partial class Rail : Grid
                 marks.Children.Add(dot);
             }
         }
-        else foreach (var join in editor.ReelStarts.Skip(1)) Add(join, 2, 12, "RailFillBrush");
+        else foreach (var join in editor.ReelStarts.Skip(1)) Add(X(join) - 1, 2, 12, "RailFillBrush");
 
-        void Add(double time, double width, double height, string brush)
+        void Add(double x, double width, double height, string brush)
         {
             var bar = Bar(brush);
             bar.Height = height;
-            Place(bar, Sharp(X(time)), width);
+            Place(bar, x, x + width);
             marks.Children.Add(bar);
         }
     }

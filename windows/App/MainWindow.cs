@@ -30,9 +30,9 @@ public sealed partial class MainWindow : Window
         else View.Solid();
 
         Place();
-        View.LayoutUpdated += KeepButtonsClickable;
+        View.LayoutUpdated += (_, _) => Careful.Do(KeepButtonsClickable);
         // Movement along the title bar doesn't reach the view by itself.
-        edge.PointerMoved += (_, e) => View.TitleBarMoved(e.Point);
+        edge.PointerMoved += (_, e) => Careful.Do(() => View.TitleBarMoved(e.Point));
         View.ActualThemeChanged += (_, _) => DressButtons();
         // Meanwhile a drive may have been plugged in, or a folder changed that Windows can't watch.
         Activated += (_, e) =>
@@ -40,16 +40,16 @@ public sealed partial class MainWindow : Window
             if (e.WindowActivationState == WindowActivationState.Deactivated) away = true;
             else if (away) { away = false; App.Editor.Refresh(); }
         };
-        AppWindow.Changed += (_, e) => Moved(e);
+        AppWindow.Changed += (_, e) => Careful.Do(() => Moved(e));
         AppWindow.Closing += async (_, e) =>
         {
-            Remember();
-            if (!App.Editor.Unfinished && !App.Editor.Exporting) { Leave(); return; }
+            Careful.Do(Remember);
+            if (!App.Editor.Unfinished && !App.Editor.Exporting) { End(); return; }
             e.Cancel = true;
             if (asking) return;
             asking = true;
-            if (await View.MayCloseAsync()) { Leave(); Close(); }
-            asking = false;
+            try { if (await View.MayCloseAsync()) End(); }
+            finally { asking = false; }
         };
 #if DRIVE
         // Once a second: how often the layout was worked out, how many frames were drawn, and how long the slowest took.
@@ -60,18 +60,13 @@ public sealed partial class MainWindow : Window
         each.Interval = TimeSpan.FromSeconds(1);
         each.Tick += (_, _) =>
         {
-            File.AppendAllText(Path.Combine(App.Home, "work.txt"), $"{layouts}/{frames}/{slowest:0} ");
+            App.Jot("work.txt", $"{layouts}/{frames}/{slowest:0} ");
             (layouts, frames, slowest) = (0, 0, 0);
         };
         each.Start();
-        FocusManager.GotFocus += (_, e) => File.AppendAllText(Path.Combine(App.Home, "focus.txt"), $"{e.NewFocusedElement?.GetType().Name ?? "nothing"} ");
+        FocusManager.GotFocus += (_, e) => App.Jot("focus.txt", $"{e.NewFocusedElement?.GetType().Name ?? "nothing"} ");
 #endif
-        Closed += (_, _) =>
-        {
-            App.Editor.Dispose();
-            App.Player.Dispose();
-            App.Engine.Dispose();
-        };
+        Closed += (_, _) => End();
     }
 
 #if DRIVE
@@ -86,20 +81,44 @@ public sealed partial class MainWindow : Window
     public async void Appear()
     {
         Activate();
+        App.Reached("open");
         await Task.WhenAny(View.Filled, Task.Delay(500));
+        App.Reached("filled");
         var painted = new TaskCompletionSource();
-        var frames = 2;
-        CompositionTarget.Rendered += Count;
+        int frames = 0, later = 0;
+        CompositionTarget.Rendered += Drawn;
+        CompositionTarget.Rendering += Next;
         await Task.WhenAny(painted.Task, Task.Delay(1000));
-        CompositionTarget.Rendered -= Count;
+        CompositionTarget.Rendering -= Next;
+        CompositionTarget.Rendered -= Drawn;
         Native.Cloak(Handle, false);
+        App.Reached("seen", last: true);
         View.Appeared();
 
-        void Count(object? sender, RenderedEventArgs e) { if (--frames == 0) painted.TrySetResult(); }
+        void Drawn(object? sender, RenderedEventArgs e)
+        {
+            App.Reached("a frame");
+            if (++frames == 2) painted.TrySetResult();
+        }
+
+        // A second frame is only drawn if something on it is new.
+        void Next(object? sender, object e) { if (frames > 0 && ++later == 2) painted.TrySetResult(); }
     }
 
-    /// <summary>The layout still changes while the window closes, but its title bar is gone by then.</summary>
-    private void Leave() => View.LayoutUpdated -= KeepButtonsClickable;
+    /// <summary>
+    /// Ends the app right here. If the window closed in the usual way, WinUI would take itself apart while pictures and
+    /// messages still come in from other threads, and whatever finds only half of it there makes the app crash.
+    /// </summary>
+    private void End()
+    {
+        Native.Hide(Handle);
+        // Whatever hangs, nothing may stay behind that nobody sees. The next start would only wake that up.
+        new Thread(() => { Thread.Sleep(5000); Native.End(); }) { IsBackground = true }.Start();
+        Careful.Do(App.Editor.Dispose);
+        Careful.Do(App.Player.Dispose);
+        Careful.Do(App.Engine.Dispose);
+        Native.End();
+    }
 
     // MARK: Where it is
 
@@ -126,8 +145,10 @@ public sealed partial class MainWindow : Window
     private void LimitSize()
     {
         if (AppWindow.Presenter is not OverlappedPresenter p) return;
-        p.PreferredMinimumWidth = (int)(560 * Scale);
-        p.PreferredMinimumHeight = (int)(440 * Scale);
+        int width = (int)(560 * Scale), height = (int)(440 * Scale);
+        // Every time these are set the window is measured again, and this is asked for each step of making it bigger.
+        if (p.PreferredMinimumWidth != width) p.PreferredMinimumWidth = width;
+        if (p.PreferredMinimumHeight != height) p.PreferredMinimumHeight = height;
     }
 
     private void Moved(AppWindowChangedEventArgs e)
@@ -183,7 +204,7 @@ public sealed partial class MainWindow : Window
     private RectInt32[] holes = [];
 
     /// <summary>The top of the window drags it around, except where our own buttons are.</summary>
-    private void KeepButtonsClickable(object? sender, object e)
+    private void KeepButtonsClickable()
     {
         var k = View.XamlRoot?.RasterizationScale ?? 1;
         var next = View.InTitleBar.Where(b => b.ActualWidth > 0 && b.IsLoaded && Shown(b)).Select(b =>
@@ -192,8 +213,8 @@ public sealed partial class MainWindow : Window
             return new RectInt32((int)(r.X * k), (int)(r.Y * k), (int)Math.Ceiling(r.Width * k), (int)Math.Ceiling(r.Height * k));
         }).ToArray();
         if (next.SequenceEqual(holes)) return;
-        holes = next;
         edge.SetRegionRects(NonClientRegionKind.Passthrough, next);
+        holes = next;
     }
 
     /// <summary>Whether neither it nor anything around it is hidden.</summary>
