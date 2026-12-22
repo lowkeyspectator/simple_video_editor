@@ -1,5 +1,5 @@
 # Installs the signed copy of the Store package, starts it the way the Start menu does, opens its licenses and a video,
-# and removes it again. Needs the folder with that copy and its certificate.
+# exports a clip and removes it again. Needs the folder with that copy and its certificate.
 param($From)
 $ErrorActionPreference = 'Stop'
 . $PSScriptRoot\desk.ps1
@@ -100,35 +100,29 @@ Check 'it closes' $app.WaitForExit(5000)
 Check 'closed, it opens and shows that video' (Wait-For { (App).MainWindowTitle -like 'Final*simple_video_editor' } 30)
 
 "`nKeeping a clip of it and exporting that"
-$app = App
+Add-Type -AssemblyName System.Windows.Forms
 Start-Sleep 3
-Press 'Add last*'
+# A click on the video stops it there. After that everything goes by the app's own shortcuts.
+$window = [Desk]::Windows() | Where-Object Program -EQ simple_video_editor | Select-Object -First 1
+[Desk]::Click($window.Handle, $window.X + $window.Width / 2, $window.Y + $window.Height / 3)
+Start-Sleep 1
+[Windows.Forms.SendKeys]::SendWait('g')
 $list = "$videos\simple_video_editor\highlights.json"
 Check 'its highlights are in Videos' (Wait-For { Test-Path $list })
-Press 'More options'
-Press 'Export highlights*'
-Press 'Export?'
-$window = Wait-For { [Desk]::Windows() | Where-Object { $_.Kind -eq '#32770' -and $_.Program -eq 'simple_video_editor' } | Select-Object -First 1 }
-Check "Windows asks where to save the video: $window" $window
-if ($window) { Invoke-Click $window 'Export' }
+[Windows.Forms.SendKeys]::SendWait('^e')
+Start-Sleep 2
+[Windows.Forms.SendKeys]::SendWait('{ENTER}')
+$place = Wait-For { [Desk]::Windows() | Where-Object { $_.Program -eq 'simple_video_editor' -and $_.Kind -eq '#32770' } }
+Check "Windows asks where to save the video: $place" $place
+Start-Sleep 1
+[Windows.Forms.SendKeys]::SendWait('{ENTER}')
 $made = Wait-For { Get-Item "$videos\Highlights *.mp4" } 60
 Check "the video is there: $($made.Name), $($made.Length) bytes" $made
-Press 'Done'
-$usual = "$env:LOCALAPPDATA\simple_video_editor"
-Check 'its settings are in its own folder' ((Test-Path "$own\LocalCache\Local\simple_video_editor\settings.json") -and !(Test-Path $usual))
-Get-ChildItem $own -Recurse -File -Force -ErrorAction Ignore | ForEach-Object { "        $($_.FullName.Replace($own, '')) $($_.Length)" }
-
-"`nTogether with a copy from the zip"
-Expand-Archive (Get-Item "zips\simple_video_editor-*-windows-$($package.Architecture).zip").FullName "$env:TEMP\plain"
-Start-Process "$env:TEMP\plain\simple_video_editor\simple_video_editor.exe"
-Start-Sleep 8
-$both = Get-Process simple_video_editor -ErrorAction Ignore
-$both | ForEach-Object { "        $($_.Id) $($_.Path) `"$($_.MainWindowTitle)`"" }
-"NOTE    both are open at the same time: $(@($both).Count -eq 2)"
-$both | Where-Object Path -Like '*\plain\*' | Stop-Process
+if ($failed) { [Desk]::Windows() | ForEach-Object { "        $_" } }
 
 "`nRemoving it"
 if ($app = App) { $null = $app.CloseMainWindow(); Check 'it closes' $app.WaitForExit(5000) }
+Check 'its settings are in its own folder' ((Test-Path "$own\LocalCache\Local\simple_video_editor\settings.json") -and !(Test-Path "$env:LOCALAPPDATA\simple_video_editor"))
 $notes = Get-ChildItem $own -Recurse -Filter problems.txt -ErrorAction Ignore | Get-Content
 $crashes = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1026; StartTime = $began } -ErrorAction Ignore |
     Where-Object Message -Match simple_video_editor
@@ -139,12 +133,12 @@ Check 'it can be removed' (!(Get-AppxPackage | Where-Object Publisher -EQ $trust
 Check 'its settings went with it, and the highlights stayed' (!(Test-Path $own) -and (Test-Path $list))
 
 # Microsoft advises this check before a package is sent to the Store. GitHub's Arm machines don't have it.
-$kit = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
-if (Test-Path $kit) {
-    "`nWindows App Certification Kit"
+$kit = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit" -Recurse -Filter appcert.exe | Select-Object -First 1
+if ($kit) {
+    "`nWindows App Certification Kit $($kit.VersionInfo.ProductVersion)"
     $said = "$env:TEMP\certification.xml"
-    & $kit reset | Out-Null
-    & $kit test -appxpackagepath $copy -reportoutputpath $said | Out-Null
+    & $kit.FullName reset | Out-Null
+    & $kit.FullName test -appxpackagepath $copy -reportoutputpath $said | Out-Null
     $report = New-Object xml
     $report.Load($said)
     foreach ($test in $report.SelectNodes('//TEST')) {
