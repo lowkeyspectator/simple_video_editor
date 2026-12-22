@@ -27,7 +27,7 @@ internal static class Footage
     /// <summary>Every picture in the order it is shown: when it appears, and the number drawn in it.</summary>
     public static List<(double Time, int Number)> Pictures(string file)
     {
-        var cells = Task.Run(() => Run("ffmpeg", "-v", "error", "-i", file, "-map", "0:v:0", "-vf", "crop=iw:4:0:ih/8-2,scale=16:1:flags=area,format=gray", "-fps_mode", "passthrough", "-f", "rawvideo", "-"));
+        var cells = Task.Run(() => Run("ffmpeg", "-v", "error", "-i", file, "-map", "0:v:0", "-vf", "crop=iw:4:0:ih/8-2,scale=16:1:flags=area,format=gray", "-fps_mode", "passthrough", "-enc_time_base", "-1", "-f", "rawvideo", "-"));
         var times = Text(Run("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "frame=best_effort_timestamp_time", "-of", "csv=p=0", file))
             .Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => double.Parse(l.Trim().TrimEnd(','), CultureInfo.InvariantCulture)).ToList();
         var pictures = cells.Result;

@@ -1,0 +1,145 @@
+using System.Collections.Concurrent;
+
+namespace SimpleVideoEditor.Tests;
+
+/// <summary>Runs a test the way the app runs: on one thread, which turns to the next thing whenever the last one waits.</summary>
+internal static class Ui
+{
+    public static void Run(Func<Task> test)
+    {
+        var before = SynchronizationContext.Current;
+        using var queue = new BlockingCollection<(SendOrPostCallback Call, object? State)>();
+        SynchronizationContext.SetSynchronizationContext(new Loop(queue));
+        try
+        {
+            var task = test();
+            task.ContinueWith(_ => queue.CompleteAdding(), TaskScheduler.Default);
+            foreach (var (call, state) in queue.GetConsumingEnumerable()) call(state);
+            task.GetAwaiter().GetResult();
+        }
+        finally { SynchronizationContext.SetSynchronizationContext(before); }
+    }
+
+    /// <summary>Waits until something is true, and fails when it takes too long.</summary>
+    public static async Task Until(Func<bool> done, double seconds = 8, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(done))] string what = "")
+    {
+        var until = DateTime.UtcNow.AddSeconds(seconds);
+        while (!done())
+        {
+            Assert.True(DateTime.UtcNow < until, $"Never happened: {what}");
+            await Task.Delay(5);
+        }
+    }
+
+    private sealed class Loop(BlockingCollection<(SendOrPostCallback, object?)> queue) : SynchronizationContext
+    {
+        // What a finished test left running has nobody waiting for it.
+        public override void Post(SendOrPostCallback d, object? state) { try { queue.Add((d, state)); } catch (InvalidOperationException) { } }
+        public override SynchronizationContext CreateCopy() => this;
+    }
+}
+
+/// <summary>Stands in for Windows: knows made-up videos.</summary>
+internal sealed class FakeMedia : IMedia
+{
+    public Dictionary<string, MediaInfo> Files { get; } = [];
+    public IReadOnlyList<double> Loud { get; set; } = [];
+    public bool MakesSmaller => true;
+    public (Reel Reel, ExportSettings Settings, string Destination)? Exported { get; private set; }
+    public TaskCompletionSource? Hold { get; set; }
+    public Exception? Trouble { get; set; }
+
+    /// <summary>A file that really exists, so that finding and copying it can be tested, filled with nothing useful.</summary>
+    public string Make(string folder, string name, double duration = 60, double rate = 30, int width = 1920, int height = 1080, bool sound = true)
+    {
+        Directory.CreateDirectory(folder);
+        var file = Path.Combine(folder, name);
+        File.WriteAllBytes(file, new byte[1000 + name.Length]);
+        Files[file] = new() { File = file, Frames = new(rate, duration), Duration = duration, Width = width, Height = height, HasSound = sound, Bytes = 1000 + name.Length };
+        return file;
+    }
+
+    public async Task<MediaInfo> OpenAsync(string file, CancellationToken cancel = default)
+    {
+        await Task.Yield();
+        cancel.ThrowIfCancellationRequested();
+        if (Files.TryGetValue(file, out var known)) return known;
+        // A safe copy of one of them.
+        if (Files.Values.FirstOrDefault(f => File.Exists(file) && f.Bytes == new FileInfo(file).Length) is { } original) return original with { File = file };
+        throw EditorException.NoVideo(new ClipName(file).Title);
+    }
+
+    public Task<IReadOnlyList<double>> MomentsAsync(string file, CancellationToken cancel = default) => Task.FromResult(Loud);
+
+    public async Task ExportAsync(Reel reel, ExportSettings settings, string destination, IProgress<double>? progress = null, CancellationToken cancel = default)
+    {
+        progress?.Report(0.5);
+        if (Hold is { } hold) await hold.Task.WaitAsync(cancel);
+        if (Trouble is { } trouble) throw trouble;
+        File.WriteAllText(destination, "a video");
+        Exported = (reel, settings, destination);
+        progress?.Report(1);
+    }
+}
+
+/// <summary>Stands in for the player. Time only moves when a test moves it.</summary>
+internal sealed class FakePlayer : IPlayer
+{
+    public event Action? Changed;
+    public event Action<Exception>? Failed;
+    public IReadOnlyList<Part> Parts { get; private set; } = [];
+    public bool Playing { get; private set; }
+    public double Time { get; set; }
+    public double Rate { get; private set; }
+    public double Volume { get; private set; } = 1;
+    public List<double> Seeks { get; } = [];
+    /// <summary>While set, jumping waits for it, like a slow disk would.</summary>
+    public TaskCompletionSource? Hold { get; set; }
+
+    public Task OpenAsync(IReadOnlyList<Part> parts, double at, CancellationToken cancel) { (Parts, Time) = (parts, at); return Task.CompletedTask; }
+    public void Close() { Parts = []; if (Playing) Pause(); }
+    public void Play(double rate) { Rate = rate; if (Playing) return; Playing = true; Changed?.Invoke(); }
+    public void Pause() { if (!Playing) return; Playing = false; Changed?.Invoke(); }
+    public async Task SeekAsync(double time) { Seeks.Add(time); if (Hold is { } hold) await hold.Task; Time = time; }
+    public void SetVolume(double volume) => Volume = volume;
+    public void Fail(Exception e) => Failed?.Invoke(e);
+}
+
+/// <summary>An editor in a folder of its own, with everything a test needs to drive it.</summary>
+internal sealed class Bench : IDisposable
+{
+    public string Folder { get; } = Directory.CreateTempSubdirectory("simple_video_editor-").FullName;
+    public string Home => Path.Combine(Folder, "home");
+    public string Footage => Path.Combine(Folder, "footage");
+    public string List => Path.Combine(Home, "highlights.json");
+    public FakeMedia Media { get; } = new();
+    public FakePlayer Player { get; private set; } = new();
+    public Editor Editor { get; private set; }
+
+    public Bench()
+    {
+        Directory.CreateDirectory(Footage);
+        Settings().Change(p => p with { Folder = Footage });
+        Editor = Make();
+    }
+
+    public Settings Settings() => new(Path.Combine(Folder, "preferences.json"));
+
+    private Editor Make() => new(new Store(Home), Settings(), Media, Player = new());
+
+    /// <summary>Closes the app and opens it again.</summary>
+    public async Task<Editor> Restart()
+    {
+        Assert.True(await Editor.FinishAsync(TimeSpan.FromSeconds(10)));
+        Editor.Dispose();
+        Editor = Make();
+        Editor.Start();
+        return Editor;
+    }
+
+    public void Dispose()
+    {
+        Editor.Dispose();
+        try { Directory.Delete(Folder, true); } catch (IOException) { }
+    }
+}

@@ -22,22 +22,42 @@ public sealed partial class Store(string home)
         if (!File.Exists(List)) return ([], null);
         try
         {
-            var project = Read(List);
+            var project = Patiently(() => Read(List));
             kept = project.Other;
             // The list as it was when the app opened, in case something goes wrong later.
-            if (project.Shots.Count > 0) File.Copy(List, Backup, overwrite: true);
+            if (project.Shots.Count > 0) Patiently(() => { File.Copy(List, Backup, overwrite: true); return true; });
             return (project.Shots, null);
         }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
         {
-            var aside = Path.Combine(Home, $"highlights-unreadable-{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}.json");
-            try { File.Move(List, aside); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return ([], $"Your saved highlights list couldn't be read. {e.Message}"); }
-            return ([], $"Your saved highlights list couldn't be read. It was kept as {Path.GetFileName(aside)} and a new list was started.");
+            unread = true;
+            try { return ([], $"Your saved highlights list couldn't be read. It was kept as {SetAside()} and a new list was started."); }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return ([], $"Your saved highlights list couldn't be read. {e.Message}"); }
         }
     }
 
     // Settings of the whole list that a newer version saved. Written back untouched.
     private Dictionary<string, JsonElement>? kept;
+    // There is a list nobody has read. It must never be written over.
+    private bool unread;
+
+    private string SetAside()
+    {
+        var aside = Path.Combine(Home, $"highlights-unreadable-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}.json");
+        File.Move(List, aside);
+        unread = false;
+        return Path.GetFileName(aside);
+    }
+
+    /// <summary>Backup and antivirus programs can hold a file for a moment.</summary>
+    private static T Patiently<T>(Func<T> work)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try { return work(); }
+            catch (Exception e) when (attempt < 6 && e is (IOException or UnauthorizedAccessException)) { Thread.Sleep(40 * attempt); }
+        }
+    }
 
     private static Project Read(string path)
     {
@@ -57,12 +77,12 @@ public sealed partial class Store(string home)
             file.Write(data);
             file.Flush(flushToDisk: true);
         }
-        for (var attempt = 1; ; attempt++)
+        Patiently(() =>
         {
-            try { File.Move(fresh, List, overwrite: true); return; }
-            // Backup and antivirus programs can hold the file for a moment.
-            catch (Exception e) when (attempt < 6 && e is (IOException or UnauthorizedAccessException)) { Thread.Sleep(40 * attempt); }
-        }
+            if (unread && File.Exists(List)) SetAside();
+            File.Move(fresh, List, overwrite: true);
+            return true;
+        });
     }
 
     // MARK: Where the footage is

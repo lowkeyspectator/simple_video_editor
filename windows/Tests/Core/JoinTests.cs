@@ -27,8 +27,8 @@ public class JoinTests(ITestOutputHelper log)
     [InlineData("ntsc.mp4")]
     [InlineData("mono44.mp4")]
     [InlineData("surround.mp4")]
-    [InlineData("av1.mp4", 1.2, 2.5, 4.1, 5.9, 0, 1.5)]
-    [InlineData("fast60.mp4", 3.5, 5, 7.2, 9.2, 1.1, 2)]
+    [InlineData("av1.mp4", 1.2, 2.5, 4.1, 5.9, 0.0, 1.5)]
+    [InlineData("fast60.mp4", 3.5, 5.0, 7.2, 9.2, 1.1, 2.0)]
     public void JoinsOneRecording(string name, params double[] ranges)
     {
         var cuts = ranges.Length == 0 ? Usual : [.. ranges.Chunk(2).Select(r => (r[0], r[1]))];
