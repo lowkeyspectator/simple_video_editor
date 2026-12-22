@@ -70,7 +70,7 @@ public sealed partial class Dock : UserControl
         var seconds = (int)Math.Min(editor.Quick, editor.Head.Time);
         if (seconds == counted) return;
         counted = seconds;
-        Add.IsEnabled = seconds > 0;
+        Add.IsEnabled = AddLength.IsEnabled = seconds > 0;
         var last = seconds == 0 ? Clock.Number(editor.Quick) : seconds.ToString();
         var words = last == "1" ? "Add last second" : $"Add last {last} seconds";
         AddWords.Text = tight ? $"Last {last} s" : words;

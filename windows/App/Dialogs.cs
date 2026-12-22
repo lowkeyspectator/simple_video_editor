@@ -17,6 +17,7 @@ public sealed class Dialogs(FrameworkElement root)
     {
         dialog.XamlRoot = root.XamlRoot;
         dialog.RequestedTheme = theme;
+        dialog.HighContrastAdjustment = ElementHighContrastAdjustment.None;
         stack.Add(dialog);
         if (stack.Count > 1) stack[^2].Hide();
         var result = ContentDialogResult.None;

@@ -50,7 +50,7 @@ public sealed partial class MainWindow : Window
         var (layouts, frames, slowest) = (0, 0, 0.0);
         View.LayoutUpdated += (_, _) => layouts++;
         CompositionTarget.Rendered += (_, e) => { frames++; slowest = Math.Max(slowest, e.FrameDuration.TotalMilliseconds); };
-        var each = DispatcherQueue.CreateTimer();
+        each = DispatcherQueue.CreateTimer();
         each.Interval = TimeSpan.FromSeconds(1);
         each.Tick += (_, _) =>
         {
@@ -67,6 +67,9 @@ public sealed partial class MainWindow : Window
         };
     }
 
+#if DRIVE
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? each;     // it stops when nobody holds it
+#endif
     private bool asking;
 
     /// <summary>
@@ -83,6 +86,7 @@ public sealed partial class MainWindow : Window
         await Task.WhenAny(painted.Task, Task.Delay(120));
         CompositionTarget.Rendered -= Count;
         Native.Cloak(Handle, false);
+        View.Appeared();
 
         void Count(object? sender, RenderedEventArgs e) { if (--frames == 0) painted.TrySetResult(); }
     }
@@ -170,7 +174,8 @@ public sealed partial class MainWindow : Window
         edge.SetRegionRects(NonClientRegionKind.Passthrough, next);
     }
 
-    private static bool Shown(DependencyObject e)
+    /// <summary>Whether neither it nor anything around it is hidden.</summary>
+    public static bool Shown(DependencyObject e)
     {
         for (; e is not null; e = VisualTreeHelper.GetParent(e)) if (e is UIElement { Visibility: Visibility.Collapsed }) return false;
         return true;

@@ -20,6 +20,25 @@ internal sealed partial class Session
         return false;
     }
 
+    /// <summary>Whether a yellow button can really be seen. Those that have faded away are still in the list of controls.</summary>
+    public bool Yellow(string name)
+    {
+        var r = Get(name, ControlType.Button).Current.BoundingRectangle;
+        using var spot = Desktop.Capture(new((int)r.X + 6, (int)(r.Y + r.Height / 2), 1, 1));
+        var c = spot.GetPixel(0, 0);
+        return c is { R: > 200, G: > 160, B: < 120 };
+    }
+
+    /// <summary>What has the keyboard.</summary>
+    public static string Focused
+    {
+        get
+        {
+            try { var e = AutomationElement.FocusedElement; return $"{e.Current.LocalizedControlType} “{e.Current.Name}” ({e.Current.ClassName})"; }
+            catch (Exception e) { return e.Message; }
+        }
+    }
+
     /// <summary>Someone who can't see the screen only knows a control by its name.</summary>
     public void CheckNames(string screen)
     {

@@ -40,8 +40,10 @@ public sealed partial class Shortcuts : UserControl
             foreach (var (keys, what) in lines) group.Children.Add(Line(keys, what));
             list.Children.Add(group);
         }
-        // The arrow keys scroll it, so it can have the keyboard. The frame that shows that stays clear of the words.
-        Content = new ScrollViewer { Content = list, MaxHeight = 476, Margin = new(-12, -8, -12, -8), IsTabStop = true };
+        // The arrow keys scroll it, so it has the keyboard first. It gets no frame for that, only when Tab brings the keyboard back.
+        var all = new ScrollViewer { Content = list, MaxHeight = 476, Margin = new(-12, -8, -12, -8), IsTabStop = true };
+        all.Loaded += (_, _) => all.DispatcherQueue.TryEnqueue(() => all.Focus(FocusState.Pointer));
+        Content = all;
     }
 
     private static Grid Line(string keys, string what)

@@ -48,7 +48,7 @@
                 </DataTemplate>
             </ListView.ItemTemplate>
             <ListView.Footer>
-                <Button Margin="0,4,0,8" HorizontalAlignment="Center" Click="AddsMore" Style="{StaticResource FlatButtonStyle}">
+                <Button Margin="0,4,0,8" HorizontalAlignment="Center" AutomationProperties.Name="Add videos…" Click="AddsMore" Style="{StaticResource FlatButtonStyle}">
                     <StackPanel Style="{StaticResource IconWordsStyle}">
                         <FontIcon FontSize="{StaticResource IconSmall}" Glyph="&#xE710;" />
                         <TextBlock Text="Add videos…" />
@@ -65,13 +65,13 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <Button MinHeight="40" HorizontalAlignment="Stretch" Click="Plays" CornerRadius="6">
+            <Button MinHeight="40" HorizontalAlignment="Stretch" AutomationProperties.Name="Play all" Click="Plays" CornerRadius="6">
                 <StackPanel Style="{StaticResource IconWordsStyle}">
                     <FontIcon FontSize="{StaticResource IconTiny}" Glyph="&#xF5B0;" />
                     <TextBlock FontWeight="SemiBold" Text="Play all" />
                 </StackPanel>
             </Button>
-            <Button Grid.Column="1" HorizontalAlignment="Stretch" Click="Exports" Style="{StaticResource ActionButtonStyle}">
+            <Button Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="Export…" Click="Exports" Style="{StaticResource ActionButtonStyle}">
                 <StackPanel Style="{StaticResource IconWordsStyle}">
                     <FontIcon FontSize="{StaticResource IconNormal}" Glyph="&#xEDE1;" />
                     <TextBlock Text="Export…" />

@@ -222,7 +222,12 @@ public sealed partial class CinemaView : UserControl
 
     // MARK: Pointer and touch
 
-    private void PointerMoves(object sender, PointerRoutedEventArgs e) => chrome.Moved(e.GetCurrentPoint(this).Position);
+    private void PointerMoves(object sender, PointerRoutedEventArgs e)
+    {
+        // A finger shows and hides them with a tap.
+        if (e.Pointer.PointerDeviceType != PointerDeviceType.Touch) chrome.Moved(e.GetCurrentPoint(this).Position);
+    }
+
     private void Holds(object sender, PointerRoutedEventArgs e) => chrome.Hold(sender, true);
     private void LetsGo(object sender, PointerRoutedEventArgs e) => chrome.Hold(sender, false);
 

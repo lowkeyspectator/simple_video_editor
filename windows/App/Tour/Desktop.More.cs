@@ -6,10 +6,11 @@ namespace SimpleVideoEditor.Tour;
 // What only the tour does. Desktop.cs is shared with the test of the whole app.
 internal static unsafe partial class Desktop
 {
-    /// <summary>Drags files out of a small window of our own, as out of File Explorer, and lets them go.</summary>
+    /// <summary>Drags files out of a small window of our own, as out of File Explorer, and lets them go. Returns what the program they fell on made of it.</summary>
     /// <param name="before">Called while they hang over the place.</param>
-    public static void DropFiles(string[] files, double x, double y, Action before)
+    public static string DropFiles(string[] files, double x, double y, Action before)
     {
+        var end = "the drag never began";
         var place = new Rectangle(Whole.Width - 260, Whole.Height - 220, 160, 100);
         var thread = new Thread(() =>
         {
@@ -19,7 +20,8 @@ internal static unsafe partial class Desktop
             };
             source.MouseDown += (_, _) =>
             {
-                source.DoDragDrop(new System.Windows.Forms.DataObject(System.Windows.Forms.DataFormats.FileDrop, files), System.Windows.Forms.DragDropEffects.Copy);
+                end = "the drag goes on";
+                end = source.DoDragDrop(new System.Windows.Forms.DataObject(System.Windows.Forms.DataFormats.FileDrop, files), System.Windows.Forms.DragDropEffects.Copy).ToString();
                 source.Close();
             };
             System.Windows.Forms.Application.Run(source);
@@ -35,6 +37,7 @@ internal static unsafe partial class Desktop
         before();
         Release(x, y);
         thread.Join(5000);
+        return end;
     }
 
     // MARK: Fingers
