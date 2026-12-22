@@ -34,6 +34,7 @@ Your videos stay on your phone. The app has no permission to use the internet an
 - **HDR footage loses its HDR colours** in every quality except "Original", so it can look different.
 - **"Original" videos may not play on some phones and in some apps.** Choose 1080p for videos that you send to others. Playing them on a Windows PC, or after sending them with a messaging app, is untested.
 - **With "Original", clips can start a little earlier than you chose**, because nothing is re-encoded. The app tells you by how much before you export.
+- **Videos can show a date instead of their file name**, because the photo picker of newer Android versions doesn't pass the name on.
 - **Finding loud moments takes a while:** about a minute for each hour of video in our tests.
 
 The [guide](https://github.com/lowkeyspectator/simple_video_editor/blob/android-v1.0/android/README.md) explains the app's gestures and keys. Please report anything else under [Issues](https://github.com/lowkeyspectator/simple_video_editor/issues).
