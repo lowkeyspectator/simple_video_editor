@@ -58,7 +58,7 @@ internal static partial class Native
                 try
                 {
                     e.Request.Data.Properties.Title = Path.GetFileName(shared);
-                    e.Request.Data.SetStorageItems([await StorageFile.GetFileFromPathAsync(shared)]);
+                    e.Request.Data.SetStorageItems(new IStorageItem[] { await StorageFile.GetFileFromPathAsync(shared) });
                 }
                 catch (Exception x) { e.Request.FailWithDisplayText(x.Message); }
                 finally { wait.Complete(); }

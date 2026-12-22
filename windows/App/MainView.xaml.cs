@@ -29,11 +29,13 @@ public sealed partial class MainView : UserControl
         Root.AddHandler(PointerPressedEvent, new PointerEventHandler(Pressed), handledEventsToo: true);
         editor.PropertyChanged += Changed;
         SizeChanged += (_, _) => Fit();
+        LibraryCommands.SizeChanged += (_, _) => Fit();
+        AppName.SizeChanged += (_, _) => Fit();
         Loaded += (_, _) => { Fit(); Focus(FocusState.Programmatic); };
     }
 
     /// <summary>The parts of the title bar that can be clicked.</summary>
-    public IEnumerable<FrameworkElement> InTitleBar => cinema is { Active: true } ? cinema.InTitleBar : [SearchBox, LibraryCommands];
+    public FrameworkElement[] InTitleBar => cinema is { Active: true } ? cinema.InTitleBar : [SearchBox, LibraryCommands];
 
     /// <summary>On Windows 10 there is nothing behind the window that could shine through.</summary>
     public void Solid() => Root.Background = (Brush)Application.Current.Resources["ApplicationPageBackgroundThemeBrush"];
@@ -156,11 +158,13 @@ public sealed partial class MainView : UserControl
     {
         var width = ActualWidth;
         var right = window.ButtonsWidth;
-        Bar.Padding = new(16, 0, right + 8, 0);
-        // The search box sits in the middle of the window, so the empty space on both sides has to match.
-        AppName.Visibility = Look.When(width > 760);
+        LibraryCommands.Margin = new(0, 0, right + 8, 0);
         LibraryCommands.Brief = width < 720;
-        SearchBox.Width = Math.Clamp(width - 2 * (right + 170), 150, 360);
+        AppName.Visibility = Look.When(width > 860);
+        // In the middle of the window, or as near to it as the buttons leave room.
+        double from = AppName.ActualWidth + 60, to = width - right - LibraryCommands.ActualWidth - 20;
+        SearchBox.Width = Math.Clamp(to - from, 120, 360);
+        SearchBox.Margin = new(Math.Clamp((width - SearchBox.Width) / 2, from, Math.Max(from, to - SearchBox.Width)), 0, 0, 0);
         cinema?.Fit(width, right);
     }
 

@@ -59,7 +59,6 @@ internal static unsafe partial class Desktop
     [DllImport("user32")] private static extern nint WindowFromPoint(Place point);
     [DllImport("user32")] private static extern nint GetAncestor(nint window, uint which);
     [DllImport("user32")] private static extern bool ShowWindow(nint window, int how);
-    [DllImport("user32")] private static extern bool SystemParametersInfoW(uint action, uint size, nint data, uint how);
 
     /// <summary>
     /// GitHub's machines are so new that Windows still asks its first questions, over every other window. They are put
@@ -68,8 +67,6 @@ internal static unsafe partial class Desktop
     public static void Uncover()
     {
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") return;
-        // Lets the tour bring the app to the front, although another program had the last word.
-        SystemParametersInfoW(0x2001, 0, 0, 0);
         for (var i = 0; i < 8; i++)
         {
             var window = GetAncestor(WindowFromPoint(new() { X = Whole.Width / 2, Y = Whole.Height / 2 }), 2);
@@ -98,13 +95,30 @@ internal static unsafe partial class Desktop
     [DllImport("user32")] private static extern uint SendInput(uint count, Input* inputs, int size);
     [DllImport("user32")] private static extern uint MapVirtualKeyW(uint code, uint kind);
 
-    /// <summary>The program that is being tested. Nothing is pressed while another one is in front.</summary>
+    /// <summary>The program that is being tested. The mouse is only used over its windows, and the keyboard while one of them is in front.</summary>
     public static uint Owner;
 
-    private static void Send(params Input[] inputs)
+    private static void Send(params Input[] inputs) { fixed (Input* p = inputs) SendInput((uint)inputs.Length, p, sizeof(Input)); }
+
+    private static void Type(params Input[] keys)
     {
-        if (!Front(3)) throw new($"Another window is in front, so nothing was pressed: {Describe(GetForegroundWindow())}");
-        fixed (Input* p = inputs) SendInput((uint)inputs.Length, p, sizeof(Input));
+        if (!Front(3)) throw new($"Another window is in front, so nothing was typed: {Describe(GetForegroundWindow())}");
+        Send(keys);
+    }
+
+    private static bool Ours(nint window) { GetWindowThreadProcessId(window, out var id); return id == Owner; }
+
+    /// <summary>
+    /// A window that was put out of sight can still have the keyboard, and Windows doesn't let another program take it
+    /// away. A click on the empty part of the title bar does.
+    /// </summary>
+    public static void Activate(nint window)
+    {
+        SetForegroundWindow(window);
+        if (Front(0.6)) return;
+        var place = Bounds(window);
+        Click(place.X + 300, place.Y + 24);
+        Front(3);
     }
 
     /// <summary>Whether a window of the tested program is in front, waiting a moment if not.</summary>
@@ -112,8 +126,7 @@ internal static unsafe partial class Desktop
     {
         for (var clock = System.Diagnostics.Stopwatch.StartNew(); ; Thread.Sleep(50))
         {
-            GetWindowThreadProcessId(GetForegroundWindow(), out var id);
-            if (id == Owner) return true;
+            if (Ours(GetForegroundWindow())) return true;
             if (clock.Elapsed.TotalSeconds > seconds) return false;
         }
     }
@@ -143,7 +156,12 @@ internal static unsafe partial class Desktop
         new() { X = (int)Math.Round(x * 65535 / (Whole.Width - 1)), Y = (int)Math.Round(y * 65535 / (Whole.Height - 1)), Flags = flags | 0x8000 | 0x1, Data = data };
 
     public static void Point(double x, double y) { Send(At(x, y, 0)); Thread.Sleep(30); }
-    public static void Press(double x, double y, bool right = false) => Send(At(x, y, right ? 0x8u : 0x2u));
+    public static void Press(double x, double y, bool right = false)
+    {
+        var below = GetAncestor(WindowFromPoint(new() { X = (int)x, Y = (int)y }), 2);
+        if (!Ours(below)) throw new($"Another window is at {x:0}, {y:0}, so nothing was clicked: {Describe(below)}");
+        Send(At(x, y, right ? 0x8u : 0x2u));
+    }
     public static void Release(double x, double y, bool right = false) => Send(At(x, y, right ? 0x10u : 0x4u));
 
     public static void Click(double x, double y, bool right = false)
@@ -171,13 +189,13 @@ internal static unsafe partial class Desktop
         // Arrows, Delete, Home and the like share their scan codes with the number pad.
         static uint Extended(ushort k) => k is >= 0x21 and <= 0x28 or 0x2D or 0x2E ? 1u : 0;
         Input Key(ushort k, bool up) => new() { Type = 1, Key = k, Scan = (ushort)MapVirtualKeyW(k, 0), KeyFlags = Extended(k) | (up ? 2u : 0) };
-        foreach (var k in keys) { Send(Key(k, false)); Thread.Sleep(15); }
+        foreach (var k in keys) { Type(Key(k, false)); Thread.Sleep(15); }
         foreach (var k in keys.Reverse()) { Send(Key(k, true)); Thread.Sleep(15); }
     }
 
     public static void Type(string text)
     {
-        foreach (var c in text) { Send(new Input { Type = 1, Scan = c, KeyFlags = 4 }, new Input { Type = 1, Scan = c, KeyFlags = 6 }); Thread.Sleep(15); }
+        foreach (var c in text) { Type(new Input { Type = 1, Scan = c, KeyFlags = 4 }, new Input { Type = 1, Scan = c, KeyFlags = 6 }); Thread.Sleep(15); }
     }
 
     // MARK: Settings

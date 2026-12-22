@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Microsoft.UI.Xaml.Controls.Primitives;
 
 namespace SimpleVideoEditor.Views;
 
@@ -20,7 +21,7 @@ public sealed partial class Commands : UserControl
     /// <summary>While trimming, the rest of the highlights is out of the way.</summary>
     public bool OnlyMore { get; set { if (field != value) { field = value; Update(); } } }
 
-    public IEnumerable<Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase> Flyouts => [PlayReel.ContextFlyout, More.Flyout];
+    public FlyoutBase[] Flyouts => [PlayReel.ContextFlyout, More.Flyout];
 
     /// <summary>In a narrow window the icons have to do.</summary>
     public bool Brief { set => PlayWords.Visibility = Look.Unless(value); }

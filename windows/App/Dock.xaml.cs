@@ -19,7 +19,7 @@ public sealed partial class Dock : UserControl
         Update();
     }
 
-    public IEnumerable<FlyoutBase> Flyouts => [Speed.Flyout, AddLength.Flyout];
+    public FlyoutBase[] Flyouts => [Speed.Flyout, AddLength.Flyout];
 
     private void Changed(object? sender, PropertyChangedEventArgs e)
     {

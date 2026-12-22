@@ -185,7 +185,7 @@ public sealed partial class Rail : Grid
 
     // MARK: Dragging
 
-    private object? grabbed;            // a handle, or this for the line itself
+    private Grid? grabbed;              // a handle, or this for the line itself
     private double down;
     private Selection? initial;
     private long last;

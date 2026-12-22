@@ -29,7 +29,7 @@ foreach (var file in Directory.GetFiles(samples, "*.mp4"))
     File.SetLastWriteTime(copy, new DateTime(2026, 7, 26, 15, 30, 0).AddDays(-6 * Array.FindIndex(order, Path.GetFileName(file).StartsWith)));
 }
 
-const ushort Ctrl = 0x11, Shift = 0x10, Alt = 0x12, Enter = 0x0D, Esc = 0x1B, Space = 0x20, Left = 0x25, Right = 0x27, F1 = 0x70, F11 = 0x7A;
+const ushort Ctrl = 0x11, Shift = 0x10, Alt = 0x12, Enter = 0x0D, Esc = 0x1B, Space = 0x20, Left = 0x25, Up = 0x26, Right = 0x27, F1 = 0x70, F11 = 0x7A;
 
 string Home(string name, string folder)
 {
@@ -38,6 +38,51 @@ string Home(string name, string folder)
     if (!File.Exists(Path.Combine(home, "settings.json"))) File.WriteAllText(Path.Combine(home, "settings.json"), $$"""{ "folder": {{System.Text.Json.JsonSerializer.Serialize(folder)}} }""");
     return home;
 }
+
+/// <summary>One look at every screen, for settings that change how everything is drawn.</summary>
+void Round(string name)
+{
+    using var app = new Session(exe, Home($"round-{name}", videos));
+    app.Size(1280, 860);
+    app.Get("Trim video, City at night*");
+    Rest(1.5);
+    app.Shot($"{name}-library");
+    app.RightClick("Trim video, City at night*");
+    app.Shot($"{name}-menu");
+    app.Click("Add whole video to highlights");
+    app.RightClick("Trim video, Beach day*");
+    app.Click("Add whole video to highlights");
+    app.Click("Watch video, Sunset on the lake*");
+    app.Get("Pause");
+    app.Keys(Space);
+    Rest(0.6);
+    app.Shot($"{name}-video");
+    app.Letter('i');
+    Rest(1.2);
+    app.Shot($"{name}-trim");
+    app.Keys(Enter);
+    Rest(0.5);
+    app.Shot($"{name}-added");
+    app.Click("Show all*");
+    Rest(1);
+    app.Shot($"{name}-clips");
+    app.Keys(Esc);
+    app.Keys(Ctrl, 'E');
+    app.Get("Export highlights");
+    Rest(0.6);
+    app.Shot($"{name}-export");
+    app.Keys(Esc);
+    app.Keys(F1);
+    Rest(0.6);
+    app.Shot($"{name}-shortcuts");
+    app.Keys(Esc);
+    app.Close();
+}
+
+object Saved(string file, double from, double to, double length, long? size = null) => new
+{
+    id = Guid.NewGuid(), path = file, title = Path.GetFileNameWithoutExtension(file), start = from, end = to, sourceDuration = length, sourceSize = size ?? new FileInfo(file).Length,
+};
 
 void Part(string name, Action run)
 {
@@ -232,6 +277,10 @@ Part("clips", () =>
     app.RightClick("Clip 3 of 5*");
     app.Shot("clip-menu");
     app.Keys(Esc);
+    app.Get("Clip 3 of 5*", ControlType.ListItem).SetFocus();
+    app.Keys(Alt, Up);
+    Check(app.Has("Clip 2 of 5, Sunset*"), "Alt and an arrow move a clip as well");
+    app.Shot("clip-focus");
     app.Click("Play all");
     Check(app.Has("Go back, Highlights  ·  1 of 5"), "the highlights play");
     Rest(1);
@@ -266,12 +315,86 @@ Part("export", () =>
     app.Keys(Enter);
     Check(app.Has("Exporting highlights"), "the export runs");
     app.Shot("exporting");
+    app.AskToClose();
+    if (app.Has("An export is still running", 4))
+    {
+        app.Shot("closing");
+        app.Click("Keep exporting");
+        Check(app.Running, "closing the window asks first, and the export goes on");
+    }
     Check(app.Has("Your highlights are ready", 120), "the export finishes");
     Rest(0.8);
     app.Shot("exported");
     Check(File.Exists(file) && new FileInfo(file).Length > 100_000, "the video is where it was asked for");
     app.Click("Done");
     app.Close();
+});
+
+Part("opened", () =>
+{
+    Desktop.Dark(true);
+    var home = Home("opened", videos);
+    var (first, second) = (Directory.GetFiles(videos, "First*")[0], Directory.GetFiles(videos, "Sunset*")[0]);
+    System.Drawing.Rectangle place;
+    using (var app = new Session(exe, home, first))
+    {
+        Check(app.Has("All videos, First snow"), "a video passed to the app opens");
+        app.Size(900, 700, 200, 90);
+        var clock = Stopwatch.StartNew();
+        using (var other = Launch(exe, home, second)) Check(other.WaitForExit(10000), "a second copy of the app hands over and ends");
+        Check(app.Has("All videos, Sunset on the lake"), $"and the first one shows its video ({clock.Elapsed.TotalSeconds:0.0} s)");
+        place = Desktop.Bounds(app.Window);
+        app.Close();
+    }
+    using var again = new Session(exe, home);
+    var now = Desktop.Bounds(again.Window);
+    Check(now == place, $"the window comes back where it was ({now} after {place})");
+    again.Close();
+});
+
+Part("trouble", () =>
+{
+    Desktop.Dark(false);
+    var folder = Path.Combine(root, "Odd videos");
+    Directory.CreateDirectory(folder);
+    File.WriteAllText(Path.Combine(folder, "Broken.mp4"), new string('x', 5000));
+    var home = Home("trouble", folder);
+    var (city, beach) = (Directory.GetFiles(videos, "City*")[0], Directory.GetFiles(videos, "Beach*")[0]);
+    File.WriteAllText(Path.Combine(home, "highlights.json"), System.Text.Json.JsonSerializer.Serialize(new { shots = new[] { Saved(city, 2, 6, 12), Saved(@"C:\Gone\Summer party.mp4", 1, 4, 10, 1234) } }));
+    using var app = new Session(exe, home);
+    app.Size(1280, 860);
+    Rest(1);
+    app.Shot("one-video");
+    app.Click("Watch video, Broken*");
+    Check(app.Has("Something went wrong"), "a video that can't be opened is explained");
+    app.Shot("problem");
+    app.Click("OK");
+    app.Click("Show all 2 clips");
+    Check(app.Has("Clip 2 of 2, Summer party, Missing"), "a clip whose video has gone says so");
+    Rest(0.8);
+    app.Shot("missing");
+    app.Click("Find…");
+    Rest(2);
+    app.Shot("missing-find");
+    Desktop.Type(beach);
+    app.Keys(Enter);
+    Rest(1.5);
+    app.Shot("missing-found");
+    app.Close();
+});
+
+Part("contrast", () =>
+{
+    Desktop.Dark(true);
+    Desktop.HighContrast(true);
+    try { Round("contrast"); } finally { Desktop.HighContrast(false); }
+});
+
+Part("text", () =>
+{
+    Desktop.Dark(false);
+    Desktop.TextSize(200);
+    try { Round("text"); } finally { Desktop.TextSize(100); }
 });
 
 Console.WriteLine($"\n{(Failures == 0 ? "Everything works." : $"{Failures} checks failed.")}");

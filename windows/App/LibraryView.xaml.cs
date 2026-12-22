@@ -126,7 +126,7 @@ public sealed partial class LibraryView : UserControl
 
     private void PickExisting(object sender, RoutedEventArgs e)
     {
-        if (editor.Suggested is { } file) _ = editor.AddWholeAsync([file]);
+        if (editor.Suggested is { } file) _ = editor.AddWholeAsync(new[] { file });
         else _ = App.Window.View.PickVideosAsync();
     }
 }

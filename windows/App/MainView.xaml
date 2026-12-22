@@ -14,14 +14,9 @@
         <views:LibraryView x:Name="Library" />
 
         <!-- The library's part of the title bar. A video brings its own. -->
-        <Grid x:Name="Bar" Height="48" Padding="16,0,0,0" VerticalAlignment="Top" ColumnSpacing="12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <Grid Width="18" Height="18" AutomationProperties.AccessibilityView="Raw">
+        <Grid x:Name="Bar" Height="48" VerticalAlignment="Top">
+            <StackPanel HorizontalAlignment="Left" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Grid Width="18" Height="18" Margin="16,0,0,0" AutomationProperties.AccessibilityView="Raw">
                     <Rectangle RadiusX="4" RadiusY="4">
                         <Rectangle.Fill>
                             <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
@@ -36,9 +31,9 @@
                 <TextBlock x:Name="AppName" Style="{ThemeResource CaptionTextBlockStyle}" Text="simple_video_editor" VerticalAlignment="Center" />
             </StackPanel>
             <AutoSuggestBox
-                x:Name="SearchBox" Grid.Column="1" Width="320" VerticalAlignment="Center" AutomationProperties.Name="Search videos"
+                x:Name="SearchBox" Width="320" HorizontalAlignment="Left" VerticalAlignment="Center" AutomationProperties.Name="Search videos"
                 PlaceholderText="Search videos" QueryIcon="Find" TextChanged="Searched" Visibility="Collapsed" />
-            <views:Commands x:Name="LibraryCommands" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" />
+            <views:Commands x:Name="LibraryCommands" HorizontalAlignment="Right" VerticalAlignment="Center" />
         </Grid>
 
         <!-- The player is only made when the first video opens, which lets the window appear sooner. -->

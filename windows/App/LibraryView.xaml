@@ -45,10 +45,10 @@
 
         <ScrollViewer x:Name="Welcome" Margin="0,48,0,0" Visibility="Collapsed">
             <StackPanel Margin="24" MaxWidth="480" HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.LandmarkType="Main" Spacing="12">
-                <Grid Width="168" Height="132" Margin="0,0,0,12" AutomationProperties.AccessibilityView="Raw">
+                <Grid Width="136" Height="136" Margin="0,0,0,12" AutomationProperties.AccessibilityView="Raw">
                     <Ellipse Fill="{ThemeResource ActionBrush}" Opacity="0.16" />
-                    <Ellipse Margin="13" Opacity="0.6" Stroke="{ThemeResource ActionBrush}" StrokeThickness="2" />
-                    <FontIcon FontSize="56" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE8B2;" />
+                    <Ellipse Margin="12" Opacity="0.6" Stroke="{ThemeResource ActionBrush}" StrokeThickness="2" />
+                    <FontIcon FontSize="52" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE8B2;" />
                 </Grid>
                 <TextBlock HorizontalAlignment="Center" AutomationProperties.HeadingLevel="Level1" Style="{ThemeResource TitleTextBlockStyle}" Text="Choose your videos" TextAlignment="Center" />
                 <TextBlock x:Name="WelcomeWords" HorizontalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextAlignment="Center" TextWrapping="Wrap" />

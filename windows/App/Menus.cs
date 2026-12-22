@@ -89,7 +89,7 @@ public static class Menus
             items.Add(Item("Export highlights…", "\uEDE1", () => _ = editor.StartExportAsync(), "Ctrl+E"));
             Line();
         }
-        if (editor.Shots.Count == 0 && editor.Suggested is { } old) items.Add(Item($"Use “{Path.GetFileName(old)}”", "\uE8B2", () => _ = editor.AddWholeAsync([old])));
+        if (editor.Shots.Count == 0 && editor.Suggested is { } old) items.Add(Item($"Use “{Path.GetFileName(old)}”", "\uE8B2", () => _ = editor.AddWholeAsync(new[] { old })));
         items.Add(Item(editor.Shots.Count == 0 ? "Use existing highlights…" : "Add whole videos…", "\uE710", () => _ = shell.PickVideosAsync(), "Ctrl+O"));
         items.Add(Item("Choose video folder…", "\uE838", () => _ = shell.PickFolderAsync()));
         Line();

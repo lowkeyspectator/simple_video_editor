@@ -18,13 +18,18 @@ internal sealed class Session : IDisposable
         Console.WriteLine($"{(good ? "ok      " : "FAILED  ")}{what}");
     }
 
-    public Session(string exe, string home, params string[] arguments)
+    public static Process Launch(string exe, string home, params string[] arguments)
     {
         var start = new ProcessStartInfo(exe) { UseShellExecute = false };
         start.Environment["SIMPLE_VIDEO_EDITOR_HOME"] = home;
         foreach (var a in arguments) start.ArgumentList.Add(a);
+        return Process.Start(start)!;
+    }
+
+    public Session(string exe, string home, params string[] arguments)
+    {
         var clock = Stopwatch.StartNew();
-        process = Process.Start(start)!;
+        process = Launch(exe, home, arguments);
         while (Window == 0 && clock.Elapsed.TotalSeconds < 40 && !process.HasExited)
         {
             Thread.Sleep(5);
@@ -34,8 +39,8 @@ internal sealed class Session : IDisposable
         Started = clock.Elapsed.TotalSeconds;
         if (Window == 0) throw new($"The app didn't open a window{(process.HasExited ? $", it ended with {process.ExitCode:X}" : "")}.");
         Desktop.Owner = (uint)process.Id;
-        Desktop.SetForegroundWindow(Window);
-        Check(Desktop.Front(5), "the app's window comes to the front");
+        Desktop.Activate(Window);
+        if (!Desktop.Front(0)) Check(false, "the app's window comes to the front");
     }
 
     // MARK: Finding things
@@ -109,6 +114,8 @@ internal sealed class Session : IDisposable
     public TimeSpan Work { get { process.Refresh(); return process.TotalProcessorTime; } }
     public long Memory { get { process.Refresh(); return process.WorkingSet64; } }
     public bool Running { get { process.Refresh(); return !process.HasExited; } }
+
+    public void AskToClose() => process.CloseMainWindow();
 
     public void Close()
     {

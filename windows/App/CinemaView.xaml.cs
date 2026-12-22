@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using Microsoft.UI.Input;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media.Animation;
 using Windows.System;
 
@@ -23,8 +24,11 @@ public sealed partial class CinemaView : UserControl
         editor.PropertyChanged += Changed;
         editor.Head.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(Playhead.Playing)) PlayingChanged(); };
         // An open menu has the pointer, so the controls it belongs to wait.
-        foreach (var menu in Flyouts()) { menu.Opened += (s, _) => chrome.Hold(s!, true); menu.Closed += (s, _) => chrome.Hold(s!, false); }
-        IEnumerable<Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase> Flyouts() => [Area.ContextFlyout, .. Collection.Flyouts, .. Dock.Flyouts];
+        foreach (var menu in (FlyoutBase[])[Area.ContextFlyout, .. Collection.Flyouts, .. Dock.Flyouts])
+        {
+            menu.Opened += (s, _) => chrome.Hold(s!, true);
+            menu.Closed += (s, _) => chrome.Hold(s!, false);
+        }
     }
 
     /// <summary>On screen, instead of the library.</summary>
@@ -44,7 +48,7 @@ public sealed partial class CinemaView : UserControl
         }
     }
 
-    public IEnumerable<FrameworkElement> InTitleBar => [Leave, Tools];
+    public FrameworkElement[] InTitleBar => [Leave, Tools];
 
     /// <summary>Fills in for the video until it is there.</summary>
     public void Cover(ImageSource? picture)

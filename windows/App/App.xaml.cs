@@ -22,6 +22,11 @@ public sealed partial class App : Application
 
     public App()
     {
+        AppDomain.CurrentDomain.FirstChanceException += (_, e) =>
+        {
+            if (e.Exception is OperationCanceledException) return;
+            lock (behind) { behind.Enqueue(e.Exception); if (behind.Count > 4) behind.Dequeue(); }
+        };
         InitializeComponent();
         UnhandledException += (_, e) =>
         {
@@ -57,13 +62,18 @@ public sealed partial class App : Application
         if (words.FirstOrDefault(w => Editor.IsVideo(w) && File.Exists(w)) is { } file) Editor.Show(Showing.Video(Path.GetFullPath(file)), play: true);
     }
 
+    // XAML says that something went wrong inside it, but not what. The last few exceptions before it do.
+    private static readonly Queue<Exception> behind = new();
+
     /// <summary>Keeps the details of something unexpected, for a bug report.</summary>
     public static void Note(Exception e)
     {
         try
         {
+            string causes;
+            lock (behind) causes = string.Concat(behind.Where(x => x != e).Select(x => $"Before it: {x}\n"));
             Directory.CreateDirectory(Local);
-            File.AppendAllText(Path.Combine(Local, "problems.txt"), $"{DateTime.Now:s}\n{e}\n\n");
+            File.AppendAllText(Path.Combine(Local, "problems.txt"), $"{DateTime.Now:s}\n{e}\n{causes}\n");
         }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
     }

@@ -48,10 +48,10 @@ public sealed partial class ClipsPanel : UserControl
     private void Refresh()
     {
         for (var i = 0; i < items.Count; i++)
-            if (List.ContainerFromIndex(i) is ListViewItem { ContentTemplateRoot: ClipRow row } holder) { row.Update(); Name(holder, row, i); }
+            if (List.ContainerFromIndex(i) is ListViewItem { ContentTemplateRoot: ClipRow row } holder) { row.Update(); Describe(holder, row, i); }
     }
 
-    private void Name(ListViewItem holder, ClipRow row, int i)
+    private void Describe(ListViewItem holder, ClipRow row, int i)
     {
         AutomationProperties.SetName(holder, row.Description);
         AutomationProperties.SetPositionInSet(holder, i + 1);
@@ -62,7 +62,7 @@ public sealed partial class ClipsPanel : UserControl
     {
         if (e.InRecycleQueue || e.ItemContainer is not ListViewItem { ContentTemplateRoot: ClipRow row } holder) return;
         row.Show((Guid)e.Item);
-        Name(holder, row, e.ItemIndex);
+        Describe(holder, row, e.ItemIndex);
         e.Handled = true;
     }
 
