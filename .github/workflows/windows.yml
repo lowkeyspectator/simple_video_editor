@@ -215,33 +215,6 @@ jobs:
         run: windows/setup.ps1 zips
       - uses: actions/upload-artifact@v7
         with: { path: windows/artifacts/package/*-setup.exe, archive: false }
-  # Only once: the test of the installer froze six machines while it ran at normal priority. Does the app starve everything else, and still today?
-  observed:
-    name: Observed (${{ matrix.run }})
-    strategy:
-      fail-fast: false
-      matrix: { run: [51002644547, 51008418027] }
-    runs-on: windows-11-vs2026-arm
-    timeout-minutes: 9
-    permissions: { contents: read, actions: read }
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with: { pattern: simple_video_editor-*-setup.exe, path: setup, merge-multiple: true, run-id: "${{ matrix.run }}", github-token: "${{ github.token }}" }
-      - name: The test as it was
-        shell: pwsh
-        run: |
-          git fetch -q --depth 1 origin 09d4ef18721c93991c517919d529612ae06288e8
-          git checkout -q FETCH_HEAD -- windows/Tests/Windows
-          Start-Process pwsh "-NoProfile -File $PWD\windows\Tests\Windows\observer.ps1" -WindowStyle Hidden
-      - name: Install, open, update, remove
-        shell: pwsh
-        timeout-minutes: 6
-        run: windows/Tests/Windows/install.ps1 setup
-      - name: What the observer saw
-        if: always()
-        shell: pwsh
-        run: Get-Content windows\Tests\Windows\observer.log
   install:
     name: Install (${{ matrix.os }})
     needs: installer
