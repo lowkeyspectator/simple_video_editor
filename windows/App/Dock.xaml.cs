@@ -31,6 +31,7 @@ public sealed partial class Dock : UserControl
 
     private void Update()
     {
+        if (Look.Laying) return;
         var playing = editor.Head.Playing;
         PlayIcon.Glyph = Look.PlayIcon(playing);
         AutomationProperties.SetName(Play, Look.PlayName(playing));

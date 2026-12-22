@@ -187,6 +187,6 @@ public sealed partial class ClipsPanel : UserControl
     private void Exports(object sender, RoutedEventArgs e)
     {
         App.Window.View.Browsing = false;
-        _ = editor.StartExportAsync();
+        _ = App.Window.View.ExportAsync(fromClips: true);
     }
 }

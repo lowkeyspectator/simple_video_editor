@@ -164,6 +164,7 @@ public sealed partial class Rail : Grid
 
     private void Position()
     {
+        if (Look.Laying) return;
         var time = editor.Head.Time;
         var x = trimming && (time < origin || time > origin + span) ? -Grip : Sharp(X(time));
         if (x == drawn) return;
@@ -199,7 +200,7 @@ public sealed partial class Rail : Grid
     /// <summary>Parts of this video that are in the highlights already, joins between clips, and loud moments.</summary>
     private void Mark()
     {
-        if (trimming) return;
+        if (trimming || Look.Laying) return;
         marks.Children.Clear();
         if (editor.Showing is { Screen: Screen.Video, File: { } file })
         {

@@ -26,7 +26,8 @@
             <Setter Property="Padding" Value="5,4,10,4" />
             <Setter Property="CornerRadius" Value="6" />
         </Style>
-        <Style x:Key="OpenStyle" BasedOn="{StaticResource DefaultDropDownButtonStyle}" TargetType="DropDownButton">
+        <!-- WinUI keeps this button's own style to itself, and uses it for everything that isn't said here. -->
+        <Style x:Key="OpenStyle" TargetType="DropDownButton">
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="MinHeight" Value="36" />

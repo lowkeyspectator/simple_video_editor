@@ -124,6 +124,18 @@ public sealed partial class MainView
     // MARK: Export
 
     private ExportDialog? export;
+    private bool fromClips;
+
+    /// <param name="fromClips">It was asked for in the list of clips. Whoever cancels it is back there.</param>
+    public async Task ExportAsync(bool fromClips)
+    {
+        this.fromClips = fromClips;
+        await editor.StartExportAsync();
+        if (editor.Export is not null) return;
+        this.fromClips = false;
+        // Without a problem, somebody didn't want to wait for a download.
+        if (fromClips && editor.Problem is null) Browsing = true;
+    }
 
     private async Task ShowExportAsync()
     {
@@ -137,8 +149,10 @@ public sealed partial class MainView
         export = new(window);
         export.Show(stage);
         await dialogs.ShowAsync(export, Tone);
-        export = null;
+        var back = fromClips && export.Cancelled;
+        (export, fromClips) = (null, false);
         editor.CloseExport();
+        if (back) Browsing = true;
     }
 
     public async Task ShowShortcutsAsync()

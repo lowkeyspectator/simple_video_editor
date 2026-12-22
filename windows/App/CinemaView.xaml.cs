@@ -141,8 +141,8 @@ public sealed partial class CinemaView : UserControl
             Controls.Visibility = Look.When(shown);
             follower.Follow();
         }
-        Dock.Visibility = Backwards.Visibility = Forwards.Visibility = Look.When(editor.Duration > 0);
-        if (compact) Backwards.Visibility = Forwards.Visibility = Visibility.Collapsed;
+        if (!Look.Laying) Dock.Visibility = Look.When(editor.Duration > 0);
+        Backwards.Visibility = Forwards.Visibility = compact ? Visibility.Collapsed : Dock.Visibility;
         if (Active) App.Window.DressButtons(overVideo: true, faded: !shown);
         Native.HidePointer(Active && !shown);
     }

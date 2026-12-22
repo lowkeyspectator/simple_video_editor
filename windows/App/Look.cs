@@ -46,6 +46,9 @@ public static class Look
         ring.Visibility = When(on);
     }
 
+    /// <summary>The highlights are being laid out, often only again after a change. What shows where they are waits for that, or it would flicker.</summary>
+    public static bool Laying => App.Editor is { Showing.Screen: Screen.Reel, Duration: 0 };
+
     /// <summary>Whether it, or something in it, has the keyboard.</summary>
     public static bool HasFocus(UIElement area)
     {
