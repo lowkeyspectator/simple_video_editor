@@ -140,11 +140,12 @@ internal sealed unsafe class Stage(Gpu gpu) : IDisposable
 internal sealed unsafe class Beat
 {
     private long last;
+    private int waits;
 
     /// <summary>From one to the next, in ticks of the Stopwatch.</summary>
     public long Length { get; private set; } = Stopwatch.Frequency / 60;
 
-    /// <summary>Asks again how often the screen refreshes. Windows get moved from one screen to another.</summary>
+    /// <summary>Asks again how often the screen refreshes.</summary>
     public void Look()
     {
         var info = new DWM_TIMING_INFO { cbSize = (uint)sizeof(DWM_TIMING_INFO) };
@@ -158,6 +159,9 @@ internal sealed unsafe class Beat
     {
         // Without a screen, or while it is off, Windows may not wait at all.
         if (PInvoke.DwmFlush().Failed || Stopwatch.GetElapsedTime(last).TotalMilliseconds < 1.5) Thread.Sleep(4);
-        return last = Stopwatch.GetTimestamp();
+        last = Stopwatch.GetTimestamp();
+        // The window may move to another screen, and some screens refresh less often to save power.
+        if (++waits % 64 == 0) Look();
+        return last;
     }
 }

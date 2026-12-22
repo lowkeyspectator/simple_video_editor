@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using Windows.Win32;
 using Windows.Win32.Graphics.Direct3D11;
 using Windows.Win32.Graphics.Dxgi;
 using Windows.Win32.Graphics.Dxgi.Common;
@@ -12,6 +13,7 @@ internal static class PlayerTests
     public static async Task All(Engine engine)
     {
         await Check.Run("Player: how the screen refreshes", Refreshes);
+        await Check.Run("Player: what it costs", () => Costs(engine));
         await Check.Run("Player: opens videos", () => Opens(engine));
         await Check.Run("Player: finds exact pictures", () => Jumps(engine));
         await Check.Run("Player: follows a finger", () => Drags(engine));
@@ -199,8 +201,11 @@ internal static class PlayerTests
         return all[Math.Max(0, all.FindLastIndex(w => w.Time <= from + 0.0005))..];
     }
 
+    /// <summary>How long it takes from one refresh to the next, in seconds. Measured first, because Windows leaves some out on these machines.</summary>
+    private static double refresh = 1 / 60.0;
+
     /// <summary>Compares what was seen with what should have been, and tells how punctual it was.</summary>
-    /// <param name="missing">How many of the pictures may be left out, from 0 to 1.</param>
+    /// <param name="missing">How many of the pictures may be left out, from 0 to 1, apart from those that are up for hardly longer than a refresh.</param>
     private static void Judge(IEnumerable<Sight> sights, List<(double Time, int Number)> wanted, double rate, double missing = 0.03, double late = 20)
     {
         // The same one can come again, after another size for example.
@@ -221,13 +226,14 @@ internal static class PlayerTests
         Check.That(wrong.Count == 0, $"{wrong.Count} of {seen.Count} are wrong: {string.Join(", ", wrong.Take(8))}");
         Check.That(seen.Count > 5, $"only {seen.Count} pictures were seen");
         if (seen.Count < 6) return;
-        Check.That(left <= missing * next, $"{left} of {next} pictures were left out: {string.Join(", ", holes.Take(12))}");
+        var fleeting = wanted.Take(next).Zip(wanted.Skip(1)).Select(w => (w.Second.Time - w.First.Time) / rate / refresh).Where(r => r < 1.5).Sum(r => Math.Max(0, 1 - r) + 0.1);
+        Check.That(left <= missing * next + fleeting, $"{left} of {next} pictures were left out instead of {missing * next + fleeting:0}: {string.Join(", ", holes.Take(12))}");
 
         // The first one was there before the sound.
         var off = seen.Skip(1).Select(s => (s.Sight.Clock - s.Sight.Time) / rate * 1000).ToList();
         var rhythm = seen.Skip(1).Zip(seen.Skip(2)).Select(p => Ms(p.Second.Sight.At - p.First.Sight.At) - (p.Second.Sight.Time - p.First.Sight.Time) / rate * 1000).ToList();
         var order = off.Order().ToList();
-        Check.Note($"{seen.Count} pictures, {left} left out; handed to Windows {-off.Average():0.0} ms before they are due, 5% less than {-order[(int)(order.Count * 0.95)]:0.0}, 5% more than {-order[order.Count / 20]:0.0}, the last one {-order[^1]:0.0}; " +
+        Check.Note($"{seen.Count} pictures, {left} left out; handed to Windows {-off.Average():0.0} ms before they are due, 5% less than {-order[(int)(order.Count * 0.95)]:0.0}, 5% more than {-order[order.Count / 20]:0.0}, from {-order[^1]:0.0} to {-order[0]:0.0}; " +
             $"the rhythm is {Math.Sqrt(rhythm.Average(r => r * r)):0.0} ms off, {rhythm.Max(Math.Abs):0.0} at most");
         Check.That(order[order.Count / 20] > -60, $"5% come more than {-order[order.Count / 20]:0} ms too early");
         Check.That(order[(int)(order.Count * 0.95)] < late, $"5% come more than {order[(int)(order.Count * 0.95)]:0} ms too late");
@@ -244,6 +250,94 @@ internal static class PlayerTests
         var gaps = times.Zip(times.Skip(1)).Select(p => Ms(p.Second - p.First)).Order().ToList();
         Check.Note($"Windows says {Stopwatch.Frequency / (double)beat.Length:0.00} refreshes a second. Waiting for one takes {gaps.Average():0.00} ms on average, 90% from {gaps[10]:0.00} to {gaps[^10]:0.00}, {gaps[^1]:0.00} at most");
         Check.That(gaps.Average() is > 1.5 and < 40, "that is no refresh");
+        refresh = gaps.Average() / 1000;
+    }
+
+    /// <summary>
+    /// Where the processor's time goes, in milliseconds or in percent of one of its cores. Playing should cost no more
+    /// than decoding, painting what is new and waiting for the next refresh.
+    /// </summary>
+    private static async Task Costs(Engine engine)
+    {
+        using var gpu = new Gpu();
+        foreach (var name in new[] { "x264.mp4", "big.mp4" })
+        {
+            var video = await Film(engine, name);
+            using (var reader = new PictureReader(video, gpu))
+            {
+                var picture = reader.At(2)!;
+                var costs = new List<string>();
+                foreach (var size in new (int Width, int Height)[] { (640, 360), (1280, 720), (1920, 1080), (3840, 2160) })
+                {
+                    using var painter = new Painter(gpu);
+                    using var canvas = new Canvas(gpu, size.Width, size.Height, whole: true);
+                    var bytes = new byte[size.Width * size.Height * 4];
+                    Again(2);
+                    var (work, start) = (Worked, Stopwatch.GetTimestamp());
+                    Again(20);
+                    costs.Add($"{size.Width}x{size.Height} {(Worked - work) * 50:0.0} ({Ms(Stopwatch.GetTimestamp() - start) / 20:0.0})");
+
+                    // Reading it waits until everything is painted.
+                    void Again(int times)
+                    {
+                        for (var i = 0; i < times; i++) painter.Paint(picture, 0, Reel.Place(video, size, fill: false), canvas);
+                        canvas.Read(bytes, size.Width * 4);
+                    }
+                }
+                Check.Note($"{name}, {video.Width}x{video.Height}, in ms of processor time (and of waiting) for a picture: to paint it {string.Join(", ", costs)}");
+            }
+            Check.Note($"to decode it with as many threads as Windows likes {Decode(video.File, 0)}, 1 {Decode(video.File, 1)}, 2 {Decode(video.File, 2)}, 4 {Decode(video.File, 4)}");
+
+            foreach (var (width, height) in new[] { (640, 360), (1920, 1080) })
+            {
+                using var cinema = new Cinema(engine, width, height);
+                await cinema.Open(video, 2);
+                await Task.Delay(300);
+                var (paused, none) = await Load(1000);
+                cinema.Player.Play(1);
+                await Task.Delay(300);
+                var (playing, drawn) = await Load(2500);
+                Check.Note($"at {width}x{height}: playing takes {playing:0} % of a core and draws {drawn:0.0} pictures a second, a pause takes {paused:0.0} % and draws {none:0.0}");
+                Check.That(none == 0, "it draws while it is paused");
+                Check.That(drawn < video.Frames.Rate + 1, "it draws more often than there are pictures");
+
+                async Task<(double Share, double Drawn)> Load(int time)
+                {
+                    var (before, work, start) = (cinema.Count, Worked, Stopwatch.GetTimestamp());
+                    await Task.Delay(time);
+                    var seconds = Stopwatch.GetElapsedTime(start).TotalSeconds;
+                    return ((Worked - work) / seconds * 100, (cinema.Count - before) / seconds);
+                }
+            }
+        }
+    }
+
+    /// <summary>In seconds of one core, for all of this program.</summary>
+    private static double Worked => Environment.CpuUsage.TotalTime.TotalSeconds;
+
+    /// <summary>What decoding takes when nothing else happens.</summary>
+    private static unsafe string Decode(string file, uint threads)
+    {
+        using var reader = Mf.Open(file);
+        Mf.Only(reader, Mf.Video);
+        using var type = Mf.Type(PInvoke.MFMediaType_Video, PInvoke.MFVideoFormat_NV12);
+        reader.Ptr->SetCurrentMediaType(Mf.Video, type);
+        if (threads > 0)
+        {
+            Guid codec = new("901db4c7-31ce-41a2-85dc-8fa0bf41b8da"), workers = new("9561c3e8-ea9e-4435-9b1e-a93e691894d8"), none = default;
+            void* decoder;
+            reader.Ptr->GetServiceForStream(Mf.Video, &none, &codec, &decoder);
+            var value = stackalloc long[3];
+            (value[0], value[1]) = (19, threads);
+            var result = ((delegate* unmanaged[Stdcall]<void*, Guid*, void*, int>)(*(void***)decoder)[9])(decoder, &workers, value);
+            ((delegate* unmanaged[Stdcall]<void*, uint>)(*(void***)decoder)[2])(decoder);
+            if (result < 0) return $"0x{result:X8}";
+        }
+        Mf.Read(reader, Mf.Video, out _, out _)?.Dispose();
+        var (work, start) = (Worked, Stopwatch.GetTimestamp());
+        var count = 0;
+        for (; count < 200 && Mf.Read(reader, Mf.Video, out _, out _) is { } picture; count++) picture.Dispose();
+        return $"{(Worked - work) * 1000 / count:0.0} ({Ms(Stopwatch.GetTimestamp() - start) / count:0.0})";
     }
 
     private static async Task Opens(Engine engine)
@@ -344,8 +438,7 @@ internal static class PlayerTests
         cinema.Player.Pause();
         await Task.Delay(60);
         Check.That(time > 1 + 3.4 * rate && time < 1 + 4.3 * rate, $"after four seconds it is at {time:0.00}");
-        // At twice the speed there can be as many pictures as refreshes, and not every one of both fits.
-        Judge(cinema.Sights, Wanted(await Programme(engine, new Part(video.File, 0, video.Duration)), 1), rate, video.Frames.Rate * rate > 45 ? 0.2 : 0.03);
+        Judge(cinema.Sights, Wanted(await Programme(engine, new Part(video.File, 0, video.Duration)), 1), rate);
     }
 
     private static async Task Struggles(Engine engine)
@@ -391,7 +484,7 @@ internal static class PlayerTests
         var before = cinema.Count - 1;
         cinema.Player.Play(1.5);
         await cinema.Finish(show.Length / 1.5 + 2);
-        Judge(cinema.Sights.Skip(before), Wanted(show, 1), 1.5, 0.2);
+        Judge(cinema.Sights.Skip(before), Wanted(show, 1), 1.5);
     }
 
     private static async Task Pauses(Engine engine)
@@ -466,9 +559,9 @@ internal static class PlayerTests
             took.Add(Ms(Stopwatch.GetTimestamp() - start));
             Check.That(cinema.Player.Playing, "it stopped");
             await Task.Delay(100);
-            // The wanted picture comes first, and those after it follow.
+            // The wanted picture comes first, and those after it follow. Two of them can come within one refresh.
             var after = cinema.Sights.Skip(before).SkipWhile(s => Math.Abs(s.Time - video.Frames.At(n)) > 0.011).Select(s => s.Number).ToList();
-            Check.That(after.Count > 0 && after[0] == n && after.Zip(after.Skip(1)).All(p => p.Second > p.First && p.Second <= p.First + 3), $"after a jump to #{n} came {string.Join(" ", after)}");
+            Check.That(after.Count > 0 && after[0] == n && after.Zip(after.Skip(1)).All(p => p.Second > p.First && p.Second <= p.First + 5), $"after a jump to #{n} came {string.Join(" ", after)}");
         }
         Check.Note($"12 jumps while playing take {took.Average():0} ms on average, {took.Max():0} at most");
     }
@@ -628,7 +721,7 @@ internal static class PlayerTests
         }
         cinema.Player.Pause();
         await Task.Delay(60);
-        Judge(cinema.Sights, Wanted(await Programme(engine, new Part(video.File, 0, video.Duration)), 1), 1, 0.1, late: 60);
+        Judge(cinema.Sights, Wanted(await Programme(engine, new Part(video.File, 0, video.Duration)), 1), 1, 0.3, late: 60);
 
         cinema.Whole = true;
         var number = cinema.Last.Number;

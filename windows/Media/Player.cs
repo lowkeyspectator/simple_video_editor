@@ -330,8 +330,8 @@ public sealed class Player : IPlayer, IDisposable
     /// <summary>Shows the exact picture, however long it takes to find.</summary>
     private void Find(Order now)
     {
-        // When everything had to be made again while it played, the sound went on.
-        projector!.Find(now.Waiting is null && heard == now.Number ? sound.At(Stopwatch.GetTimestamp()) : now.From, now.Cancel);
+        // When everything had to be made again while it played, the sound went on. The pictures are a little ahead of it.
+        projector!.Find(now.Waiting is null && heard == now.Number ? Math.Max(moment, sound.At(Stopwatch.GetTimestamp())) : now.From, now.Cancel);
         lock (gate)
         {
             if (order != now.Number) return;
