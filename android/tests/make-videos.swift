@@ -14,6 +14,8 @@ struct Recipe {
     var seconds = 10.0
     var hevc = false
     var openGOP = false
+    var simple = false          // the plainest settings an encoder has, as cheap phones and messaging apps use
+    var deep = false            // ten bits a colour instead of eight
     var keyEvery = 30
     var bitrate = 200_000
     var rotated = false
@@ -138,9 +140,10 @@ func make(_ r: Recipe, in folder: URL) async throws {
     let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
     var props: [String: Any] = [
         AVVideoAverageBitRateKey: r.bitrate, AVVideoMaxKeyFrameIntervalKey: r.keyEvery,
-        AVVideoAllowFrameReorderingKey: true,
+        AVVideoAllowFrameReorderingKey: !r.simple,
         kVTCompressionPropertyKey_AllowOpenGOP as String: r.openGOP]
-    if !r.hevc { props[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel }
+    if !r.hevc { props[AVVideoProfileLevelKey] = r.simple ? AVVideoProfileLevelH264BaselineAutoLevel : AVVideoProfileLevelH264HighAutoLevel }
+    if r.deep { props[AVVideoProfileLevelKey] = kVTProfileLevel_HEVC_Main10_AutoLevel }
     let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
         AVVideoCodecKey: r.hevc ? AVVideoCodecType.hevc : .h264, AVVideoWidthKey: r.width, AVVideoHeightKey: r.height,
         AVVideoCompressionPropertiesKey: props,
@@ -164,7 +167,8 @@ func make(_ r: Recipe, in folder: URL) async throws {
             mFramesPerPacket: 1, mBytesPerFrame: UInt32(2 * r.channels), mChannelsPerFrame: UInt32(r.channels), mBitsPerChannel: 16, mReserved: 0)
         CMAudioFormatDescriptionCreate(allocator: nil, asbd: &d, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &format)
     }
-    writer.startWriting(); writer.startSession(atSourceTime: .zero)
+    guard writer.startWriting() else { throw writer.error! }
+    writer.startSession(atSourceTime: .zero)
     let frames = Int(r.seconds * Double(r.fps)), total = Int(r.seconds * r.sampleRate)
     var f = 0, s = 0
     while f < frames || (audio != nil && s < total) {
@@ -172,7 +176,8 @@ func make(_ r: Recipe, in folder: URL) async throws {
         let ahead = audio == nil || s >= total || Double(f) / Double(r.fps) <= Double(s) / r.sampleRate + 0.5
         if f < frames, ahead, video.isReadyForMoreMediaData {
             var buffer: CVPixelBuffer?
-            CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &buffer)
+            guard let pool = adaptor.pixelBufferPool else { throw writer.error! }
+            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
             CVPixelBufferLockBaseAddress(buffer!, [])
             let c = CGContext(data: CVPixelBufferGetBaseAddress(buffer!), width: r.width, height: r.height, bitsPerComponent: 8,
                               bytesPerRow: CVPixelBufferGetBytesPerRow(buffer!), space: CGColorSpaceCreateDeviceRGB(),
@@ -210,6 +215,21 @@ func make(_ r: Recipe, in folder: URL) async throws {
     print("\(r.name)  \(size / 1024) KB")
 }
 
+/// Joins the first seconds of videos the way Apple's own apps do, which gives every part its own settings in the file's header.
+func join(_ names: [String], seconds: Double, into name: String, in folder: URL) async throws {
+    let reel = AVMutableComposition()
+    let video = reel.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)!
+    for n in names {
+        let asset = AVURLAsset(url: folder.appendingPathComponent(n))
+        let range = CMTimeRange(start: .zero, duration: CMTime(seconds: seconds, preferredTimescale: 600))
+        try video.insertTimeRange(range, of: try await asset.loadTracks(withMediaType: .video)[0], at: reel.duration)
+    }
+    let url = folder.appendingPathComponent(name)
+    try? FileManager.default.removeItem(at: url)
+    try await AVAssetExportSession(asset: reel, presetName: AVAssetExportPresetPassthrough)!.export(to: url, as: .mp4)
+    print(name)
+}
+
 let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 var recipes = [
@@ -217,6 +237,10 @@ var recipes = [
     Recipe(name: "open.mp4", fps: 25, seconds: 16, hevc: true, openGOP: true, keyEvery: 50),
     Recipe(name: "upright.mp4", fps: 30, seconds: 8, rotated: true, channels: 1, sampleRate: 44_100),
     Recipe(name: "silent.mp4", seconds: 6, channels: 0),
+    // The same size as the first two, from encoders set up differently.
+    Recipe(name: "simple.mp4", fps: 25, seconds: 8, simple: true, keyEvery: 40, bitrate: 120_000),
+    Recipe(name: "simple-hevc.mp4", fps: 30, seconds: 8, hevc: true, simple: true, keyEvery: 45, bitrate: 90_000),
+    Recipe(name: "deep.mp4", fps: 25, seconds: 2, hevc: true, deep: true, bitrate: 60_000),
     Recipe(name: "cheers.mp4", width: 160, height: 90, fps: 10, seconds: 90, keyEvery: 50, bitrate: 20_000, channels: 1, sampleRate: 16_000, audioBitrate: 24_000, cheers: [20, 45, 70]),
 ]
 if CommandLine.arguments.contains("scenes") {   // bigger ones, for looking at the app
@@ -229,3 +253,4 @@ if CommandLine.arguments.contains("scenes") {   // bigger ones, for looking at t
     ]
 }
 for r in recipes { try await make(r, in: folder) }
+if !CommandLine.arguments.contains("scenes") { try await join(["camera.mp4", "simple.mp4"], seconds: 1, into: "two-settings.mp4", in: folder) }

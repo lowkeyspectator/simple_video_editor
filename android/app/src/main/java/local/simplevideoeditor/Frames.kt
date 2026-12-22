@@ -78,7 +78,19 @@ class Frames(private val context: Context) {
         return sum / 192 < 14
     }
 
+    /** Android 10 sometimes gives a picture before it is filled in, which comes out as one flat green. */
     private fun read(uri: Uri, seconds: Double, height: Int, exact: Boolean): Bitmap? {
+        repeat(if (Build.VERSION.SDK_INT == 29) 3 else 0) { ask(uri, seconds, height, exact).let { if (it == null || !blank(it)) return it } }
+        return ask(uri, seconds, height, exact)
+    }
+
+    private fun blank(b: Bitmap): Boolean {
+        val first = b.getPixel(0, 0)
+        if (first and 0xff00ff != 0) return false
+        return (0 until 64).all { b.getPixel(b.width * (it % 8 * 2 + 1) / 16, b.height * (it / 8 * 2 + 1) / 16) == first }
+    }
+
+    private fun ask(uri: Uri, seconds: Double, height: Int, exact: Boolean): Bitmap? {
         var reader = synchronized(idle) { idle.indexOfLast { it.uri == uri }.takeIf { it >= 0 }?.let(idle::removeAt) }
         return try {
             if (reader == null) {

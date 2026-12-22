@@ -20,10 +20,13 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.inspector.MediaExtractorCompat
 import java.io.Closeable
 import java.io.File
+import java.io.FileInputStream
 import java.io.IOException
+import java.nio.ByteBuffer
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import kotlin.math.min
 import kotlin.math.roundToLong
 
 /** The person sees [message], so it says what happened in plain words. */
@@ -48,6 +51,12 @@ class Source(context: Context, val uri: Uri) : Closeable {
     /** Sound in the file runs this far behind the picture, because encoders need a run-up. */
     val soundDelay: Long
     val soundEnd: Long
+    /**
+     * Tracks ("vide", "soun") whose parts were recorded with different settings that are all kept in the file's header.
+     * Editing apps on Apple's systems make such files. The library reads the last settings only, and Android's own
+     * player does too, so the other parts look or sound broken.
+     */
+    val mixed: Set<String> by lazy { mixed(context, uri) }
 
     init {
         try {
@@ -73,6 +82,45 @@ class Source(context: Context, val uri: Uri) : Closeable {
 
     override fun close() = extractor.release()
 }
+
+/** The MP4 tracks that need more than the last of their descriptions. Nothing for other kinds of file. */
+private fun mixed(context: Context, uri: Uri): Set<String> = runCatching {
+    context.contentResolver.openAssetFileDescriptor(uri, "r")!!.use { fd ->
+        val file = FileInputStream(fd.fileDescriptor).channel
+        fun read(at: Long, size: Int) = ByteBuffer.allocate(size).also {
+            while (it.hasRemaining()) if (file.read(it, fd.startOffset + at + it.position()) < 0) break
+            it.flip()
+        }
+        class Box(val kind: String, val from: Long, val to: Long) {
+            fun boxes(): Sequence<Box> = sequence {
+                var at = from
+                while (at + 8 <= to) {
+                    val head = read(at, 16)
+                    if (head.limit() < 8) break
+                    val short = head.getInt(0).toLong() and 0xffffffff
+                    val size = when (short) { 0L -> to - at; 1L -> head.getLong(8); else -> short }
+                    if (size < 8) break
+                    yield(Box(String(head.array(), 4, 4, Charsets.ISO_8859_1), at + if (short == 1L) 16 else 8, min(to, at + size)))
+                    at += size
+                }
+            }
+            fun find(vararg path: String): Box? = path.fold(this as Box?) { box, kind -> box?.boxes()?.firstOrNull { it.kind == kind } }
+        }
+        val length = fd.length.takeIf { it >= 0 } ?: (file.size() - fd.startOffset)
+        val tracks = Box("", 0, length).find("moov")?.boxes()?.filter { it.kind == "trak" } ?: return@use emptySet()
+        tracks.mapNotNull { t ->
+            val media = t.find("mdia") ?: return@mapNotNull null
+            val kind = String(read(media.find("hdlr")!!.from + 8, 4).array(), Charsets.ISO_8859_1)
+            val table = media.find("minf", "stbl")!!
+            val descriptions = read(table.find("stsd")!!.from + 4, 4).getInt(0)
+            // Which description each run of packets uses. Files made for streaming don't list it here.
+            val runs = table.find("stsc")!!
+            if (descriptions < 2) return@mapNotNull null
+            val list = read(runs.from + 8, 12 * read(runs.from + 4, 4).getInt(0))
+            kind.takeIf { list.limit() == 0 || (0 until list.limit() / 12).any { list.getInt(it * 12 + 8) != descriptions } }
+        }.toSet()
+    }
+}.getOrDefault(emptySet())
 
 /** What a video is, looked up once when it is added. */
 data class Facts(

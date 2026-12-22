@@ -7,6 +7,11 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonObject
 
 /** A video the person added. It stays where it is: only what is needed to find it again is kept. */
 @Serializable
@@ -41,13 +46,18 @@ class Store(val home: File) {
     /** Videos shared from other apps, which only lend them for a moment. */
     val brought = File(home, "Videos")
 
+    /** What only other versions of the app know, such as music and fades. It stays in the list. */
+    private var others = emptyMap<String, JsonElement>()
+
     class Opened(val shots: List<Shot>, val used: Set<String>, val setAside: String? = null)
 
     fun open(now: Long = System.currentTimeMillis()): Opened {
         if (!list.exists()) return Opened(emptyList(), used())
         return try {
             val text = list.readText()
-            val shots = json.decodeFromString<Project>(text).shots
+            val all = json.parseToJsonElement(text).jsonObject
+            val shots = json.decodeFromJsonElement<Project>(all).shots
+            others = all - "shots"
             val used = used()
             // The list as it was when the app opened, in case something goes wrong later.
             if (shots.isNotEmpty()) runCatching { write(backup, text) }
@@ -70,7 +80,7 @@ class Store(val home: File) {
     private fun used(): Set<String> = COPY.findAll(lists()).map { it.value }.toSet()
 
     @Throws(IOException::class)
-    fun save(shots: List<Shot>) = write(list, json.encodeToString(Project(shots)))
+    fun save(shots: List<Shot>) = write(list, json.encodeToString(JsonObject(json.encodeToJsonElement(Project(shots)).jsonObject + others)))
 
     fun videos(now: Long = System.currentTimeMillis()): List<Video> {
         if (!shelf.exists()) return emptyList()

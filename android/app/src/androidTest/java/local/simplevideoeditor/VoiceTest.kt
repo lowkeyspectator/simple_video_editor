@@ -12,7 +12,6 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 import org.junit.Assert.assertEquals
@@ -138,14 +137,34 @@ class VoiceTest {
         v.finish()
         assertEquals(30_000_000, phone.times.first().first)
         assertEquals(12_000.0, phone.sound.size.toDouble(), 500.0)
-        // A gap in the recording moves the rest along with it.
-        v.flush()
-        phone.times.clear()
-        for (at in listOf(40.0, 40.05, 41.0)) {
-            val c = ByteBuffer.allocateDirect(9600).order(ByteOrder.nativeOrder())
-            while (!v.handleBuffer(c, (at * 1e6).toLong(), 1)) Unit
+    }
+
+    /** A recording can begin without sound, or leave some out. That has to be as long as it was. */
+    @Test fun staysQuietWhereThereIsNoSound() {
+        for (own in listOf(null, Own(1.0, 0.5), Own(2.0, 1.0))) for (gulp in listOf(300, 1 shl 20)) {
+            val phone = Phone(gulp)
+            val v = Voice(phone.sink)
+            val pace = own?.pace ?: 1.0
+            v.configure(AudioSink.AudioSinkConfig.Builder(format(own)).build())
+            v.flush()
+            v.begin(40_000_000)
+            // Sound from 40.5 to 40.6 and from 41.0 to 41.1, with times that are a little uneven, as in real recordings.
+            for (at in listOf(40.5, 40.52, 40.541, 40.559, 40.58, 41.0, 41.02, 41.04, 41.06, 41.08)) {
+                val c = ByteBuffer.allocateDirect((rate * 0.02 * pace).toInt() * 2).order(ByteOrder.nativeOrder())
+                while (c.hasRemaining()) c.putShort(8000)
+                c.flip()
+                var tries = 0
+                while (!v.handleBuffer(c, (at * 1e6).toLong(), 1)) assertTrue("gets stuck", ++tries < 10_000)
+            }
+            v.finish()
+            assertEquals("what comes first belongs where the player is", 40_000_000, phone.times.first().first)
+            for ((time, before) in phone.times) assertEquals("sound at $time", time / 1e6, 40 + before.toDouble() / rate, 0.003)
+            assertEquals(1.1 * rate, phone.sound.size.toDouble(), rate * 0.003)
+            val loud = phone.sound.indices.filter { abs(phone.sound[it].toInt()) > 100 }.map { it.toDouble() / rate }
+            assertEquals(0.5, loud.first(), 0.003)
+            assertEquals("no clicks", 0.1, loud.last { it < 0.8 } - loud.first(), 0.003)
+            assertEquals(1.0, loud.first { it > 0.8 }, 0.003)
+            assertEquals("no clicks", 0.1, loud.last() - loud.first { it > 0.8 }, 0.003)
         }
-        v.finish()
-        assertTrue("${phone.times}", phone.times.any { it.first >= 40_990_000 } && max(0L, phone.times.last().first) < 41_060_000)
     }
 }

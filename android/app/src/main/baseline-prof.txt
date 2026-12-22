@@ -1,0 +1,3 @@
+# Our own code is small enough to be compiled as a whole when the app is installed, so the first start is quick too.
+HSPLlocal/simplevideoeditor/**;->**(**)**
+Llocal/simplevideoeditor/**;

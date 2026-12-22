@@ -1,0 +1,132 @@
+# simple_video_editor for Android
+
+The Android version of [simple_video_editor](../README.md): pick the best moments out of long videos and join them into one growing highlights video. It is a native app for phones and tablets with Android 10 or later.
+
+It works like the Mac app: one tap adds the last few seconds while the video plays on, clips are trimmed to the frame, loud moments are found for you, and the result is exported untouched or at a size you choose. The app has no access to your files or the internet. You pick the videos it may read. See the [privacy policy](https://github.com/lowkeyspectator/simple_video_editor/blob/main/PRIVACY.md).
+
+## Using it
+
+1. Tap **Add videos** and pick some from your photo library or files. You can also share a video with the app from another app, or drag it in.
+2. Watch until just after a good moment, then tap **Add last 8 seconds**. The video keeps playing. For an exact length, tap **Start here** and drag the yellow edges.
+3. The clips line up below. Tap one to trim it, change its speed or volume, or split it. Hold one for more choices, or keep holding and drag it to another place.
+4. Tap **Play all** to watch the whole video, then **Export…** to save it to your gallery.
+
+On the picture:
+
+| Do this | To |
+|---|---|
+| Tap | Play or pause. On its side or in full screen, show or hide the buttons |
+| Double-tap the left or right side | Go 5 seconds back or ahead. Every further tap adds 5 more |
+| Hold | Play at double speed for as long as you hold |
+| Drag sideways | Move frame by frame |
+| Drag down | Go back to where you came from |
+| Pinch the film strip | Zoom in on part of the video |
+
+## Build
+
+In Android Studio, open this `android` folder, choose a phone or an emulator and press Run.
+
+Without it you need Java 17 or later and the Android SDK with platform 37.2. Set `ANDROID_HOME` to the SDK's folder, connect a phone with USB debugging turned on or start an emulator, and run:
+
+```bash
+./gradlew installDebug
+```
+
+Or build the app first and install it yourself:
+
+```bash
+./gradlew assembleDebug
+```
+
+```bash
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+On the phone it is called **Simple Video Editor**. The first build needs the internet, to fetch Gradle and the libraries.
+
+## Release
+
+A release is smaller and faster than the app that Run installs. It needs a key, which must stay the same forever: Android only installs an update that has the same key as the version before it. Keep the key outside this repository, and name it with these four variables:
+
+```bash
+RELEASE_KEYSTORE=/path/to/key.jks RELEASE_KEYSTORE_PASSWORD=… RELEASE_KEY_ALIAS=… RELEASE_KEY_PASSWORD=… ./gradlew assembleRelease
+```
+
+The app is written to `app/build/outputs/apk/release`. Without the variables it is built too, but unsigned, and no phone will install it.
+
+## Tests
+
+The fast tests need no phone. They cover choosing clips, the saved list and its backup, undo, loud moments, which sizes an export offers, and the header of finished files.
+
+```bash
+./gradlew testDebugUnitTest
+```
+
+The device tests play, join and export small videos on a phone or emulator, and check every frame and the timing of the sound. They take a few minutes. The app is removed afterwards, together with its clips, so don't run them on a phone where you use it.
+
+```bash
+./gradlew connectedDebugAndroidTest
+```
+
+To run only one of them, for example the player's:
+
+```bash
+./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=local.simplevideoeditor.DeckTest
+```
+
+Their videos, in `app/src/androidTest/assets`, are drawn by `tests/make-videos.swift` on a Mac. Every frame carries its own number and every second begins with a short tone, so a test can tell exactly what it sees and hears. The first lines of that file say how to run it.
+
+## Code
+
+| File in `app/src/main/java/local/simplevideoeditor` | What it does |
+|---|---|
+| `Shot.kt`, `Store.kt` | A clip, reading video names, saving the lists, undo and redo |
+| `Marks.kt`, `Loudness.kt`, `Plan.kt` | The rules: where a clip begins and ends, what counts as a loud moment, which exports are offered |
+| `Editor.kt` | App state, and everything you can do in the app |
+| `Media.kt`, `Frames.kt`, `Listen.kt` | Reading videos, still pictures, how loud the sound is |
+| `Deck.kt`, `Clipped.kt`, `Voice.kt` | Playing a video or the whole reel, exact to the frame and without gaps |
+| `Splice.kt` | Joining clips without re-encoding, and copying the footage they use |
+| `Render.kt` | Exporting at a chosen size, shape, speed and volume |
+| `Header.kt` | The last touch to a finished file, so that iPhones and Macs keep its sound in step |
+| `Export.kt`, `Exports.kt` | Choosing between the two, checking and saving the result, carrying on in the background |
+| `MainActivity.kt`, `App.kt`, `Keys.kt` | Startup, moving between the screens, keyboard |
+| `Library.kt` | Your videos, adding more, and the first launch |
+| `Player.kt`, `Timeline.kt` | Watching, scrubbing and trimming |
+| `Reel.kt` | The clips in your highlights |
+| `ExportSheet.kt` | Export choices and progress |
+| `Theme.kt`, `Parts.kt`, `Icons.kt` | Colors and type, buttons and menus, icons |
+
+## Where things are kept
+
+Inside the app, in a folder named `Highlights`: the highlights list (`highlights.json`), the list as it was when the app last opened (`highlights-backup.json`), the copied footage (`Shots/`), your videos (`library.json`) and videos that another app shared (`Videos/`). Deleting the app deletes them. Finished videos go to `Movies/Highlights` in your gallery and stay.
+
+The highlights list has the same form as the Mac app's, and each app can open the other's. It names videos by where they are, though, so on another device its clips show as missing.
+
+## Keys
+
+With a keyboard attached. Hold the search key to see them on the screen.
+
+| Key | Action |
+|---|---|
+| Space | Play or pause |
+| ← → | Move by the chosen step |
+| J / L | Back or forward 5 seconds |
+| , / . or Shift ← → | Back or forward one frame |
+| [ / ] | Slower or faster |
+| G | Add the last seconds |
+| I / O / P | Set start, set end, preview |
+| Return | Add the selection to the highlights |
+| + / − | Zoom the film strip |
+| N / B | Next or previous loud moment |
+| S / Delete | Split or remove the open clip |
+| E | Play the ending |
+| Ctrl Z / Ctrl E | Undo, export |
+
+## Known limits
+
+- It has only been tried on emulators, with Android 10 and Android 17. No real phone or tablet yet.
+- **Original quality can begin a clip a little early.** Without re-encoding, a video can only be cut at certain frames, often a second or two apart. The app says so before you export. At a chosen size every clip begins exactly where you set it.
+- **Original quality needs clips of the same kind:** the same picture size, rotation, video format and kind of sound, and no clip with its own speed or volume. When one doesn't fit, the app names it, and exporting at a chosen size still works.
+- HDR videos keep their HDR in Original quality only.
+- On the Android 10 emulator, exports at a chosen size fail, because its video encoder is handed pictures of one pixel. Phones have their own encoder, so this should only concern the emulator.
+- On the Android 17 emulator videos may not play at all. Start it with `-feature -HardwareDecoder`.

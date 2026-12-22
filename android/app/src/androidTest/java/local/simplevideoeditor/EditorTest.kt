@@ -1,7 +1,9 @@
 package local.simplevideoeditor
 
 import android.content.Context
+import android.net.Uri
 import android.os.Bundle
+import androidx.core.net.toUri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -56,8 +58,15 @@ class EditorTest {
         }
     }
 
-    private suspend fun Editor.open(name: String): Video {
-        bring(listOf(Look.uri(name)), open = true)
+    /** A minute and a half. Android 10's own decoder gets stuck on a picture as small as that of cheers.mp4. */
+    private fun long(): Uri {
+        val file = File(Look.app.cacheDir, "long.mp4")
+        Look.write(file) { out -> Splice(Look.app).use { it.join(List(5) { Piece(Look.uri("camera.mp4"), 0.0, 18.0, "") }, out) } }
+        return file.toUri()
+    }
+
+    private suspend fun Editor.open(name: String, uri: Uri = Look.uri(name)): Video {
+        bring(listOf(uri), open = true)
         until("$name opens") { trouble != null || screen is Screen.Watch && watching?.name == name && deck.duration > 0 }
         assertNull(trouble)
         return watching!!
@@ -67,7 +76,7 @@ class EditorTest {
 
     @Test fun watchesCloselyAndFindsItsWayBack() = run { e, _ ->
         assertFalse(e.leaving)
-        val v = e.open("cheers.mp4")
+        val v = e.open("long.mp4", long())
         assertTrue("the library is one step back", e.leaving)
         e.changeRate(1)
         e.changeRate(1)
@@ -102,15 +111,15 @@ class EditorTest {
         // A video that was deleted elsewhere is still listed, but known to be gone.
         until("the clip is safe") { e.shots.single().copy != null && e.securing.isEmpty() }
         assertTrue(e.gone.isEmpty())
-        File(home, "Videos/cheers.mp4").delete()
+        File(home, "Videos/long.mp4").delete()
         e.wake()
         until("the video is missed") { e.gone == setOf(v.uri) }
         until("its clip plays from the copy") { e.found?.get(id)?.safe == true }
     }
 
     @Test fun pickTrimAndRearrange() = run { e, _ ->
-        val v = e.open("cheers.mp4")
-        assertTrue("videos lent by another app are kept", v.owned && File(home, "Videos/cheers.mp4").isFile)
+        val v = e.open("long.mp4", long())
+        assertTrue("videos lent by another app are kept", v.owned && File(home, "Videos/long.mp4").isFile)
         assertTrue("long videos start playing", e.deck.playing)
         assertNull(e.selection)
         val frame = 1 / v.fps

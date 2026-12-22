@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Highlights</string>
+    <string name="app_name">Simple Video Editor</string>
     <string name="file_name">Highlights %1$s</string>
 
     <!-- Problems -->
@@ -27,11 +27,39 @@
     <string name="no_later_moments">No more loud moments after this</string>
     <string name="no_earlier_moments">No loud moments before this</string>
 
-    <!-- Buttons -->
+    <!-- Words used in several places -->
     <string name="undo">Undo</string>
+    <string name="redo">Redo</string>
     <string name="trim">Trim</string>
     <string name="cancel">Cancel</string>
     <string name="share">Share</string>
+    <string name="back">Back</string>
+    <string name="done">Done</string>
+    <string name="close">Close</string>
+    <string name="more">More</string>
+    <string name="ok">OK</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="play_all">Play all</string>
+    <string name="export">Export…</string>
+    <string name="highlights">Highlights</string>
+    <string name="clip">Clip %1$d</string>
+    <string name="missing">Missing</string>
+    <string name="muted">Muted</string>
+    <string name="seconds">%1$s s</string>
+    <plurals name="clips">
+        <item quantity="one">%1$d clip</item>
+        <item quantity="other">%1$d clips</item>
+    </plurals>
+
+    <string name="privacy">Privacy policy</string>
+    <string name="privacy_page" translatable="false">https://github.com/lowkeyspectator/simple_video_editor/blob/main/PRIVACY.md</string>
+    <string name="no_browser">There\'s no app on this device to open this page:\n%1$s</string>
+
+    <!-- The timeline, as screen readers say it -->
+    <string name="clip_start">Start of the clip</string>
+    <string name="clip_end">End of the clip</string>
+    <string name="position">Position in the video</string>
 
     <!-- Exporting -->
     <string name="exporting">Exporting highlights</string>

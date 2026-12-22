@@ -1,0 +1,41 @@
+<resources>
+    <string name="videos_title">Videos</string>
+    <string name="videos_more">More videos</string>
+    <string name="videos_found">Results</string>
+    <string name="videos_none">No videos match “%1$s”</string>
+
+    <!-- Finding -->
+    <string name="videos_search">Search videos</string>
+    <string name="videos_search_close">Close search</string>
+    <string name="videos_search_clear">Clear the words</string>
+    <string name="videos_sort">Sort videos</string>
+    <string name="videos_sorted">Sort videos, now by: %1$s</string>
+    <string name="videos_newest">Newest</string>
+    <string name="videos_oldest">Oldest</string>
+    <string name="videos_name">Name</string>
+
+    <!-- Adding -->
+    <string name="videos_add">Add videos</string>
+    <string name="videos_from_photos">Photo library</string>
+    <string name="videos_from_files">Files</string>
+    <string name="videos_drop">Drop to add</string>
+    <string name="videos_adding_one">Adding video…</string>
+    <string name="videos_adding">Adding %1$d of %2$d…</string>
+    <string name="videos_adding_stop">Stop adding</string>
+    <string name="welcome_title">Add your videos</string>
+    <string name="welcome_text">Pick long videos from Photos or Files, then keep the best moments with one tap.</string>
+
+    <!-- One video -->
+    <string name="video_watch">Watch video</string>
+    <string name="video_trim">Trim video</string>
+    <string name="video_continue">Continue at %1$s</string>
+    <string name="video_restart">Watch from the beginning</string>
+    <string name="video_whole">Add whole video</string>
+    <string name="video_forget">Remove from this list</string>
+    <string name="video_more">More for “%1$s”</string>
+    <string name="video_added">%1$d added</string>
+    <string name="video_lost">Can\'t be found</string>
+    <string name="video_lost_title">This video can\'t be found</string>
+    <string name="video_lost_text">“%1$s” was moved or deleted after you added it here. Clips you made from it stay in your highlights.</string>
+    <string name="video_lost_why">Why can\'t it be found?</string>
+</resources>

@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -118,6 +119,21 @@ class StoreTest {
         home.mkdirs()
         list.writeText("""{"shots": [{"id": "A", "path": "p", "title": "t", "start": 1, "end": 5, "sourceDuration": 9, "sourceSize": 3, "colour": "red"}], "version": 7}""")
         assertEquals(listOf(Shot("A", "p", "t", 1.0, 5.0, 9.0, 3)), store.open().shots)
+    }
+
+    @Test fun keepsWhatOnlyOtherVersionsKnow() {
+        home.mkdirs()
+        val name = "music-3F2504E0-4F89-41D3-9A0C-0305E82C3301.m4a"
+        val finish = """"fade": "crossfade", "music": {"file": "$name", "title": "Summer", "volume": 0.5}"""
+        list.writeText("""{"shots": [], $finish}""")
+        val music = copied(name).single()
+        store.tidy(store.open().used)
+        val clip = clip(1)
+        store.save(listOf(clip))
+        val now = Store.json.parseToJsonElement(list.readText()).jsonObject
+        assertEquals(Store.json.parseToJsonElement("{$finish}"), JsonObject(now - "shots"))
+        assertEquals(listOf(clip), store.open().shots)
+        assertTrue(music.exists())
     }
 
     @Test fun theBackupIsTheListAsItWasAtTheStart() {

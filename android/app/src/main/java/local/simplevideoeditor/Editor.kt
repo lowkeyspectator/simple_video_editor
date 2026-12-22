@@ -72,7 +72,7 @@ class Editor(
     private val store = Store(home)
     private val history = History()
     // Finishes writing even when the screen is closed right after a change.
-    private val disk = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private val disk = CoroutineScope(SupervisorJob() + inOrder)
     val frames = Frames(app)
 
     private val player = lazy { Deck(app, ::stopped) }
@@ -178,7 +178,7 @@ class Editor(
                 "from" to (now?.start ?: -1.0), "to" to (now?.end ?: -1.0))
         }
         loading = viewModelScope.launch {
-            val (opened, list) = withContext(Dispatchers.IO) { store.open() to store.videos() }
+            val (opened, list) = withContext(inOrder) { store.open() to store.videos() }
             for (s in opened.shots) s.copy?.let { made.getOrPut(s.id, ::ArrayList) += it }
             shots = opened.shots
             videos = list
@@ -256,7 +256,7 @@ class Editor(
                 }
             } finally { importing = null }
             if (failed.isNotEmpty()) trouble = text(R.string.not_added, failed.joinToString("\n\n"))
-            else if (open && uris.size == 1) last?.let(::watch)
+            else if (open && uris.size == 1) last?.let { trail.clear(); if (screen != Screen.Watch(it.uri)) screen = Screen.Library; watch(it) }
         }
     }
 
@@ -386,12 +386,13 @@ class Editor(
                 selection = range ?: Span(0.0, v.duration).takeIf { v.short }
                 deck.open(v.uri.toUri(), v.duration, v.fps, v.shape, at ?: 0.0, play, rate = rate)
                 fit()
-                hear(v)
+                hear(v.uri.toUri(), v.size, v.duration)
             }
             is Screen.Trim -> opening = viewModelScope.launch {
                 val s = shots.firstOrNull { it.id == to.id } ?: return@launch back()
                 val place = withContext(Dispatchers.IO) { locate(app, listOf(s), store.copies)[s.id] }
                 val f = place?.let { runCatching { withContext(Dispatchers.IO) { facts.getOrPut(it.uri) { Media.facts(app, it.uri) } } }.getOrNull() }
+                val size = place?.let { if (it.uri.toString() == s.path) s.sourceSize else withContext(Dispatchers.IO) { Media.size(app, it.uri) } }
                 ensureActive()
                 if (f == null) { trouble = text(R.string.missing_footage, s.title); return@launch back() }
                 offset = place.offset
@@ -399,6 +400,7 @@ class Editor(
                 selection = now
                 deck.open(place.uri, f.duration, f.fps, f.shape, at ?: now.start, play, pace = s.pace, loudness = s.loudness)
                 fit()
+                hear(place.uri, size ?: 0, f.duration)
             }
             Screen.Reel -> opening = viewModelScope.launch {
                 val list = shots
@@ -600,18 +602,17 @@ class Editor(
         if (levels != null) return visit(direction)
         wanted = direction
         listening = heard
-        if (heard == 0f || hearing?.isActive != true) hear(v)
+        if (heard == 0f || hearing?.isActive != true) hear(v.uri.toUri(), v.size, v.duration)
     }
 
     /** Shorter videos are listened to without being asked, so their sound is drawn along the timeline. */
-    private fun hear(v: Video) {
+    private fun hear(uri: Uri, size: Long, duration: Double) {
         hearing?.cancel()
         hearing = viewModelScope.launch {
-            val uri = v.uri.toUri()
             try {
-                val found = withContext(Dispatchers.IO) { Listen.known(app, uri, v.size) } ?: run {
-                    if (wanted == null) { if (v.duration > 900) return@launch; delay(1500) }
-                    Listen.levels(app, uri, v.size) { heard = it; if (wanted != null) listening = it } ?: FloatArray(0)
+                val found = withContext(Dispatchers.IO) { Listen.known(app, uri, size) } ?: run {
+                    if (wanted == null) { if (duration > 900) return@launch; delay(1500) }
+                    Listen.levels(app, uri, size) { heard = it; if (wanted != null) listening = it } ?: FloatArray(0)
                 }
                 val peaks = withContext(Dispatchers.Default) { Loudness.peaks(found) }
                 levels = found
@@ -823,5 +824,7 @@ class Editor(
     private companion object {
         const val ROOM = 5.0                // seconds kept on both sides, to trim later
         const val WHOLE = 300_000_000L
+        // One after the other, also when the app is opened again at once. It reads what was still being written then.
+        val inOrder = Dispatchers.IO.limitedParallelism(1)
     }
 }

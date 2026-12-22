@@ -10,20 +10,32 @@ android {
     buildToolsVersion = "36.0.0"
 
     defaultConfig {
-        applicationId = "local.simplevideoeditor"
+        // The same as in the App Store. It can never change once somebody has installed the app.
+        applicationId = "io.github.lowkeyspectator.simplevideoeditor"
         minSdk = 29
         targetSdk = 37
         versionCode = 1
         versionName = "1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    // The key for releases is kept outside this repository. Without it a release stays unsigned.
+    fun secret(name: String) = providers.environmentVariable("RELEASE_$name").orNull
+    signingConfigs {
+        secret("KEYSTORE")?.let {
+            create("release") {
+                storeFile = file(it)
+                storePassword = secret("KEYSTORE_PASSWORD")
+                keyAlias = secret("KEY_ALIAS")
+                keyPassword = secret("KEY_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Signed for testing on your own devices. A store release needs its own key.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
     compileOptions {

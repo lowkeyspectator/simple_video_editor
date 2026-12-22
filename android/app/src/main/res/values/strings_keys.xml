@@ -1,0 +1,20 @@
+<resources>
+    <!-- Keyboard shortcuts, as Android lists them when the search key is held -->
+    <string name="key_play">Play or pause</string>
+    <string name="key_earlier">Go back</string>
+    <string name="key_later">Go ahead</string>
+    <string name="key_frame_earlier">One frame back</string>
+    <string name="key_frame_later">One frame ahead</string>
+    <string name="key_start">Start the clip here</string>
+    <string name="key_end">End the clip here</string>
+    <string name="key_last">Add the last seconds</string>
+    <string name="key_add">Add the clip</string>
+    <string name="key_preview">Preview the clip</string>
+    <string name="key_ending">Play the end of the highlights</string>
+    <string name="key_next">Next loud moment</string>
+    <string name="key_previous">Previous loud moment</string>
+    <string name="key_slower">Slower</string>
+    <string name="key_faster">Faster</string>
+    <string name="key_split">Split the clip</string>
+    <string name="key_export">Export</string>
+</resources>

@@ -1,0 +1,72 @@
+<resources>
+    <!-- The clips -->
+    <string name="clips_show">Show all clips</string>
+    <string name="clips_hint">Clips you add show up here</string>
+    <string name="clips_saving">Saving a copy. Keep the original until this finishes.</string>
+    <string name="clips_none">No clips yet</string>
+    <string name="clips_none_how">Open a video and tap “Add last %1$s seconds” when something good happens. The clip then shows up here.</string>
+
+    <!-- What can be done with a clip -->
+    <string name="clip_edit">Edit clip</string>
+    <string name="clip_play_from">Play all from here</string>
+    <string name="clip_duplicate">Duplicate</string>
+    <string name="clip_speed">Clip speed</string>
+    <string name="clip_volume">Clip volume</string>
+    <string name="clip_normal">Normal</string>
+    <string name="clip_move">Move</string>
+    <string name="clip_to_start">To the start</string>
+    <string name="clip_earlier">Earlier</string>
+    <string name="clip_later">Later</string>
+    <string name="clip_to_end">To the end</string>
+    <string name="clip_remove">Remove</string>
+
+    <!-- The clips, as screen readers say them -->
+    <string name="clip_said">Clip %1$d of %2$d, %3$s, %4$s</string>
+    <string name="clip_now">Current clip</string>
+    <string name="clip_options">Options for clip %1$d</string>
+    <string name="clip_move_to_start">Move to start</string>
+    <string name="clip_move_earlier">Move earlier</string>
+    <string name="clip_move_later">Move later</string>
+    <string name="clip_move_to_end">Move to end</string>
+
+    <!-- Choosing an export -->
+    <string name="export_title">Export highlights</string>
+    <string name="export_go">Export</string>
+    <string name="export_looking">Looking at your clips</string>
+    <string name="export_about">About %1$s</string>
+    <string name="export_up_to">Up to %1$s</string>
+    <string name="export_original">Original</string>
+    <string name="export_original_is">No quality loss</string>
+    <string name="export_4k">4K</string>
+    <string name="export_lines">%1$dp</string>
+    <string name="export_2160_is">Sharpest</string>
+    <string name="export_1440_is">Very sharp</string>
+    <string name="export_1080_is">Best for sharing</string>
+    <string name="export_720_is">Smaller file</string>
+    <string name="export_480_is">Smallest file</string>
+    <string name="export_auto">Auto</string>
+    <string name="export_shape">Shape %1$s</string>
+    <string name="export_fill">Crop to fill the picture</string>
+    <string name="export_rate">Frame rate</string>
+    <string name="export_rate_same">Same as footage (%1$d)</string>
+    <string name="export_rate_is">%1$d fps</string>
+    <string name="export_older">Play on older devices</string>
+
+    <!-- What to know about a choice -->
+    <string name="export_note_original">Fastest, and keeps your exact picture and sound. Some phones and apps may not play it.</string>
+    <string name="export_note_early">Nothing is re-encoded, so some clips start up to %1$s earlier than you chose.</string>
+    <string name="export_note_older">Uses H.264, which plays almost anywhere but makes a bigger file.</string>
+    <string name="export_note_hdr">HDR footage gets normal colours, so it looks right on every screen.</string>
+    <string name="export_why_shape">Original isn’t available because “%1$s” has a different size, shape or rotation.</string>
+    <string name="export_why_picture">Original isn’t available because “%1$s” was recorded with different settings.</string>
+    <string name="export_why_sound">Original isn’t available because “%1$s” has a different kind of sound.</string>
+    <string name="export_why_format">Original isn’t available because “%1$s” is a kind of video that can’t be copied untouched.</string>
+    <string name="export_why_adjusted">Original isn’t available because “%1$s” has a changed speed or volume.</string>
+    <string name="export_why_adjusted_more">Original isn’t available because “%1$s” and %2$d more have a changed speed or volume.</string>
+
+    <!-- While exporting, and after -->
+    <string name="export_meanwhile">You can use other apps meanwhile.</string>
+    <string name="export_where">Saved in your gallery, in the album Highlights</string>
+    <string name="export_open">Open</string>
+    <string name="export_again">Try again</string>
+</resources>

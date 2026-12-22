@@ -23,13 +23,17 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.ExperimentalApi
-import androidx.media3.common.util.StuckPlayerException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import kotlin.math.floor
 import kotlin.math.max
@@ -51,6 +55,7 @@ class Deck(context: Context, private val failed: (PlaybackException) -> Unit = {
         .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         .setHandleAudioBecomingNoisy(true)
         .setStuckPlayingDetectionTimeoutMs(3_000)
+        .setUsePlatformDiagnostics(false)
         .build()
 
     /** The open video. Nothing while the reel is open. */
@@ -107,8 +112,8 @@ class Deck(context: Context, private val failed: (PlaybackException) -> Unit = {
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) { if (parts.isNotEmpty() && item != null) index = player.currentMediaItemIndex }
             override fun onPlayerError(error: PlaybackException) {
                 val now = SystemClock.elapsedRealtime()
-                // Should the player ever get stuck, starting again from the same place usually helps.
-                if (error.cause is StuckPlayerException && now - revived > 10_000) { revived = now; player.prepare() } else failed(error)
+                // Should the player get stuck or lose its decoder, starting again from the same place usually helps.
+                if (now - revived > 10_000) { revived = now; player.prepare() } else failed(error)
             }
         })
     }
@@ -175,8 +180,7 @@ class Deck(context: Context, private val failed: (PlaybackException) -> Unit = {
 
     /** Frees the video chip while the app is out of sight or exporting. [wake] carries on from the same frame. */
     fun rest() {
-        player.pause()
-        settle()
+        pause()
         player.stop()
     }
 
@@ -287,11 +291,18 @@ class Deck(context: Context, private val failed: (PlaybackException) -> Unit = {
         main.postDelayed(waited, 400)
     }
 
-    private val waited = Runnable { arrive() }
+    /** Asks again until the seek is over, because without a picture nothing else would tell. */
+    private val waited = object : Runnable {
+        override fun run() {
+            arrive()
+            if (goal != null && player.playbackState != Player.STATE_IDLE) main.postDelayed(this, 100)
+        }
+    }
 
     /** A seek has finished: from here on the frame itself says what time it is. */
     private fun arrive() {
-        if (goal == null || player.isScrubbingModeEnabled || player.playbackState == Player.STATE_BUFFERING) return
+        val state = player.playbackState
+        if (goal == null || player.isScrubbingModeEnabled || state == Player.STATE_BUFFERING || state == Player.STATE_IDLE) return
         goal = null
         settle()
     }
@@ -316,6 +327,16 @@ class Deck(context: Context, private val failed: (PlaybackException) -> Unit = {
         }
         override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean) =
             Voice(DefaultAudioSink.Builder(context).setAudioOutputProvider(Prompt(context)).build())
+
+        override fun buildAudioRenderers(context: Context, mode: Int, selector: MediaCodecSelector, fallback: Boolean, sink: AudioSink,
+                                         handler: Handler, listener: AudioRendererEventListener, out: ArrayList<Renderer>) {
+            out += object : MediaCodecAudioRenderer(context, codecAdapterFactory, selector, fallback, handler, listener, sink) {
+                override fun onPositionReset(position: Long, joining: Boolean, toKeyFrame: Boolean) {
+                    super.onPositionReset(position, joining, toKeyFrame)
+                    (sink as Voice).begin(position)
+                }
+            }
+        }
     }
 
     /** Remembers when the last few frames reach the screen, because a player always works a little ahead. */

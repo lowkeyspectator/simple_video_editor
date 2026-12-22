@@ -1,17 +1,25 @@
 package local.simplevideoeditor
 
 import android.content.Context
+import android.graphics.ImageFormat
+import android.media.Image
+import android.media.ImageReader
 import android.media.MediaCodec
 import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
+import android.os.Build
+import android.view.Surface
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.inspector.MediaExtractorCompat
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.Closeable
 import java.io.File
+import java.io.FileDescriptor
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import kotlin.math.abs
 
@@ -26,9 +34,12 @@ object Look {
         if (f.length() != assets.openFd(name).use { it.length }) assets.open(name).use { i -> f.outputStream().use(i::copyTo) }
     }
 
+    /** Opens a file as the phone's gallery does: for writing and reading, and empty. */
+    inline fun <T> write(file: File, make: (FileDescriptor) -> T): T = RandomAccessFile(file, "rw").use { it.setLength(0); make(it.fd) }
+
     class Packet(val time: Long, val key: Boolean, val bytes: ByteArray)
     class Track(val format: MediaFormat, val packets: List<Packet>)
-    class Frame(val time: Long, val number: Int) { override fun toString() = "$number@$time" }
+    data class Frame(val time: Long, val number: Int) { override fun toString() = "$number@$time" }
 
     /** [system] reads with Android's own reader, which apps such as Photos use; otherwise with the player's. */
     fun track(uri: Uri, kind: String, system: Boolean = false): Track? {
@@ -59,7 +70,7 @@ object Look {
         return Track(format, list)
     }
 
-    private fun decode(t: Track, output: (MediaCodec, Int, MediaCodec.BufferInfo) -> Unit) {
+    private fun decoder(t: Track, screen: Surface? = null): MediaCodec {
         val format = MediaFormat(t.format)
         val type = format.getString(MediaFormat.KEY_MIME)!!
         // Android's own decoders are the same on every device, unlike the maker's.
@@ -69,17 +80,22 @@ object Look {
         // The run-up is accounted for below, so the decoder must not cut it off as well.
         format.setInteger(MediaFormat.KEY_ENCODER_DELAY, 0)
         format.setInteger(MediaFormat.KEY_ENCODER_PADDING, 0)
-        codec.configure(format, null, null, 0)
+        codec.configure(format, screen, null, 0)
         codec.start()
+        return codec
+    }
+
+    /** Feeds [packets] to the decoder. [output] gives back every buffer it gets, and says whether to go on. */
+    private fun run(codec: MediaCodec, packets: List<Packet>, output: (Int, MediaCodec.BufferInfo) -> Boolean) {
         val info = MediaCodec.BufferInfo()
         var next = 0
         var idle = 0
         while (true) {
-            if (next <= t.packets.size) {
+            if (next <= packets.size) {
                 val i = codec.dequeueInputBuffer(2000)
                 if (i >= 0) {
-                    if (next == t.packets.size) codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                    else t.packets[next].let { p ->
+                    if (next == packets.size) codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                    else packets[next].let { p ->
                         codec.getInputBuffer(i)!!.put(p.bytes)
                         codec.queueInputBuffer(i, 0, p.bytes.size, p.time, 0)
                     }
@@ -89,21 +105,37 @@ object Look {
             val o = codec.dequeueOutputBuffer(info, 2000)
             if (o >= 0) {
                 idle = 0
-                if (info.size > 0) output(codec, o, info)
-                codec.releaseOutputBuffer(o, false)
-                if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
-            } else if (next > t.packets.size && ++idle > 1500) error("The decoder stopped")
+                if (!output(o, info) || info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
+            } else if (next > packets.size && ++idle > 1500) error("The decoder stopped")
         }
-        codec.release()
     }
 
-    /** Every frame that would be shown, in the order the decoder gives them. */
-    fun frames(uri: Uri, system: Boolean = false): List<Frame> {
-        val t = track(uri, "video/", system)!!
-        val turn = if (t.format.containsKey(MediaFormat.KEY_ROTATION)) t.format.getInteger(MediaFormat.KEY_ROTATION) else 0
-        val found = ArrayList<Frame>()
-        decode(t) { codec, i, info ->
-            val image = codec.getOutputImage(i)!!
+    /**
+     * Shows a file's pictures one by one, the way a player does. Android 10's emulator sometimes hands out decoded
+     * pictures before they are filled in, but never to a screen.
+     */
+    private class Viewer(private val t: Track) : Closeable {
+        private val turn = if (t.format.containsKey(MediaFormat.KEY_ROTATION)) t.format.getInteger(MediaFormat.KEY_ROTATION) else 0
+        private val reader = ImageReader.newInstance(t.format.getInteger(MediaFormat.KEY_WIDTH), t.format.getInteger(MediaFormat.KEY_HEIGHT), ImageFormat.YUV_420_888, 3)
+        private val codec = decoder(t, reader.surface)
+        private var used = false
+
+        fun show(packets: List<Packet>, seen: (Frame) -> Boolean) {
+            if (used) codec.flush()
+            used = true
+            run(codec, packets) { i, info ->
+                val nothing = info.size == 0 && info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                codec.releaseOutputBuffer(i, !nothing)
+                nothing || seen(Frame(info.presentationTimeUs, next().use(::number)))
+            }
+        }
+
+        private fun next(): Image {
+            repeat(2000) { reader.acquireNextImage()?.let { return it }; Thread.sleep(1) }
+            error("A picture went missing")
+        }
+
+        private fun number(image: Image): Int {
             val crop = image.cropRect
             val y = image.planes[0]
             val w = crop.width(); val h = crop.height()
@@ -119,10 +151,53 @@ object Look {
                 }
                 number = number shl 1 or (if (v > 126) 1 else 0)
             }
-            image.close()
-            found += Frame(info.presentationTimeUs, number)
+            return number
         }
-        return found.filter { it.time > -SLACK }
+
+        override fun close() { codec.release(); reader.close() }
+    }
+
+    /** Every frame that would be shown, in the order the decoder gives them. */
+    fun frames(uri: Uri, system: Boolean = false): List<Frame> {
+        val t = track(uri, "video/", system)!!
+        return sure {
+            val found = ArrayList<Frame>()
+            Viewer(t).use { it.show(t.packets) { f -> found.add(f) } }
+            found.filter { it.time > -SLACK }
+        }
+    }
+
+    /**
+     * Android 10's virtual phone now and then hands over an old picture in place of a new one, also from untouched
+     * recordings. So there it looks until it has seen the same twice.
+     */
+    private fun <T> sure(look: () -> List<T>): List<T> {
+        var seen = look()
+        if (Build.VERSION.SDK_INT == 29) repeat(5) { val again = look(); if (again == seen) return seen; seen = again }
+        return seen
+    }
+
+    /** Jumps to each of the [times] in turn with one decoder, as a player does, and gives the number of the frame it finds there. */
+    fun jumps(uri: Uri, times: List<Double>): List<Int> {
+        val t = track(uri, "video/")!!
+        return sure {
+            Viewer(t).use { viewer ->
+                times.map { time ->
+                    val wanted = t.packets.filter { it.time <= time.micros + SLACK }.maxOf { it.time }
+                    val from = t.packets.indexOfLast { it.key && it.time <= wanted }
+                    var number = -1
+                    viewer.show(t.packets.drop(from)) { f -> if (f.time == wanted) number = f.number; f.time < wanted }
+                    number
+                }
+            }
+        }
+    }
+
+    /** A key picture without what a decoder has to know about its recording. */
+    fun withoutSettings(bytes: ByteArray, hevc: Boolean): ByteArray {
+        val units = (0..bytes.size - 5).filter { bytes[it] == 0.toByte() && bytes[it + 1] == 0.toByte() && bytes[it + 2] == 0.toByte() && bytes[it + 3] == 1.toByte() }
+        val first = units.first { val b = bytes[it + 4].toInt(); if (hevc) b shr 1 and 63 !in 32..34 else b and 31 !in 7..8 }
+        return bytes.copyOfRange(first, bytes.size)
     }
 
     /** When each tone begins, in seconds on the same clock as the frames. */
@@ -133,12 +208,22 @@ object Look {
         return onsets(t).map { it + begin }
     }
 
+    private fun hear(t: Track, output: (MediaCodec, Int, MediaCodec.BufferInfo) -> Unit) {
+        val codec = decoder(t)
+        run(codec, t.packets) { i, info ->
+            if (info.size > 0) output(codec, i, info)
+            codec.releaseOutputBuffer(i, false)
+            true
+        }
+        codec.release()
+    }
+
     /** When each tone begins, counted from the first packet. */
     fun onsets(t: Track): List<Double> {
         var rate = t.format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
         var channels = t.format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
         val pcm = ArrayList<ShortArray>()
-        decode(t) { codec, i, info ->
+        hear(t) { codec, i, info ->
             codec.outputFormat.let { rate = it.getInteger(MediaFormat.KEY_SAMPLE_RATE); channels = it.getInteger(MediaFormat.KEY_CHANNEL_COUNT) }
             val b = codec.getOutputBuffer(i)!!.asShortBuffer()
             pcm += ShortArray(info.size / 2).also { b.get(it) }
@@ -163,7 +248,7 @@ object Look {
         val delay = if (t.format.containsKey(MediaFormat.KEY_ENCODER_DELAY)) t.format.getInteger(MediaFormat.KEY_ENCODER_DELAY) else 0
         val top = HashMap<Int, Int>()
         var n = -delay
-        decode(t) { codec, i, info ->
+        hear(t) { codec, i, info ->
             val channels = codec.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             val b = codec.getOutputBuffer(i)!!.asShortBuffer()
             repeat(info.size / 2 / channels) {
@@ -174,8 +259,8 @@ object Look {
         return top.toSortedMap().values.map { it.toDouble() }
     }
 
-    /** Where the file tells players to begin showing a track ("vide" or "soun"), in the track's own units. */
-    fun edits(uri: Uri, kind: String): List<Long> {
+    /** What is inside a box of a track ("vide" or "soun"). */
+    private fun box(uri: Uri, kind: String, vararg path: String): ByteBuffer? {
         val b = ByteBuffer.wrap(app.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
         class Box(val type: String, val from: Int, val to: Int) {
             val boxes get() = buildList {
@@ -193,10 +278,22 @@ object Look {
         val track = Box("", 0, b.limit()).find("moov")!!.boxes.first { t ->
             t.type == "trak" && String(b.array(), t.find("mdia")!!.find("hdlr")!!.from + 8, 4) == kind
         }
-        val list = track.find("edts")?.find("elst") ?: return emptyList()
-        val long = b.get(list.from).toInt() == 1
-        return List(b.getInt(list.from + 4)) { val i = list.from + 8 + it * if (long) 20 else 12; if (long) b.getLong(i + 8) else b.getInt(i + 4).toLong() }
+        val found = path.fold(track as Box?) { box, type -> box?.find(type) } ?: return null
+        return ByteBuffer.wrap(b.array(), found.from, found.to - found.from).slice()
     }
+
+    /** Where the file tells players to begin showing a track, in the track's own units. */
+    fun edits(uri: Uri, kind: String): List<Long> {
+        val list = box(uri, kind, "edts", "elst") ?: return emptyList()
+        val long = list.get(0).toInt() == 1
+        return List(list.getInt(4)) { val i = 8 + it * if (long) 20 else 12; if (long) list.getLong(i + 8) else list.getInt(i + 4).toLong() }
+    }
+
+    /** Whether the file says that sound needs the packet before it, without which Apple's players begin it 44 ms early. */
+    fun rolls(uri: Uri) = listOf("sgpd", "sbgp").all { box(uri, "soun", "mdia", "minf", "stbl", it) != null } && edits(uri, "soun").size == 1
+
+    /** How many kinds of packets the file says a track has. Players only cope with one. */
+    fun descriptions(uri: Uri, kind: String) = box(uri, kind, "mdia", "minf", "stbl", "stsd")!!.getInt(4)
 
     fun length(uri: Uri, kind: String) = track(uri, kind)!!.format.getLong(MediaFormat.KEY_DURATION).seconds
     fun uri(name: String) = asset(name).toUri()

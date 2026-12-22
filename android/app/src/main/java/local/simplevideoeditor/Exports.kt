@@ -14,11 +14,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -27,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** The export under way. It belongs to the app rather than a screen, so it carries on while the person does something else. */
@@ -47,26 +46,33 @@ object Exports {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var job: Job? = null
+    private var excuse: String? = null
 
     fun start(context: Context, copies: File, shots: List<Shot>, choice: Choice) {
         if (stage == Stage.Running) return
         val app = context.applicationContext
         progress = 0f
+        excuse = null
         stage = Stage.Running
         job = scope.launch {
             stage = try {
                 Stage.Done(Exporter(app, copies).export(shots, choice) { progress = it })
             } catch (_: CancellationException) {
-                Stage.None
+                excuse?.let { Stage.Failed(it) } ?: Stage.None
             } catch (e: Exception) {
-                Stage.Failed(e.message ?: app.getString(R.string.export_failed))
+                Stage.Failed((e as? Trouble)?.message ?: app.getString(R.string.export_failed))
             }
         }
         // Without this the system may stop the app as soon as it is out of sight.
         runCatching { ContextCompat.startForegroundService(app, Intent(app, ExportService::class.java)) }
     }
 
-    fun cancel() { job?.cancel() }
+    /** [why] is what to tell the person when it wasn't them who stopped it. */
+    fun cancel(why: String? = null) {
+        excuse = why
+        job?.cancel()
+    }
+
     fun clear() { if (stage != Stage.Running) stage = Stage.None }
 }
 
@@ -80,48 +86,70 @@ fun sharing(context: Context, uri: Uri): Intent = Intent.createChooser(Intent(In
 
 /** Keeps the app going while it exports, and shows how far it is in a notification. */
 class ExportService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var awake: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?) = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == CANCEL) Exports.cancel()
+        if (intent?.action == CANCEL) {
+            Exports.cancel()
+            if (awake == null) stopSelf()
+            return START_NOT_STICKY
+        }
         channels()
         val kind = if (Build.VERSION.SDK_INT >= 35) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
             else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        ServiceCompat.startForeground(this, RUNNING, running((Exports.progress * 100).toInt()), kind)
+        try {
+            // Not with ServiceCompat, which doesn't know media processing yet and would leave out the kind altogether.
+            startForeground(RUNNING, running(percent()), kind)
+        } catch (_: IllegalStateException) {
+            // The system won't have it now. The export still goes on for as long as the app is open.
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (awake == null) {
             awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "highlights:export")
                 .apply { acquire(6 * 60 * 60 * 1000L) }
             scope.launch {
-                snapshotFlow { if (Exports.stage == Exports.Stage.Running) (Exports.progress * 100).toInt() else null }
-                    .collect { if (it != null) post(RUNNING, running(it)) else finish() }
+                var shown = percent()
+                while (Exports.stage == Exports.Stage.Running) {
+                    if (percent() != shown) { shown = percent(); post(RUNNING, running(shown)) }
+                    delay(250)      // the system ignores notifications that change more than five times a second
+                }
+                finish(Exports.stage)
             }
         }
         return START_NOT_STICKY
     }
 
-    /** The system only allows a few hours of this a day. */
-    override fun onTimeout(startId: Int, fgsType: Int) { Exports.cancel(); stopSelf() }
+    /** Android allows a few hours of this a day, and then wants it to end at once. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        val why = getString(R.string.export_too_long)
+        Exports.cancel(why)
+        finish(Exports.stage.takeIf { it != Exports.Stage.Running } ?: Exports.Stage.Failed(why))
+    }
 
     override fun onDestroy() {
         scope.cancel()
         awake?.takeIf { it.isHeld }?.release()
     }
 
-    private fun finish() {
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        val stage = Exports.stage
+    private fun finish(stage: Exports.Stage) {
+        scope.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
         if (!Exports.watched) when (stage) {
             is Exports.Stage.Done -> post(FINISHED, note(DONE).setContentTitle(getString(R.string.ready))
                 .setContentText("${clock(stage.video.seconds)} · ${Formatter.formatShortFileSize(this, stage.video.bytes)}")
                 .addAction(0, getString(R.string.share), PendingIntent.getActivity(this, 1, sharing(this, stage.video.uri), FIXED)).build())
-            is Exports.Stage.Failed -> post(FINISHED, note(DONE).setContentTitle(getString(R.string.export_failed)).setContentText(stage.message).build())
+            is Exports.Stage.Failed -> post(FINISHED, note(DONE).setContentTitle(getString(R.string.export_failed))
+                .apply { if (stage.message != getString(R.string.export_failed)) setContentText(stage.message).setStyle(NotificationCompat.BigTextStyle()) }.build())
             else -> {}
         }
         stopSelf()
     }
+
+    private fun percent() = (Exports.progress * 100).toInt()
 
     private fun running(percent: Int): Notification = note(PROGRESS)
         .setContentTitle(getString(R.string.exporting))

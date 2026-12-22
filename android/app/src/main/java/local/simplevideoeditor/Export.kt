@@ -10,7 +10,6 @@ import android.provider.MediaStore
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import java.io.File
-import java.io.FileOutputStream
 import java.time.LocalDate
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
@@ -74,14 +73,19 @@ class Exporter(private val context: Context, private val copies: File) {
         val job = currentCoroutineContext()
         val plan = Plan(clips.map { Cut(it.facts, it.shot.duration, it.shot.pace) }, Render::canEncode)
         val recipe = if (choice.original) null else plan.recipe(choice)
-        val need = recipe?.let(plan::bytes) ?: clips.sumOf { (it.facts.bitrate / 8 * it.shot.length).toLong() }
-        if (StatFs(Environment.getExternalStorageDirectory().path).availableBytes < need * 1.1 + 50_000_000) throw Trouble(context.getString(R.string.no_space))
-
         val resolver = context.contentResolver
-        val uri = resolver.insert(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), ContentValues().apply {
+        val videos = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        // An export that was cut short, such as by an empty battery, leaves an unfinished video that nobody can see.
+        runCatching {
+            resolver.delete(MediaStore.setIncludePending(videos), "${MediaStore.Video.Media.IS_PENDING} = 1 AND ${MediaStore.Video.Media.OWNER_PACKAGE_NAME} = ?",
+                arrayOf(context.packageName))
+        }
+        val need = recipe?.let(plan::bytes) ?: clips.sumOf { (it.facts.bitrate / 8 * it.shot.length).toLong() }
+        if (space() < need * 1.1 + SPARE) throw Trouble(context.getString(R.string.no_space))
+        val uri = resolver.insert(videos, ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, "${context.getString(R.string.file_name, LocalDate.now().toString())}.mp4")
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/${context.getString(R.string.app_name)}")
+            put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/${context.getString(R.string.highlights)}")
             // Nobody else sees it until it is finished and checked.
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }) ?: throw Trouble(context.getString(R.string.no_save))
@@ -90,16 +94,15 @@ class Exporter(private val context: Context, private val copies: File) {
             val seconds: Double
             val joins: List<Double>
             file.use {
-                val out = FileOutputStream(it.fileDescriptor)
                 if (recipe == null) {
-                    val made = Splice(context) { job.ensureActive() }.use { s -> s.join(clips.map(Ready::piece), out) { p -> progress(p.toFloat() * 0.97f) } }
+                    val made = Splice(context) { job.ensureActive() }.use { s -> s.join(clips.map(Ready::piece), it.fileDescriptor) { p -> progress(p.toFloat() * 0.97f) } }
                     seconds = made.first
                     joins = made.second
                 } else {
                     Render.export(context, clips.map { c ->
                         val sound = if (c.facts.hasSound) Source(context, c.piece.uri).use { s -> s.sound } else null
                         Render.Clip(c.piece, c.shot.pace, c.shot.loudness, sound, c.facts.fps)
-                    }, recipe, out) { p -> progress(p * 0.97f) }
+                    }, recipe, it.fileDescriptor) { p -> progress(p * 0.97f) }
                     seconds = plan.seconds
                     joins = clips.runningFold(0.0) { t, c -> t + c.shot.duration }.dropLast(1)
                 }
@@ -110,10 +113,13 @@ class Exporter(private val context: Context, private val copies: File) {
             resolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
             Finished(uri, Media.name(context, uri), Media.size(context, uri) ?: 0, seconds)
         } catch (e: Throwable) {
+            val full = space() < SPARE
             withContext(NonCancellable) { runCatching { resolver.delete(uri, null, null) } }
-            throw if (e is CancellationException || e is Trouble) e else Trouble(context.getString(R.string.export_failed), e)
+            throw if (e is CancellationException || e is Trouble) e else Trouble(context.getString(if (full) R.string.no_space else R.string.export_failed), e)
         }
     }
+
+    private fun space() = StatFs(Environment.getExternalStorageDirectory().path).availableBytes
 
     /** Whether the finished video can be trusted: the right length, with sound, and playable at the last joins and the end. */
     private fun sound(uri: Uri, seconds: Double, joins: List<Double>, heard: Boolean): Boolean = try {
@@ -128,4 +134,8 @@ class Exporter(private val context: Context, private val copies: File) {
             } finally { r.release() }
         }
     } catch (_: Exception) { false }
+
+    private companion object {
+        const val SPARE = 50_000_000L       // bytes to leave free on the phone
+    }
 }

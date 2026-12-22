@@ -1,0 +1,70 @@
+<resources>
+    <!-- Choosing a clip -->
+    <string name="player_start_here">Start here</string>
+    <string name="player_end_here">End here</string>
+    <string name="player_preview">Preview</string>
+    <string name="player_preview_length">Preview · %1$s</string>
+    <string name="player_add">Add clip</string>
+    <plurals name="player_add_last">
+        <item quantity="one">Add last second</item>
+        <item quantity="other">Add last %1$d seconds</item>
+    </plurals>
+    <string name="player_add_last_how">add them to the end of your highlights</string>
+    <string name="player_add_last_choose">Choose how much to add</string>
+    <plurals name="player_seconds">
+        <item quantity="one">%1$s second</item>
+        <item quantity="other">%1$s seconds</item>
+    </plurals>
+    <string name="player_empty">Clips you add line up here</string>
+
+    <!-- Moving through the video -->
+    <plurals name="player_back_by">
+        <item quantity="one">Back %1$s second</item>
+        <item quantity="other">Back %1$s seconds</item>
+    </plurals>
+    <plurals name="player_forward_by">
+        <item quantity="one">Forward %1$s second</item>
+        <item quantity="other">Forward %1$s seconds</item>
+    </plurals>
+    <string name="player_frame_back">Back one frame</string>
+    <string name="player_frame_forward">Forward one frame</string>
+    <string name="player_frame">Frame %1$s</string>
+    <string name="player_skip_by">Arrows skip</string>
+    <string name="player_last_by">Yellow button adds</string>
+    <string name="player_time">%1$s of %2$s</string>
+
+    <!-- Loud moments -->
+    <string name="player_loud">Loud moments</string>
+    <string name="player_loud_next">Next loud moment</string>
+    <string name="player_loud_previous">Previous loud moment</string>
+    <string name="player_loud_which">Loud moment %1$d of %2$d</string>
+    <string name="player_listening">Listening</string>
+    <string name="player_listening_said">Listening for loud moments, %1$d percent</string>
+
+    <!-- Changing a clip -->
+    <string name="player_trimming">Trim clip %1$d</string>
+    <string name="player_split">Split</string>
+    <string name="player_split_said">Split the clip here</string>
+    <string name="player_speed">Speed</string>
+    <string name="player_speed_said">Playback speed, %1$s times</string>
+    <string name="player_speed_clip_said">Clip speed, %1$s times</string>
+    <string name="player_volume">Volume</string>
+    <string name="player_volume_said">Clip volume, %1$s</string>
+    <string name="player_remove">Remove</string>
+    <string name="player_remove_said">Remove the clip</string>
+
+    <!-- Playing the highlights -->
+    <string name="player_which">%1$d of %2$d</string>
+    <string name="player_edit">Edit clip %1$d</string>
+    <string name="player_clip_previous">Previous clip</string>
+    <string name="player_clip_next">Next clip</string>
+
+    <!-- The screen itself -->
+    <string name="player_picture">Video</string>
+    <string name="player_videos">All videos</string>
+    <string name="player_stop_choosing">Cancel selection</string>
+    <string name="player_full">Full screen</string>
+    <string name="player_full_leave">Leave full screen</string>
+    <string name="player_opening">Opening video</string>
+    <string name="player_preparing">Preparing highlights</string>
+</resources>
