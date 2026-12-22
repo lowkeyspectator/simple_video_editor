@@ -23,6 +23,7 @@ public static class AacPacket
     public static byte[]? Make(ReadOnlySpan<short> sound, ReadOnlySpan<byte> like)
     {
         if (like.Length < 2 || like[0] >> 5 != 1 || (like[0] & 1) != 1 || ((like[1] >> 4) & 1) != 0) return null;
+        // Apple's players leave out a packet, without a word, when its number isn't that of the one before.
         var number = (like[0] >> 1) & 15;
         var s = (like[1] >> 5) & 3;
         var blocks = s == 2 ? 8 : 1;

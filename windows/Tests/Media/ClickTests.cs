@@ -86,6 +86,7 @@ internal static class ClickTests
         {
             packets = encoder.Pack(blocks.Select(b => new ReadOnlyMemory<float>(b))).Count();
             spoiled = encoder.Mended;
+            Check.That(!encoder.GaveUp, "the check of the packets gave up");
         }
 
         var file = Path.Combine(Path.GetTempPath(), $"sve-{Guid.NewGuid():N}.mp4");

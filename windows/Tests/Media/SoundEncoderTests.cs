@@ -19,6 +19,7 @@ internal static class SoundEncoderTests
         await Check.Run("Sound stays clean: square", () => Hear("square", Square()));
         await Check.Run("Sound stays clean: clicks", () => Hear("clicks", Clicks()));
         await Check.Run("Mends spoiled packets", Mends);
+        await Check.Run("Packs on when the check can't", GoesOn);
         await Check.Run("Packet count follows the length", Counts);
     }
 
@@ -31,6 +32,7 @@ internal static class SoundEncoderTests
         var (bad, loud, middle, worst) = Measure(data, packets);
         Check.Note($"{name}: spoiled by this Windows in {encoder.Mended} places of {packets.Count} packets, usually {middle:0.0} dB below the sound, {worst:0.0} dB at worst, packed in {seconds:0.00} s");
         Check.That(packets.Count == Frames(data.Length / 2), $"{packets.Count} packets from {data.Length / 2} samples");
+        Check.That(!encoder.GaveUp, "the check gave up");
         Check.That(!bad, $"{name} is spoiled");
         // Noise as loud as it can be comes out a little louder here and there. A spoiled packet is louder by far.
         Check.That(loud <= 3, $"{name}: a sample reached {loud:0.00}");
@@ -53,11 +55,34 @@ internal static class SoundEncoderTests
         };
         var packets = spoiled.Pack([data.AsMemory()]).ToList();
         var (wrong, loud, _, _) = Measure(data, packets);
+        Check.That(!spoiled.GaveUp, "the check gave up");
         Check.That(packets.Count == plain.Length && !wrong && loud <= 2, "a mended frame is still wrong");
         for (var i = 0; i < Math.Min(packets.Count, plain.Length); i++)
         {
             if (bad.Any(index => Math.Abs(index - i) <= 1)) continue;
             Check.That(packets[i].AsSpan().SequenceEqual(plain[i]), $"packet {i} changed");
+        }
+    }
+
+    /// <summary>Whatever the decoder makes of a packet, nobody may lose an export over it.</summary>
+    private static void GoesOn()
+    {
+        var data = Tone(6);
+        byte[][] plain;
+        using (var encoder = new SoundEncoder()) plain = [.. encoder.Pack([data.AsMemory()])];
+        var junk = new byte[300];
+        new Random(3).NextBytes(junk);
+        foreach (var (what, spoil) in new (string, Func<byte[], byte[]>)[] { ("nothing", _ => []), ("junk", _ => junk), ("half a packet", packet => packet[..(packet.Length / 2)]), ("a mistake", _ => null!) })
+        {
+            // One alone, and more in a row than the check keeps waiting.
+            static bool Bad(int index) => index is 40 or (>= 100 and < 120);
+            using var encoder = new SoundEncoder { Spoil = (index, packet) => Bad(index) ? spoil(packet) : packet };
+            var packets = encoder.Pack([data.AsMemory()]).ToList();
+            Check.Note($"{what}: {(encoder.GaveUp ? "the check gave up" : "the check went on")}, {encoder.Mended} places replaced");
+            Check.That(packets.Count == plain.Length, $"{what}: {packets.Count} packets instead of {plain.Length}");
+            if (what == "a mistake") Check.That(encoder.GaveUp, "the check went on after a mistake of its own");
+            for (var i = 0; i < Math.Min(packets.Count, plain.Length); i++)
+                if (!Bad(i - 1) && !Bad(i) && !Bad(i + 1)) Check.That(packets[i].AsSpan().SequenceEqual(plain[i]), $"{what}: packet {i} changed");
         }
     }
 

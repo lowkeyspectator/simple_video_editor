@@ -22,10 +22,11 @@ aac="-c:a aac -b:a 96k"
   # The sound ends six seconds before the pictures.
   from -i x264.mp4 -t 13.9 -i x264.mp4 -map 0:v -map 1:a -c copy early.mp4 &
   from -i x264.mp4 -c copy -an silent.mp4 &
-  # Many hands, close and loud, as Tests/Media/SoundEncoderTests.cs claps: as it is, and as a phone packs it.
+  # Many hands, close and loud, as Tests/Media/SoundEncoderTests.cs claps: as it is, and as a phone packs it. Without
+  # noise that every decoder makes up on its own, never the same twice.
   clap="(random(0)*2-1)*lt(mod(n,280),18)"
-  for as in "mov pcm_s16le" "mp4 aac"; do
-    from -i x264.mp4 -f lavfi -i "aevalsrc='$clap|if(eq(n,0),st(0,7));$clap':s=48000:d=14" -map 0:v -map 1:a -t 14 -c:v copy -c:a ${as#* } -b:a 256k claps.${as% *} &
+  for as in "mov pcm_s16le" "mp4 aac -aac_pns 0"; do
+    from -i x264.mp4 -f lavfi -i "aevalsrc='$clap|if(eq(n,0),st(0,7));$clap':s=48000:d=14" -map 0:v -map 1:a -t 14 -c:v copy -c:a ${as#* } -b:a 256k claps.${as%% *} &
   done
   wait
 ) &

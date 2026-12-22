@@ -21,6 +21,8 @@ internal sealed class SoundEncoder : IDisposable
     public Func<int, byte[], byte[]>? Spoil { get; init; }
     /// <summary>In how many places packets had to be replaced.</summary>
     public int Mended { get; private set; }
+    /// <summary>The check itself failed, and the packets from there on are as Windows made them.</summary>
+    public bool GaveUp { get; private set; }
 
     private Run? open;
 
@@ -38,6 +40,7 @@ internal sealed class SoundEncoder : IDisposable
     public IEnumerable<byte[]> Pack(IEnumerable<ReadOnlyMemory<float>> sound)
     {
         Mended = 0;
+        GaveUp = false;
         var run = new Run(this);
         open = run;
         try
@@ -83,7 +86,8 @@ internal sealed class SoundEncoder : IDisposable
         private readonly List<byte[]> packets = [];
         private readonly List<(int Frame, float[] Samples)> waiting = [];
         private readonly Queue<byte[]> ready = [];
-        private readonly Transform encoder, decoder;
+        private readonly Transform encoder;
+        private Transform? decoder;
         private long heard;
         private int dropped, first, judged, needed = int.MaxValue;
         private bool ending, flushed;
@@ -98,17 +102,40 @@ internal sealed class SoundEncoder : IDisposable
                 encoder.Fit(6144);
                 encoder.Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_NOTIFY_BEGIN_STREAMING);
                 encoder.Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_NOTIFY_START_OF_STREAM);
-                decoder = new Transform(AacReader.Decoder, 1 << 17);
-                using var kind = AacReader.Kind(Rate, 2, [0x11, 0x90]);
-                decoder.Ptr->SetInputType(0, kind, 0);
-                using var floats = decoder.Floats();
-                decoder.Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_NOTIFY_BEGIN_STREAMING);
-                decoder.Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_NOTIFY_START_OF_STREAM);
             }
             catch { Dispose(); throw; }
         }
 
+        private Transform Decoder => decoder ??= Listen();
+
+        private static Transform Listen()
+        {
+            var made = new Transform(AacReader.Decoder, 1 << 17);
+            try
+            {
+                using var kind = AacReader.Kind(Rate, 2, [0x11, 0x90]);
+                made.Ptr->SetInputType(0, kind, 0);
+                using var floats = made.Floats();
+                made.Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_NOTIFY_BEGIN_STREAMING);
+                made.Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_NOTIFY_START_OF_STREAM);
+                return made;
+            }
+            catch { made.Dispose(); throw; }
+        }
+
         private int Total => first + packets.Count;
+
+        /// <summary>Nobody loses an export over the check. If the decoder fails, the packets go out as Windows made them.</summary>
+        private void Check(Action what)
+        {
+            try { if (!owner.GaveUp) what(); }
+            catch (Exception)
+            {
+                owner.GaveUp = true;
+                pcm.Clear();
+            }
+            Collect();
+        }
 
         public void Accept(ReadOnlySpan<float> samples)
         {
@@ -116,11 +143,11 @@ internal sealed class SoundEncoder : IDisposable
             if (frames == 0) return;
             var shorts = new short[frames * 2];
             for (var i = 0; i < shorts.Length; i++) shorts[i] = (short)MathF.Round(Math.Clamp(samples[i], -1, 1) * 32767);
-            pcm.AddRange(shorts);
+            if (!owner.GaveUp) pcm.AddRange(shorts);
             var position = heard;
             heard += frames;
             Feed(shorts, position);
-            Drain();
+            Check(Drain);
         }
 
         public void Close()
@@ -128,7 +155,7 @@ internal sealed class SoundEncoder : IDisposable
             if (heard == 0) { needed = 0; return; }
             needed = (int)((heard + Frame - 1) / Frame);
             ending = true;
-            Drain();
+            Check(Drain);
             var silence = new short[Frame * 2];
             var position = heard;
             // The encoder holds a couple of frames back, so a short sound would come out with nothing.
@@ -137,7 +164,7 @@ internal sealed class SoundEncoder : IDisposable
             encoder.Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_NOTIFY_END_OF_STREAM);
             encoder.Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_COMMAND_DRAIN);
             PullEncoder();
-            FinishDecoder();
+            Check(FinishDecoder);
             // What the decoder may have kept to itself can't be judged, but leaving it out would be worse.
             judged = needed;
             Collect();
@@ -150,8 +177,8 @@ internal sealed class SoundEncoder : IDisposable
             {
                 flushed = false;
                 var before = judged;
-                decoder.Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_NOTIFY_END_OF_STREAM);
-                decoder.Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_COMMAND_DRAIN);
+                Decoder.Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_NOTIFY_END_OF_STREAM);
+                Decoder.Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_COMMAND_DRAIN);
                 Drain();
                 if (!flushed || judged == before) break;
             }
@@ -169,6 +196,7 @@ internal sealed class SoundEncoder : IDisposable
         {
             encoder?.Dispose();
             decoder?.Dispose();
+            decoder = null;
         }
 
         private void Feed(ReadOnlySpan<short> interleaved, long position)
@@ -199,8 +227,7 @@ internal sealed class SoundEncoder : IDisposable
                 var packet = encoder.Output[..bytes].ToArray();
                 if (owner.Spoil is { } spoil) packet = spoil(Total, packet);
                 packets.Add(packet);
-                Give(Total - 1);
-                Drain();
+                Check(() => { Give(Total - 1); Drain(); });
             }
         }
 
@@ -208,16 +235,15 @@ internal sealed class SoundEncoder : IDisposable
         {
             do PullOutputs();
             while (Judge());
-            Collect();
         }
 
         private void PullOutputs()
         {
             for (var spins = 0; spins < 64 && waiting.Count < 16;)
             {
-                var result = decoder.ProcessOutput(out var ticks, out var bytes);
+                var result = Decoder.ProcessOutput(out var ticks, out var bytes);
                 if (result == HRESULT.MF_E_TRANSFORM_NEED_MORE_INPUT) return;
-                if (result == HRESULT.MF_E_TRANSFORM_STREAM_CHANGE) { using var again = decoder.Floats(); continue; }
+                if (result == HRESULT.MF_E_TRANSFORM_STREAM_CHANGE) { using var again = Decoder.Floats(); continue; }
                 if (result.Failed) result.ThrowOnFailure();
                 if (bytes != Frame * 2 * sizeof(float)) { spins++; continue; }
                 var frame = (int)Math.Round(ticks / 1e7 * Rate / Frame, MidpointRounding.AwayFromZero);
@@ -227,7 +253,7 @@ internal sealed class SoundEncoder : IDisposable
                 if (frame < judged || seen) { spins++; continue; }
                 spins = 0;
                 var pcmOut = new float[Frame * 2];
-                MemoryMarshal.Cast<byte, float>(decoder.Output[..bytes]).CopyTo(pcmOut);
+                MemoryMarshal.Cast<byte, float>(Decoder.Output[..bytes]).CopyTo(pcmOut);
                 waiting.Add((frame, pcmOut));
             }
         }
@@ -240,7 +266,13 @@ internal sealed class SoundEncoder : IDisposable
                 var index = -1;
                 for (var i = 0; i < waiting.Count; i++)
                     if (waiting[i].Frame == judged) { index = i; break; }
-                if (index < 0) return false;
+                if (index < 0)
+                {
+                    if (waiting.Count == 0) return false;
+                    // They come in order. When a later one is here, the decoder has left this one out.
+                    judged = waiting.Min(held => held.Frame);
+                    continue;
+                }
                 var (frame, samples) = waiting[index];
                 if (!ending && heard < (frame + 2L) * Frame) return false;
                 waiting.RemoveAt(index);
@@ -252,7 +284,7 @@ internal sealed class SoundEncoder : IDisposable
                     waiting.Clear();
                     flushed = true;
                     // Start again, or the decoder would keep the bad packet in the overlap with the next one.
-                    decoder.Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_COMMAND_FLUSH);
+                    Decoder.Tell(MFT_MESSAGE_TYPE.MFT_MESSAGE_COMMAND_FLUSH);
                     for (var p = Math.Max(first, frame - 1); p < Total; p++) Give(p);
                     return true;
                 }
@@ -268,11 +300,11 @@ internal sealed class SoundEncoder : IDisposable
             if (packet.Length == 0) return;
             var time = (long)index * Frame * 10_000_000L / Rate;
             var duration = (long)Frame * 10_000_000L / Rate;
-            var result = decoder.ProcessInput(packet, time, duration);
+            var result = Decoder.ProcessInput(packet, time, duration);
             if (result == HRESULT.MF_E_NOTACCEPTING)
             {
                 PullOutputs();
-                result = decoder.ProcessInput(packet, time, duration);
+                result = Decoder.ProcessInput(packet, time, duration);
             }
             if (result.Failed) result.ThrowOnFailure();
         }
@@ -291,7 +323,7 @@ internal sealed class SoundEncoder : IDisposable
             while (packets.Count > 0 && first < needed)
             {
                 var last = first == needed - 1;
-                if (last ? judged < needed : judged <= first + 1) return;
+                if (!owner.GaveUp && (last ? judged < needed : judged <= first + 1)) return;
                 ready.Enqueue(packets[0]);
                 packets.RemoveAt(0);
                 first++;
