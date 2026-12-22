@@ -14,6 +14,8 @@
     <ApplicationIcon>Assets/icon.ico</ApplicationIcon>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <DefineConstants Condition="'$(Standin)' == 'true'">$(DefineConstants);STANDIN</DefineConstants>
+    <!-- For the tour: notes how much work drawing is. Not in the finished app. -->
+    <DefineConstants Condition="'$(Drive)' == 'true'">$(DefineConstants);DRIVE</DefineConstants>
     <!-- For the few calls to Windows itself in Native.cs. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- Everything the app needs is in its folder, so nothing has to be installed first. -->

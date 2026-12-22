@@ -27,6 +27,10 @@ internal static partial class Native
         SetForegroundWindow(window);
     }
 
+    [LibraryImport("dwmapi")] private static partial int DwmSetWindowAttribute(nint window, int what, in int value, int size);
+    /// <summary>A cloaked window is there in every way, only nobody can see it.</summary>
+    public static void Cloak(nint window, bool on) => DwmSetWindowAttribute(window, 13, on ? 1 : 0, sizeof(int));
+
     private static bool hidden;
     /// <summary>Hides the pointer over our own window while a video plays undisturbed.</summary>
     public static void HidePointer(bool hide)

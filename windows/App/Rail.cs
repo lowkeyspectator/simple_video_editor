@@ -14,7 +14,7 @@ namespace SimpleVideoEditor.Views;
 /// </summary>
 public sealed partial class Rail : Grid
 {
-    /// <summary>How wide a handle is. The strip leaves this much room on both sides.</summary>
+    /// <summary>How wide a handle is. There is this much room for them on both sides.</summary>
     public const double Grip = 16;
 
     private readonly Editor editor = App.Editor;

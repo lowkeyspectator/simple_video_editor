@@ -30,7 +30,7 @@ public sealed partial class Shortcuts : UserControl
 
     public Shortcuts()
     {
-        var list = new StackPanel { Spacing = 20, Padding = new(0, 0, 16, 0) };
+        var list = new StackPanel { Spacing = 20, Padding = new(12, 8, 28, 8) };
         foreach (var (title, lines) in groups)
         {
             var group = new StackPanel { Spacing = 6 };
@@ -40,13 +40,14 @@ public sealed partial class Shortcuts : UserControl
             foreach (var (keys, what) in lines) group.Children.Add(Line(keys, what));
             list.Children.Add(group);
         }
-        Content = new ScrollViewer { Content = list, MaxHeight = 460, IsTabStop = true };
+        // The arrow keys scroll it, so it can have the keyboard. The frame that shows that stays clear of the words.
+        Content = new ScrollViewer { Content = list, MaxHeight = 476, Margin = new(-12, -8, -12, -8), IsTabStop = true };
     }
 
     private static Grid Line(string keys, string what)
     {
-        var line = new Grid { ColumnSpacing = 16, ColumnDefinitions = { new() { Width = new(136) }, new() } };
-        var caps = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        var line = new Grid { ColumnSpacing = 16, ColumnDefinitions = { new() { Width = new(Math.Min(136 * Look.TextScale, 230)) }, new() } };
+        var caps = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
         // Names of two words are one key.
         foreach (var key in keys is "Side buttons" ? [keys] : keys.Split(' '))
             caps.Children.Add(new Border

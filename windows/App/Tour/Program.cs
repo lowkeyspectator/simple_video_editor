@@ -13,7 +13,6 @@ var parts = args[3..];
 Directory.CreateDirectory(Out);
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 Console.WriteLine($"Screen: {Desktop.Enlarge()}");
-Desktop.Uncover();
 
 var root = Directory.CreateTempSubdirectory("tour").FullName;
 var videos = Path.Combine(root, "Trip videos");
@@ -29,7 +28,7 @@ foreach (var file in Directory.GetFiles(samples, "*.mp4"))
     File.SetLastWriteTime(copy, new DateTime(2026, 7, 26, 15, 30, 0).AddDays(-6 * Array.FindIndex(order, Path.GetFileName(file).StartsWith)));
 }
 
-const ushort Ctrl = 0x11, Shift = 0x10, Alt = 0x12, Enter = 0x0D, Esc = 0x1B, Space = 0x20, Left = 0x25, Up = 0x26, Right = 0x27, F1 = 0x70, F11 = 0x7A;
+const ushort Ctrl = 0x11, Shift = 0x10, Alt = 0x12, Tab = 0x09, Enter = 0x0D, Esc = 0x1B, Space = 0x20, Left = 0x25, Up = 0x26, Right = 0x27, F1 = 0x70, F11 = 0x7A;
 
 string Home(string name, string folder)
 {
@@ -45,7 +44,7 @@ void Round(string name)
     using var app = new Session(exe, Home($"round-{name}", videos));
     app.Size(1280, 860);
     app.Get("Trim video, City at night*");
-    Rest(1.5);
+    app.Settle();
     app.Shot($"{name}-library");
     app.RightClick("Trim video, City at night*");
     app.Shot($"{name}-menu");
@@ -58,8 +57,15 @@ void Round(string name)
     Rest(0.6);
     app.Shot($"{name}-video");
     app.Letter('i');
-    Rest(1.2);
+    app.Settle();
     app.Shot($"{name}-trim");
+    app.Size(600, 760);
+    app.Settle();
+    app.Shot($"{name}-trim-narrow");
+    app.Keys(Esc);
+    app.Shot($"{name}-video-narrow");
+    app.Letter('i');
+    app.Size(1280, 860);
     app.Keys(Enter);
     Rest(0.5);
     app.Shot($"{name}-added");
@@ -79,6 +85,13 @@ void Round(string name)
     app.Close();
 }
 
+/// <summary>What the app had to do in each of the last seconds. It only counts in a build for this tour.</summary>
+void Worked(string what, string home, int seconds)
+{
+    var notes = Path.Combine(root, home, "work.txt");
+    if (File.Exists(notes)) Console.WriteLine($"        {what}, layouts/frames/slowest frame in ms of each second: {string.Join("  ", File.ReadAllText(notes).Split(' ', StringSplitOptions.RemoveEmptyEntries).TakeLast(seconds))}");
+}
+
 object Saved(string file, double from, double to, double length, long? size = null) => new
 {
     id = Guid.NewGuid(), path = file, title = Path.GetFileNameWithoutExtension(file), start = from, end = to, sourceDuration = length, sourceSize = size ?? new FileInfo(file).Length,
@@ -89,6 +102,7 @@ void Part(string name, Action run)
     if (parts.Length > 0 && !parts.Contains(name)) return;
     var clock = Stopwatch.StartNew();
     Console.WriteLine($"\n{name}");
+    Desktop.Uncover();
     try { run(); }
     catch (Exception e)
     {
@@ -106,12 +120,13 @@ void Part(string name, Action run)
 
 Part("start", () =>
 {
-    Desktop.Dark(false);
     var home = Home("main", videos);
-    for (var round = 1; round <= 2; round++)
+    foreach (var name in (string[])["first", "again", "dark"])
     {
+        Desktop.Dark(name == "dark");
         using var app = Launch(exe, home);
-        Film($"start-{round}", 3);
+        var changes = Film($"start-{name}", 4);
+        if (changes.Length > 0) Console.WriteLine($"        {name}: the window appears after {changes[0]:0} ms, and its last picture {changes[^1] - changes[0]:0} ms later");
         app.CloseMainWindow();
         if (!app.WaitForExit(8000)) app.Kill();
     }
@@ -136,10 +151,13 @@ Part("library", () =>
     app.Size(1280, 860);
     Check(app.Has("Watch video, Sunset on the lake*"), "the longest video is featured");
     Check(app.Has("Trim video, Riding over the pass*"), "short videos are offered for trimming");
-    Rest(1.5);
+    app.Settle();
     app.Shot("library-light");
+    app.CheckNames("the library");
     app.Hover("Trim video, Riding over the pass*");
     app.Shot("library-hover");
+    for (var i = 0; i < 4; i++) app.Keys(Tab);
+    app.Shot("library-focus");
     app.RightClick("Trim video, Riding over the pass*");
     Check(app.Has("Show in File Explorer"), "a video has a menu");
     app.Shot("library-menu");
@@ -159,11 +177,13 @@ Part("library", () =>
     app.Shot("library-narrow");
     app.Size(1280, 860);
     app.Click("More options");
+    Check(app.Has("Privacy policy"), "the privacy policy is in the menu");
     app.Shot("more-menu");
     app.Keys(Esc);
     app.Keys(F1);
     Check(app.Has("Keyboard shortcuts"), "F1 lists the shortcuts");
     app.Shot("shortcuts");
+    app.CheckNames("the shortcuts");
     app.Keys(Esc);
     app.Close();
 });
@@ -187,13 +207,22 @@ Part("watch", () =>
     var work = app.Work;
     Rest(4);
     Console.WriteLine($"        playing takes {(app.Work - work).TotalSeconds / 4 * 100:0} % of one processor core, and {app.Memory / 1048576} MB of memory");
+    Worked("playing", "main", 4);
     Desktop.Point(660, 320);
     app.Keys(Space);
     Check(app.Has("Play"), "Space pauses");
     app.Shot("paused");
+    app.CheckNames("a video");
+    Rest(1);
+    work = app.Work;
+    Rest(3);
+    Console.WriteLine($"        paused, it takes {(app.Work - work).TotalSeconds / 3 * 100:0.0} % of one processor core");
+    // The first step only goes to the beginning of the next picture, from wherever it was stopped.
+    app.Keys(Shift, Right);
+    Rest(0.4);
     var now = app.Value(app.Get("Position in video"));
     app.Keys(Shift, Right);
-    Rest(0.3);
+    Rest(0.4);
     var step = app.Value(app.Get("Position in video")) - now;
     Check(step is > 0.03 and < 0.06, $"Shift and an arrow go one frame ({step:0.000} s)");
     var box = app.Get("Position in video").Current.BoundingRectangle;
@@ -201,6 +230,9 @@ Part("watch", () =>
     Rest(0.6);
     var half = app.Value(app.Get("Position in video"));
     Check(Math.Abs(half - 47.5) < 1, $"a click on the line goes there ({half:0.0} s)");
+    Desktop.Drag(box.X + box.Width * 0.2, box.Y + box.Height / 2, box.X + box.Width * 0.8, box.Y + box.Height / 2, 180);
+    Rest(1);
+    Worked("dragging along the line", "main", 4);
     Desktop.Point(box.X + box.Width / 4, box.Y + box.Height / 2);
     Rest(0.8);
     app.Shot("line-hover");
@@ -243,6 +275,7 @@ Part("trim", () =>
     var moved = app.Value(app.Get("Start of the clip"));
     Check(moved > start + 0.3, $"dragging the yellow handle moves the start ({start:0.00} to {moved:0.00} s)");
     app.Shot("trimmed");
+    app.CheckNames("trimming");
     app.Click("Zoom in");
     Rest(0.8);
     app.Shot("zoomed");
@@ -278,6 +311,7 @@ Part("clips", () =>
     app.Click("Show all 5 clips");
     Rest(1.2);
     app.Shot("clips-light");
+    app.CheckNames("the clips");
     app.Click("Clip 2 of 5, City at night*");
     Check(app.Has("Go back, Trim clip 2"), "a click on a clip opens it");
     app.Keys(Alt, Left);
@@ -314,6 +348,7 @@ Part("export", () =>
     Check(app.Has("Export highlights"), "Ctrl+E opens the export window");
     Rest(0.6);
     app.Shot("export");
+    app.CheckNames("exporting");
     app.Click("1080p, Best for sharing");
     app.Click("Shape 9:16");
     Rest(0.4);
@@ -328,6 +363,7 @@ Part("export", () =>
     app.Keys(Enter);
     Check(app.Has("Exporting highlights"), "the export runs");
     app.Shot("exporting");
+    using (var picture = Desktop.Capture(Desktop.Whole)) picture.Save(Path.Combine(Out, "exporting-screen.png"));
     app.AskToClose();
     if (app.Has("An export is still running", 4))
     {
@@ -339,7 +375,116 @@ Part("export", () =>
     Rest(0.8);
     app.Shot("exported");
     Check(File.Exists(file) && new FileInfo(file).Length > 100_000, "the video is where it was asked for");
+    app.Click("Share…", ControlType.Button);
+    Rest(3);
+    using (var picture = Desktop.Capture(Desktop.Whole)) picture.Save(Path.Combine(Out, "share.png"));
     app.Click("Done");
+    app.Close();
+});
+
+Part("touch", () =>
+{
+    Desktop.Dark(true);
+    using var app = new Session(exe, Home("main", videos));
+    app.Size(1280, 860);
+    app.Get("Trim video, City at night*");
+    app.Settle();
+    double Top() => app.Get("Watch video, Sunset on the lake*").Current.BoundingRectangle.Top;
+    var top = Top();
+    Desktop.Touch(Desktop.Line(600, 700, 600, 500));
+    Rest(1.2);
+    Check(Top() < top - 100, $"a finger scrolls the library ({top:0} to {Top():0})");
+    Desktop.Touch(Desktop.Line(600, 500, 600, 800));
+    Rest(1.2);
+    var (x, y) = Middle(app.Get("Watch video, Sunset on the lake*"));
+    Desktop.Tap(x, y);
+    Check(app.Has("Pause"), "a tap opens a video");
+    Rest(4);
+    app.Shot("touch-hidden");
+    double Time() => app.Value(app.Get("Position in video"));
+    Desktop.Tap(660, 400);
+    Rest(0.5);
+    app.Shot("touch-controls");
+    var now = Time();
+    Rest(0.6);
+    Check(Time() > now + 0.3, "a tap on the picture brings the controls back, and the video plays on");
+    now = Time();
+    Desktop.Tap(1000, 400);
+    Thread.Sleep(60);
+    Desktop.Tap(1000, 400);
+    Rest(0.6);
+    Check(Time() - now is > 4.5 and < 8, $"a double tap on the right goes 5 seconds on ({Time() - now:0.0} s)");
+    app.Keys(Space);
+    app.Keys(Shift, Right);
+    Rest(0.4);
+    now = Time();
+    Desktop.Touch(Desktop.Line(500, 400, 660, 400));
+    Rest(0.6);
+    Check(Time() - now is > 0.3 and < 1, $"a finger across the picture goes frame by frame ({Time() - now:0.00} s)");
+    app.Letter('i');
+    Rest(1);
+    var start = app.Value(app.Get("Start of the clip"));
+    (x, y) = Middle(app.Get("Start of the clip"));
+    Desktop.Touch(Desktop.Line(x, y, x - 80, y));
+    Rest(0.8);
+    Check(app.Value(app.Get("Start of the clip")) < start - 0.3, "a finger drags the yellow handle");
+    app.Shot("touch-trim");
+    Desktop.Touch(Desktop.Line(600, 400, 450, 400), Desktop.Line(700, 400, 850, 400));
+    app.Settle();
+    app.Shot("touch-pinched");
+    app.Close();
+});
+
+Part("dropped", () =>
+{
+    Desktop.Dark(true);
+    using var app = new Session(exe, Home("dropped", videos));
+    app.Size(1280, 860);
+    app.Get("Trim video, City at night*");
+    app.Settle();
+    string[] some = [Directory.GetFiles(videos, "City*")[0], Directory.GetFiles(videos, "Beach*")[0]];
+    Desktop.DropFiles(some, 660, 460, () => app.Shot("drop-anywhere"));
+    Check(app.Has("Show all 2 clips"), "videos can be dropped anywhere in the window");
+    app.FilmClick("film-clips", "Show all 2 clips");
+    var (x, y) = Middle(app.Get("Clip 2 of 2*"));
+    Desktop.DropFiles([Directory.GetFiles(videos, "Riding*")[0]], x, y - 24, () => app.Shot("drop-between"));
+    Check(app.Has("Clip 2 of 3, Riding over the pass*"), "or between two clips");
+    app.Keys(Esc);
+    app.RightClick("Watch video, Sunset on the lake*");
+    app.Click("Show in File Explorer");
+    Rest(4);
+    using (var picture = Desktop.Capture(Desktop.Whole)) picture.Save(Path.Combine(Out, "explorer.png"));
+    Desktop.Uncover();
+    app.FilmClick("film-open", "Watch video, Sunset on the lake*");
+    app.Get("Pause");
+    app.Keys(Esc);
+    app.Close();
+});
+
+Part("many", () =>
+{
+    Desktop.Dark(false);
+    var folder = Path.Combine(root, "Many videos");
+    Directory.CreateDirectory(folder);
+    var all = Directory.GetFiles(videos, "*.mp4");
+    for (var i = 0; i < 600; i++) Desktop.Link(Path.Combine(folder, $"Holiday {i + 1:000}.mp4"), all[i % all.Length]);
+    var home = Home("many", folder);
+    using (var first = Launch(exe, home))
+    {
+        var changes = Film("start-many", 4);
+        if (changes.Length > 0) Console.WriteLine($"        with 600 videos the window appears after {changes[0]:0} ms, and its last picture {changes[^1] - changes[0]:0} ms later");
+        first.CloseMainWindow();
+        first.WaitForExit(8000);
+    }
+    using var app = new Session(exe, home);
+    app.Size(1280, 860);
+    app.Settle();
+    for (var i = 0; i < 60; i++) { Desktop.Wheel(660, 600, -1); Thread.Sleep(50); }
+    Rest(1);
+    Worked("scrolling through 600 videos", "many", 5);
+    app.Settle();
+    app.Shot("many");
+    Console.WriteLine($"        {app.Memory / 1048576} MB of memory");
     app.Close();
 });
 
@@ -351,7 +496,8 @@ Part("opened", () =>
     System.Drawing.Rectangle place;
     using (var app = new Session(exe, home, first))
     {
-        Check(app.Has("All videos, First snow"), "a video passed to the app opens");
+        Check(app.Titled("First snow – simple_video_editor") && app.Has("Cancel the selection, Cancel"), "a short video passed to the app opens, ready to trim");
+        app.Shot("opened-short");
         app.Size(900, 700, 200, 90);
         var clock = Stopwatch.StartNew();
         using (var other = Launch(exe, home, second)) Check(other.WaitForExit(10000), "a second copy of the app hands over and ends");
@@ -359,10 +505,21 @@ Part("opened", () =>
         place = Desktop.Bounds(app.Window);
         app.Close();
     }
-    using var again = new Session(exe, home);
-    var now = Desktop.Bounds(again.Window);
-    Check(now == place, $"the window comes back where it was ({now} after {place})");
-    again.Close();
+    using (var again = new Session(exe, home))
+    {
+        var now = Desktop.Bounds(again.Window);
+        Check(now == place, $"the window comes back where it was ({now} after {place})");
+        Desktop.Maximize(again.Window);
+        again.Settle();
+        again.Shot("maximised");
+        again.Click("Watch video, Sunset on the lake*");
+        Rest(1);
+        again.Shot("maximised-video");
+        again.Close();
+    }
+    using var last = new Session(exe, home);
+    Check(Desktop.IsZoomed(last.Window), "and fills the screen again if it did");
+    last.Close();
 });
 
 Part("trouble", () =>

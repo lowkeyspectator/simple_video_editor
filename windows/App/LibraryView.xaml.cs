@@ -37,6 +37,9 @@ public sealed partial class LibraryView : UserControl
         }
     }
 
+    /// <summary>The videos are on the screen, or the words that say there are none.</summary>
+    public event Action? Filled;
+
     /// <summary>Only videos whose name has these words. Empty shows everything again.</summary>
     public string Search
     {
@@ -72,6 +75,7 @@ public sealed partial class LibraryView : UserControl
         Scroller.Visibility = Look.When(!editor.Scanning && !none);
         Welcome.Visibility = Look.When(!editor.Scanning && none);
         Greet();
+        if (!editor.Scanning) Filled?.Invoke();
     }
 
     private void Sorted()

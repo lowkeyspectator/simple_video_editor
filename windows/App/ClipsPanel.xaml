@@ -25,7 +25,7 @@
             </StackPanel>
             <ProgressRing x:Name="Copying" Grid.Column="1" Width="18" Height="18" MinWidth="16" MinHeight="16" AutomationProperties.Name="Saving a copy of the footage" IsActive="False" ToolTipService.ToolTip="Saving a copy of the footage. Keep the original video until this finishes." />
             <Button Grid.Column="2" VerticalAlignment="Top" AutomationProperties.Name="Close clips" Click="Leaves" Style="{StaticResource FlatButtonStyle}" ToolTipService.ToolTip="Close (Esc)">
-                <FontIcon FontSize="14" Glyph="&#xE711;" />
+                <FontIcon FontSize="{StaticResource IconSmall}" Glyph="&#xE711;" />
             </Button>
         </Grid>
 
@@ -50,7 +50,7 @@
             <ListView.Footer>
                 <Button Margin="0,4,0,8" HorizontalAlignment="Center" Click="AddsMore" Style="{StaticResource FlatButtonStyle}">
                     <StackPanel Style="{StaticResource IconWordsStyle}">
-                        <FontIcon FontSize="14" Glyph="&#xE710;" />
+                        <FontIcon FontSize="{StaticResource IconSmall}" Glyph="&#xE710;" />
                         <TextBlock Text="Add videos…" />
                     </StackPanel>
                 </Button>
@@ -67,13 +67,13 @@
             </Grid.ColumnDefinitions>
             <Button MinHeight="40" HorizontalAlignment="Stretch" Click="Plays" CornerRadius="6">
                 <StackPanel Style="{StaticResource IconWordsStyle}">
-                    <FontIcon FontSize="12" Glyph="&#xF5B0;" />
+                    <FontIcon FontSize="{StaticResource IconTiny}" Glyph="&#xF5B0;" />
                     <TextBlock FontWeight="SemiBold" Text="Play all" />
                 </StackPanel>
             </Button>
             <Button Grid.Column="1" HorizontalAlignment="Stretch" Click="Exports" Style="{StaticResource ActionButtonStyle}">
                 <StackPanel Style="{StaticResource IconWordsStyle}">
-                    <FontIcon FontSize="16" Glyph="&#xEDE1;" />
+                    <FontIcon FontSize="{StaticResource IconNormal}" Glyph="&#xEDE1;" />
                     <TextBlock Text="Export…" />
                 </StackPanel>
             </Button>

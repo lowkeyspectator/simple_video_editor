@@ -36,15 +36,17 @@ internal static unsafe partial class Desktop
     {
         SetProcessDpiAwarenessContext(-4);
         Mode best = default;
+        var sizes = new SortedSet<(uint, uint)>();
         for (var i = 0; ; i++)
         {
             var mode = new Mode { Size = (ushort)sizeof(Mode) };
             if (!EnumDisplaySettingsW(null, i, &mode)) break;
+            sizes.Add((mode.Width, mode.Height));
             if (mode.Bits == 32 && mode.Width <= 1920 && mode.Height <= 1200 && (long)mode.Width * mode.Height > (long)best.Width * best.Height) best = mode;
         }
         if (best.Width > 0) ChangeDisplaySettingsW(&best, 0);
         Thread.Sleep(1500);
-        return $"{Whole.Width}×{Whole.Height}";
+        return $"{Whole.Width}×{Whole.Height}, out of {string.Join(", ", sizes.Select(s => $"{s.Item1}×{s.Item2}"))}";
     }
 
     public static Bitmap Capture(Rectangle area)
@@ -75,23 +77,31 @@ internal static unsafe partial class Desktop
     [DllImport("user32")] private static extern nint WindowFromPoint(Place point);
     [DllImport("user32")] private static extern nint GetAncestor(nint window, uint which);
     [DllImport("user32")] private static extern bool ShowWindow(nint window, int how);
+    [DllImport("user32")] private static extern bool IsWindowVisible(nint window);
+    [DllImport("user32")] private static extern nint GetTopWindow(nint parent);
+    [DllImport("user32")] private static extern nint GetWindow(nint window, uint which);
 
     /// <summary>
-    /// GitHub's machines are so new that Windows still asks its first questions, over every other window. They are put
-    /// out of sight: not answered, and nothing is ended. Never on another PC, whose windows are somebody's.
+    /// GitHub's machines are so new that Windows still asks its first questions, over every other window, and other
+    /// programs open theirs at any time. They are put out of sight: not answered, and nothing is ended. Never on
+    /// another PC, whose windows are somebody's.
     /// </summary>
     public static void Uncover()
     {
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") return;
-        for (var i = 0; i < 8; i++)
+        for (nint window = GetTopWindow(0), next; window != 0; window = next)
         {
-            var window = GetAncestor(WindowFromPoint(new() { X = Whole.Width / 2, Y = Whole.Height / 2 }), 2);
-            Console.WriteLine($"        in the middle of the screen: {Describe(window)}");
-            if (window == 0 || Kind(window) is "Progman" or "WorkerW") return;
+            next = GetWindow(window, 2);
+            if (!IsWindowVisible(window) || Ours(window) || Mine(window) || Cloaked(window) || Bounds(window) is not { Width: > 100, Height: > 60 } || Kind(window) is "Progman" or "WorkerW" or "Shell_TrayWnd") continue;
+            Console.WriteLine($"        put out of sight: {Describe(window)}");
             ShowWindow(window, 0);
-            Thread.Sleep(700);
+            Thread.Sleep(200);
         }
     }
+
+    private static bool Mine(nint window) { GetWindowThreadProcessId(window, out var id); return id == Environment.ProcessId; }
+    /// <summary>Whether a window is there but can't be seen.</summary>
+    public static bool Cloaked(nint window) { int how; return DwmGetWindowAttribute(window, 14, &how, 4) == 0 && how != 0; }
 
     // MARK: Mouse and keyboard
 
@@ -113,12 +123,19 @@ internal static unsafe partial class Desktop
 
     /// <summary>The program that is being tested. The mouse is only used over its windows, and the keyboard while one of them is in front.</summary>
     public static uint Owner;
+    /// <summary>Its main window.</summary>
+    public static nint Main;
 
     private static void Send(params Input[] inputs) { fixed (Input* p = inputs) SendInput((uint)inputs.Length, p, sizeof(Input)); }
 
     private static void Type(params Input[] keys)
     {
-        if (!Front(3)) throw new($"Another window is in front, so nothing was typed: {Describe(GetForegroundWindow())}");
+        if (!Front(0.5))
+        {
+            Uncover();
+            Activate(Main);
+            if (!Front(1)) throw new($"Another window is in front, so nothing was typed: {Describe(GetForegroundWindow())}");
+        }
         Send(keys);
     }
 
@@ -157,10 +174,15 @@ internal static unsafe partial class Desktop
     public static string Describe(nint window)
     {
         if (window == 0) return "none";
+        GetWindowThreadProcessId(window, out var id);
+        return $"“{Title(window)}” ({Kind(window)}) of {System.Diagnostics.Process.GetProcessById((int)id).ProcessName}, {Bounds(window)}";
+    }
+
+    public static string Title(nint window)
+    {
         var text = stackalloc char[256];
         GetWindowTextW(window, text, 256);
-        GetWindowThreadProcessId(window, out var id);
-        return $"“{new string(text)}” ({Kind(window)}) of {System.Diagnostics.Process.GetProcessById((int)id).ProcessName}, {Bounds(window)}";
+        return new(text);
     }
 
     [DllImport("user32")] private static extern nint GetForegroundWindow();
@@ -174,8 +196,9 @@ internal static unsafe partial class Desktop
     public static void Point(double x, double y) { Send(At(x, y, 0)); Thread.Sleep(30); }
     public static void Press(double x, double y, bool right = false)
     {
-        var below = GetAncestor(WindowFromPoint(new() { X = (int)x, Y = (int)y }), 2);
-        if (!Ours(below)) throw new($"Another window is at {x:0}, {y:0}, so nothing was clicked: {Describe(below)}");
+        nint Below() => GetAncestor(WindowFromPoint(new() { X = (int)x, Y = (int)y }), 2);
+        if (!Ours(Below())) Uncover();
+        if (!Ours(Below())) throw new($"Another window is at {x:0}, {y:0}, so nothing was clicked: {Describe(Below())}");
         Send(At(x, y, right ? 0x8u : 0x2u));
     }
     public static void Release(double x, double y, bool right = false) => Send(At(x, y, right ? 0x10u : 0x4u));

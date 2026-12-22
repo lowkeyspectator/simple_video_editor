@@ -9,24 +9,24 @@
                 <MenuFlyout Opening="PlayMenu" />
             </Button.ContextFlyout>
             <StackPanel Style="{StaticResource IconWordsStyle}">
-                <FontIcon FontSize="14" Glyph="&#xF5B0;" />
+                <FontIcon FontSize="{StaticResource IconSmall}" Glyph="&#xF5B0;" />
                 <TextBlock x:Name="PlayWords" Text="Highlights" />
             </StackPanel>
         </Button>
         <Button x:Name="ShowClips" Click="Browse" Style="{StaticResource FlatButtonStyle}" ToolTipService.ToolTip="View, trim or reorder clips">
             <StackPanel Style="{StaticResource IconWordsStyle}">
-                <FontIcon x:Name="ClipsIcon" FontSize="16" Glyph="&#xE8A9;" />
+                <FontIcon x:Name="ClipsIcon" FontSize="{StaticResource IconNormal}" Glyph="&#xE8B2;" />
                 <TextBlock x:Name="Count" />
             </StackPanel>
         </Button>
         <Button x:Name="FullScreen" AutomationProperties.Name="Full screen" Click="Full" Style="{StaticResource FlatButtonStyle}" ToolTipService.ToolTip="Full screen (F11)" Visibility="Collapsed">
-            <FontIcon x:Name="FullIcon" FontSize="16" Glyph="&#xE740;" />
+            <FontIcon x:Name="FullIcon" FontSize="{StaticResource IconNormal}" Glyph="&#xE740;" />
         </Button>
         <Button x:Name="More" AutomationProperties.Name="More options" Style="{StaticResource FlatButtonStyle}" ToolTipService.ToolTip="More options">
             <Button.Flyout>
                 <MenuFlyout Opening="MoreMenu" Placement="BottomEdgeAlignedRight" />
             </Button.Flyout>
-            <FontIcon FontSize="16" Glyph="&#xE712;" />
+            <FontIcon FontSize="{StaticResource IconNormal}" Glyph="&#xE712;" />
         </Button>
     </StackPanel>
 </UserControl>

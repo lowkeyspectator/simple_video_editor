@@ -1,22 +1,20 @@
 using System.Numerics;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Hosting;
-using Windows.UI.ViewManagement;
 
 namespace SimpleVideoEditor.Views;
 
 /// <summary>Movement that explains what happened, unless the person switched it off in Windows.</summary>
 public static class Motion
 {
-    private static readonly UISettings windows = new();
     private static readonly List<Action> set = [];
 
-    public static bool On => windows.AnimationsEnabled;
+    public static bool On => Look.Desktop.AnimationsEnabled;
 
     static Motion()
     {
         var queue = DispatcherQueue.GetForCurrentThread();
-        windows.AnimationsEnabledChanged += (_, _) => queue.TryEnqueue(() => set.ForEach(s => s()));
+        Look.Desktop.AnimationsEnabledChanged += (_, _) => queue.TryEnqueue(() => set.ForEach(s => s()));
     }
 
     /// <summary>Does something now, and again whenever animations are switched on or off. For parts that stay around.</summary>

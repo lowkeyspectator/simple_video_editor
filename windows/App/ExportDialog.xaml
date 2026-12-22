@@ -54,19 +54,19 @@
             <StackPanel HorizontalAlignment="Center" Orientation="Horizontal" Spacing="8">
                 <Button Click="Plays">
                     <StackPanel Style="{StaticResource IconWordsStyle}">
-                        <FontIcon FontSize="14" Glyph="&#xE768;" />
+                        <FontIcon FontSize="{StaticResource IconSmall}" Glyph="&#xE768;" />
                         <TextBlock Text="Play" />
                     </StackPanel>
                 </Button>
                 <Button Click="Shares">
                     <StackPanel Style="{StaticResource IconWordsStyle}">
-                        <FontIcon FontSize="14" Glyph="&#xE72D;" />
+                        <FontIcon FontSize="{StaticResource IconSmall}" Glyph="&#xE72D;" />
                         <TextBlock Text="Share…" />
                     </StackPanel>
                 </Button>
                 <Button Click="Finds">
                     <StackPanel Style="{StaticResource IconWordsStyle}">
-                        <FontIcon FontSize="14" Glyph="&#xE838;" />
+                        <FontIcon FontSize="{StaticResource IconSmall}" Glyph="&#xE838;" />
                         <TextBlock Text="Show in File Explorer" />
                     </StackPanel>
                 </Button>

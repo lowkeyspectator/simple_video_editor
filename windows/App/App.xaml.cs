@@ -53,9 +53,10 @@ public sealed partial class App : Application
         Engine = new();
         Player = new(Engine);
         Editor = new(new Store(Home), Settings, Engine, Player);
+        GrowIcons();
         Window = new();
         Editor.Start();
-        Window.Activate();
+        Window.Appear();
 
         Open(Environment.GetCommandLineArgs());
         AppInstance.GetCurrent().Activated += (_, e) =>
@@ -63,6 +64,13 @@ public sealed partial class App : Application
             if (e.Data is ILaunchActivatedEventArgs launch)
                 Window.DispatcherQueue.TryEnqueue(() => Open(Words().Matches(launch.Arguments).Select(m => m.Value.Trim('"'))));
         };
+    }
+
+    /// <summary>Icons grow with the text size that is chosen in Windows, but half as much, so the words keep their room.</summary>
+    private void GrowIcons()
+    {
+        var by = 1 + (Look.TextScale - 1) / 2;
+        if (by > 1) foreach (var name in (string[])["IconTiny", "IconSmall", "IconNormal", "IconLarge"]) Resources[name] = (double)Resources[name] * by;
     }
 
     [GeneratedRegex("\"[^\"]*\"|[^\\s\"]+")] private static partial Regex Words();

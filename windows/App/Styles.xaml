@@ -21,11 +21,14 @@
             <StaticResource x:Key="FlatHoverBrush" ResourceKey="SubtleFillColorSecondaryBrush" />
             <StaticResource x:Key="FlatPressedBrush" ResourceKey="SubtleFillColorTertiaryBrush" />
             <StaticResource x:Key="FlatHoverTextBrush" ResourceKey="TextFillColorPrimaryBrush" />
+            <StaticResource x:Key="TileHoverBrush" ResourceKey="SubtleFillColorSecondaryBrush" />
+            <SolidColorBrush x:Key="TileHoverEdgeBrush" Color="#00000000" />
             <SolidColorBrush x:Key="RailTrackBrush" Color="#4DFFFFFF" />
             <SolidColorBrush x:Key="RailFillBrush" Color="#FFFFFF" />
             <SolidColorBrush x:Key="RailUsedBrush" Color="#4CD07D" />
             <SolidColorBrush x:Key="RailShadeBrush" Color="#A6000000" />
             <SolidColorBrush x:Key="CaptionBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="CaptionPlateBrush" Color="#00000000" />
             <LinearGradientBrush x:Key="CaptionShadeBrush" StartPoint="0,0" EndPoint="0,1">
                 <GradientStop Offset="0.25" Color="#00000000" />
                 <GradientStop Offset="0.62" Color="#4D000000" />
@@ -50,32 +53,51 @@
             <StaticResource x:Key="FlatHoverBrush" ResourceKey="SubtleFillColorSecondaryBrush" />
             <StaticResource x:Key="FlatPressedBrush" ResourceKey="SubtleFillColorTertiaryBrush" />
             <StaticResource x:Key="FlatHoverTextBrush" ResourceKey="TextFillColorPrimaryBrush" />
+            <StaticResource x:Key="TileHoverBrush" ResourceKey="SubtleFillColorSecondaryBrush" />
+            <SolidColorBrush x:Key="TileHoverEdgeBrush" Color="#00000000" />
             <SolidColorBrush x:Key="RailTrackBrush" Color="#4DFFFFFF" />
             <SolidColorBrush x:Key="RailFillBrush" Color="#FFFFFF" />
             <SolidColorBrush x:Key="RailUsedBrush" Color="#4CD07D" />
             <SolidColorBrush x:Key="RailShadeBrush" Color="#A6000000" />
             <SolidColorBrush x:Key="CaptionBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="CaptionPlateBrush" Color="#00000000" />
             <LinearGradientBrush x:Key="CaptionShadeBrush" StartPoint="0,0" EndPoint="0,1">
                 <GradientStop Offset="0.25" Color="#00000000" />
                 <GradientStop Offset="0.62" Color="#4D000000" />
                 <GradientStop Offset="1" Color="#D9000000" />
             </LinearGradientBrush>
         </ResourceDictionary>
-        <!-- The person's own few colours, without see-through surfaces or pictures behind text. -->
+        <!-- The person's own few colours, always in the pairs that belong together, without see-through surfaces or
+             pictures behind text. XAML's own way of doing this, black boxes behind all words, is off in App.xaml. -->
         <ResourceDictionary x:Key="HighContrast">
             <SolidColorBrush x:Key="ActionBrush" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="ActionTextBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="AccentButtonBackground" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="AccentButtonForeground" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="FloatingBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="FloatingEdgeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
             <SolidColorBrush x:Key="FlatHoverBrush" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="FlatPressedBrush" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="FlatHoverTextBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="TileHoverBrush" Color="#00000000" />
+            <SolidColorBrush x:Key="TileHoverEdgeBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+            <!-- The words of a clip have colours of their own, which don't change when the pointer is on it. -->
+            <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="RailTrackBrush" Color="{ThemeResource SystemColorGrayTextColor}" />
             <SolidColorBrush x:Key="RailFillBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
             <SolidColorBrush x:Key="RailUsedBrush" Color="{ThemeResource SystemColorHotlightColor}" />
             <SolidColorBrush x:Key="RailShadeBrush" Color="#CC000000" />
             <SolidColorBrush x:Key="CaptionBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
-            <SolidColorBrush x:Key="CaptionShadeBrush" Color="{ThemeResource SystemColorWindowColor}" Opacity="0.85" />
+            <SolidColorBrush x:Key="CaptionPlateBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="CaptionShadeBrush" Color="#00000000" />
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
 
@@ -88,6 +110,14 @@
     <Color x:Key="SystemAccentColorDark1">#8A6800</Color>
     <Color x:Key="SystemAccentColorDark2">#705400</Color>
     <Color x:Key="SystemAccentColorDark3">#574100</Color>
+
+    <!-- How big icons are. App.xaml.cs makes them bigger for people who use bigger text. -->
+    <x:Double x:Key="IconTiny">12</x:Double>
+    <x:Double x:Key="IconSmall">14</x:Double>
+    <x:Double x:Key="IconNormal">16</x:Double>
+    <x:Double x:Key="IconLarge">22</x:Double>
+    <!-- A sound wave, 16 by 16. Windows' own icon for it looks like settings. -->
+    <x:String x:Key="SoundShape">M0.8,6.7 A0.7,0.7 0 0 1 2.2,6.7 V9.3 A0.7,0.7 0 0 1 0.8,9.3 Z M4.05,3.7 A0.7,0.7 0 0 1 5.45,3.7 V12.3 A0.7,0.7 0 0 1 4.05,12.3 Z M7.3,1.7 A0.7,0.7 0 0 1 8.7,1.7 V14.3 A0.7,0.7 0 0 1 7.3,14.3 Z M10.55,4.7 A0.7,0.7 0 0 1 11.95,4.7 V11.3 A0.7,0.7 0 0 1 10.55,11.3 Z M13.8,6.7 A0.7,0.7 0 0 1 15.2,6.7 V9.3 A0.7,0.7 0 0 1 13.8,9.3 Z</x:String>
 
     <!-- A dark surface that floats over the picture. Its shadow also needs a Translation, which a style can't set. -->
     <Style x:Key="FloatingStyle" TargetType="Grid">
@@ -238,7 +268,7 @@
                                 <VisualState x:Name="Indeterminate" />
                             </VisualStateGroup>
                         </VisualStateManager.VisualStateGroups>
-                        <Border x:Name="Over" Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="7" Opacity="0" />
+                        <Border x:Name="Over" Background="{ThemeResource TileHoverBrush}" BorderBrush="{ThemeResource TileHoverEdgeBrush}" BorderThickness="2" CornerRadius="7" Opacity="0" />
                         <ContentPresenter
                             x:Name="Words"
                             Padding="{TemplateBinding Padding}"

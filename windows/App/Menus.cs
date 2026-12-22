@@ -95,5 +95,9 @@ public static class Menus
         Line();
         items.Add(Item(App.Window.Full ? "Leave full screen" : "Full screen", App.Window.Full ? "\uE73F" : "\uE740", App.Window.ToggleFull, "F11"));
         items.Add(Item("Keyboard shortcuts", "\uE765", () => _ = shell.ShowShortcutsAsync(), "F1"));
+        items.Add(Item("Privacy policy", "\uE72E", () => _ = Windows.System.Launcher.LaunchUriAsync(new("https://github.com/lowkeyspectator/simple_video_editor/blob/main/PRIVACY.md"))));
+        // Comes with the finished app, for the parts that are not our own.
+        var licenses = Path.Combine(AppContext.BaseDirectory, "Licenses.txt");
+        if (editor.Showing.Screen == Screen.Library && File.Exists(licenses)) items.Add(Item("Licenses", "\uE8A5", () => Native.OpenFile(licenses)));
     }
 }

@@ -28,11 +28,19 @@ public sealed partial class MainView : UserControl
         // Also when a button under the pointer handles the press itself.
         Root.AddHandler(PointerPressedEvent, new PointerEventHandler(Pressed), handledEventsToo: true);
         editor.PropertyChanged += Changed;
+        Library.Filled += () => filled.TrySetResult();
+        Look.Desktop.TextScaleFactorChanged += (_, _) => DispatcherQueue.TryEnqueue(Fit);
         SizeChanged += (_, _) => Fit();
         LibraryCommands.SizeChanged += (_, _) => Fit();
         AppName.SizeChanged += (_, _) => Fit();
         Loaded += (_, _) => { Fit(); Focus(FocusState.Programmatic); };
     }
+
+    private readonly TaskCompletionSource filled = new();
+    /// <summary>Done once there is something to see.</summary>
+    public Task Filled => filled.Task;
+
+    public void TitleBarMoved(Windows.Foundation.Point point) => cinema?.Moved(point);
 
     /// <summary>The parts of the title bar that can be clicked.</summary>
     public FrameworkElement[] InTitleBar => cinema is { Active: true } ? cinema.InTitleBar : [SearchBox, LibraryCommands];
@@ -64,25 +72,43 @@ public sealed partial class MainView : UserControl
         Browsing = false;
         var watching = editor.Showing.Screen != Screen.Library;
         window.Title = editor.Showing is { Screen: Screen.Video, File: { } file } ? $"{new ClipName(file).Title} – simple_video_editor" : "simple_video_editor";
-        if (watching && cinema is null) Stage.Children.Add(cinema = new());
         if (watching == (Stage.Visibility == Visibility.Visible)) return;
+        var player = Cinema();
         Stage.Visibility = Look.When(watching);
-        cinema!.Active = watching;
+        player.Active = watching;
         Library.Visibility = Bar.Visibility = Look.Unless(watching);
-        if (watching) cinema.Focus(FocusState.Programmatic);
+        if (watching)
+        {
+            player.Focus(FocusState.Programmatic);
+            filled.TrySetResult();
+        }
         else
         {
             window.DressButtons(overVideo: false, faded: false);
             if (window.Full) window.ToggleFull();
-            Focus(FocusState.Programmatic);
+            // Back to the video that was open, so the next one is one key away.
+            if (opened is not { Video: not null } card || !card.Focus(FocusState.Programmatic)) Focus(FocusState.Programmatic);
         }
+    }
+
+    private VideoCard? opened;
+
+    /// <summary>Only made when the first video opens, which lets the window appear sooner.</summary>
+    private CinemaView Cinema()
+    {
+        if (cinema is null)
+        {
+            Stage.Children.Add(cinema = new());
+            FullChanged(window.Full);
+        }
+        return cinema;
     }
 
     /// <summary>The picture that was clicked grows into the video, so it is clear where it went.</summary>
     public void FlyFrom(VideoCard card)
     {
-        if (cinema is null) Stage.Children.Add(cinema = new());
-        cinema.Cover(card.Picture.Source);
+        opened = card;
+        Cinema().Cover(card.Picture.Source);
         if (Motion.On && card.Picture.Source is not null) ConnectedAnimationService.GetForCurrentView().PrepareToAnimate("video", card.Picture);
     }
 
@@ -98,7 +124,7 @@ public sealed partial class MainView : UserControl
             if (Browsing == value) return;
             Clips.RequestedTheme = editor.Showing.Screen == Screen.Library ? ElementTheme.Default : ElementTheme.Dark;
             Clips.Visibility = Beside.Visibility = Look.When(value);
-            if (value) Clips.Arrive(); else ((Control?)cinema ?? this).Focus(FocusState.Programmatic);
+            if (value) Clips.Arrive(); else (cinema is { Active: true } ? cinema : (Control)this).Focus(FocusState.Programmatic);
             cinema?.Update();
         }
     }
@@ -158,9 +184,11 @@ public sealed partial class MainView : UserControl
     {
         var width = ActualWidth;
         var right = window.ButtonsWidth;
+        // Bigger text needs a wider window for the same words.
+        var roomy = width / Look.TextScale;
         LibraryCommands.Margin = new(0, 0, right + 8, 0);
-        LibraryCommands.Brief = width < 720;
-        AppName.Visibility = Look.When(width > 860);
+        LibraryCommands.Brief = roomy < 720;
+        AppName.Visibility = Look.When(roomy > 860);
         // In the middle of the window, or as near to it as the buttons leave room.
         double from = AppName.ActualWidth + 60, to = width - right - LibraryCommands.ActualWidth - 20;
         SearchBox.Width = Math.Clamp(to - from, 120, 360);

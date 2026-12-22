@@ -18,10 +18,10 @@
             <TextBlock x:Name="Whole" Grid.Column="2" AutomationProperties.AccessibilityView="Raw" FontSize="13" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" />
             <StackPanel x:Name="Zooms" Grid.Column="3" Orientation="Horizontal" Visibility="Collapsed">
                 <Button x:Name="Out" MinWidth="30" MinHeight="30" Padding="0" AutomationProperties.Name="Zoom out" Click="Wider" Style="{StaticResource FlatButtonStyle}" ToolTipService.ToolTip="Show more of the video in the strip (−)">
-                    <FontIcon FontSize="14" Glyph="&#xE71F;" />
+                    <FontIcon FontSize="{StaticResource IconSmall}" Glyph="&#xE71F;" />
                 </Button>
                 <Button x:Name="In" MinWidth="30" MinHeight="30" Padding="0" AutomationProperties.Name="Zoom in" Click="Closer" Style="{StaticResource FlatButtonStyle}" ToolTipService.ToolTip="Look closer (+)">
-                    <FontIcon FontSize="14" Glyph="&#xE8A3;" />
+                    <FontIcon FontSize="{StaticResource IconSmall}" Glyph="&#xE8A3;" />
                 </Button>
             </StackPanel>
         </Grid>

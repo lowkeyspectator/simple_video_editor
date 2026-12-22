@@ -31,7 +31,8 @@
                 </Rectangle.Fill>
             </Rectangle>
 
-            <Grid x:Name="Top" Height="56" Padding="12,8,12,0" VerticalAlignment="Top" ColumnSpacing="12">
+            <!-- As tall as the title bar, so these buttons are on one line with the window's own. -->
+            <Grid x:Name="Top" Height="48" Padding="8,0" VerticalAlignment="Top" ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
@@ -46,7 +47,7 @@
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <FontIcon x:Name="BackIcon" FontSize="14" Glyph="&#xE72B;" />
+                            <FontIcon x:Name="BackIcon" FontSize="{StaticResource IconSmall}" Glyph="&#xE72B;" />
                             <TextBlock x:Name="BackWords" Grid.Column="1" TextTrimming="CharacterEllipsis" />
                         </Grid>
                     </Button>
@@ -64,7 +65,7 @@
                                 <TextBlock x:Name="EndWords" Text="End here" />
                             </Button>
                             <Button x:Name="UndoTrim" AutomationProperties.Name="Undo" Click="Undoes" Style="{StaticResource FlatButtonStyle}" ToolTipService.ToolTip="Undo (Ctrl+Z)">
-                                <FontIcon FontSize="16" Glyph="&#xE7A7;" />
+                                <FontIcon FontSize="{StaticResource IconNormal}" Glyph="&#xE7A7;" />
                             </Button>
                         </StackPanel>
                         <views:Commands x:Name="Collection" />
@@ -77,7 +78,7 @@
                     <ThemeShadow />
                 </Grid.Shadow>
                 <RepeatButton x:Name="StepBack" Width="48" Height="48" Click="Earlier" Delay="400" Interval="90" Style="{StaticResource FlatRepeatButtonStyle}">
-                    <FontIcon FontSize="18" Glyph="&#xE76B;" />
+                    <FontIcon FontSize="{StaticResource IconNormal}" Glyph="&#xE76B;" />
                 </RepeatButton>
             </Grid>
             <Grid x:Name="Forwards" Margin="16,0" HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="24" Style="{StaticResource FloatingStyle}" Translation="0,0,32" PointerEntered="Holds" PointerExited="LetsGo">
@@ -85,7 +86,7 @@
                     <ThemeShadow />
                 </Grid.Shadow>
                 <RepeatButton x:Name="StepForward" Width="48" Height="48" Click="Later" Delay="400" Interval="90" Style="{StaticResource FlatRepeatButtonStyle}">
-                    <FontIcon FontSize="18" Glyph="&#xE76C;" />
+                    <FontIcon FontSize="{StaticResource IconNormal}" Glyph="&#xE76C;" />
                 </RepeatButton>
             </Grid>
 

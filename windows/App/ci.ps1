@@ -13,7 +13,7 @@ function Step($what, $do) {
 }
 
 Step 'Build the tour' { dotnet build windows/App/Tour -c Release --nologo -v quiet -clp:'NoSummary;ErrorsOnly' }
-Step 'Build the app' { dotnet build windows/App -c Release -r win-$arch --nologo -v quiet -clp:'NoSummary;ErrorsOnly' -p:PublishAot=false -p:Standin=true }
+Step 'Build the app' { dotnet build windows/App -c Release -r win-$arch --nologo -v quiet -clp:'NoSummary;ErrorsOnly' -p:PublishAot=false -p:Standin=true -p:Drive=true }
 if ($failed) { exit 1 }
 
 $exe = Get-ChildItem windows\artifacts\bin\App -Recurse -Filter simple_video_editor.exe | Select-Object -First 1

@@ -99,7 +99,7 @@ public sealed partial class ExportDialog : ContentDialog
                 Children =
                 {
                     new TextBlock { Text = ExportChoice.Name(height), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
-                    new TextBlock { Text = ExportChoice.Detail(height), FontSize = 12, Opacity = 0.8, TextWrapping = TextWrapping.Wrap },
+                    new TextBlock { Text = ExportChoice.Detail(height), FontSize = 12, Opacity = Look.HighContrast ? 1 : 0.8, TextWrapping = TextWrapping.Wrap },
                 },
             }));
             AutomationProperties.SetName(Sizes.Children[^1], $"{ExportChoice.Name(height)}, {ExportChoice.Detail(height)}");

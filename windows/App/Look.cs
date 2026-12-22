@@ -31,9 +31,10 @@ public static class Look
         return string.Join("  ·  ", parts);
     }
 
-    private static readonly UISettings windows = new();
-    /// <summary>How much bigger than usual the person has set text in Windows.</summary>
-    public static double TextScale => windows.TextScaleFactor;
+    /// <summary>What the person has chosen in Windows.</summary>
+    public static readonly UISettings Desktop = new();
+    /// <summary>How much bigger than usual text is.</summary>
+    public static double TextScale => Desktop.TextScaleFactor;
 
     private static readonly AccessibilitySettings access = new();
     public static bool HighContrast => access.HighContrast;

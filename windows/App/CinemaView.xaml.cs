@@ -159,6 +159,7 @@ public sealed partial class CinemaView : UserControl
 #endif
 
     public void Reveal() => chrome.Reveal();
+    public void Moved(Windows.Foundation.Point point) => chrome.Moved(point);
     public void KeyboardUsed() => chrome.Keyboard = true;
 
     // MARK: Size
@@ -170,12 +171,14 @@ public sealed partial class CinemaView : UserControl
         // Bigger text needs a wider window for the same buttons.
         width /= Look.TextScale;
         compact = width < 640;
-        Top.Padding = new(12, 8, right + 8, 0);
+        var full = App.Window.Full;
+        Top.Height = full ? 72 : 48;
+        Top.Padding = full ? new(16, 0, 16, 0) : new(8, 0, right + 8, 0);
         StartWords.Text = compact ? "Start" : "Start here";
         EndWords.Text = compact ? "End" : "End here";
         Collection.Brief = width < 900;
         Dock.Margin = compact ? new(12, 0, 12, 12) : new(24, 0, 24, 24);
-        Dock.Fit(narrow: width < 1000, compact);
+        Dock.Fit(width);
         Update();
     }
 

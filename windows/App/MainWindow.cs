@@ -16,6 +16,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         Handle = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        Native.Cloak(Handle, true);
         edge = InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
         Title = "simple_video_editor";
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "icon.ico"));
@@ -29,6 +30,8 @@ public sealed partial class MainWindow : Window
 
         Place();
         View.LayoutUpdated += KeepButtonsClickable;
+        // Movement along the title bar doesn't reach the view by itself.
+        edge.PointerMoved += (_, e) => View.TitleBarMoved(e.Point);
         View.ActualThemeChanged += (_, _) => ColourButtons();
         AppWindow.Changed += (_, e) => Moved(e);
         AppWindow.Closing += async (_, e) =>
@@ -41,6 +44,20 @@ public sealed partial class MainWindow : Window
             if (await View.MayCloseAsync()) { Leave(); Close(); }
             asking = false;
         };
+#if DRIVE
+        // Once a second: how often the layout was worked out, how many frames were drawn, and how long the slowest took.
+        var (layouts, frames, slowest) = (0, 0, 0.0);
+        View.LayoutUpdated += (_, _) => layouts++;
+        CompositionTarget.Rendered += (_, e) => { frames++; slowest = Math.Max(slowest, e.FrameDuration.TotalMilliseconds); };
+        var each = DispatcherQueue.CreateTimer();
+        each.Interval = TimeSpan.FromSeconds(1);
+        each.Tick += (_, _) =>
+        {
+            File.AppendAllText(Path.Combine(App.Home, "work.txt"), $"{layouts}/{frames}/{slowest:0} ");
+            (layouts, frames, slowest) = (0, 0, 0);
+        };
+        each.Start();
+#endif
         Closed += (_, _) =>
         {
             App.Editor.Dispose();
@@ -50,6 +67,24 @@ public sealed partial class MainWindow : Window
     }
 
     private bool asking;
+
+    /// <summary>
+    /// Opens the window, but lets it be seen only with everything in it. Otherwise it is an empty white sheet first,
+    /// even for people who like it dark. A slow disk can't hold it back for long.
+    /// </summary>
+    public async void Appear()
+    {
+        Activate();
+        await Task.WhenAny(View.Filled, Task.Delay(500));
+        var painted = new TaskCompletionSource();
+        var frames = 2;
+        CompositionTarget.Rendered += Count;
+        await Task.WhenAny(painted.Task, Task.Delay(120));
+        CompositionTarget.Rendered -= Count;
+        Native.Cloak(Handle, false);
+
+        void Count(object? sender, RenderedEventArgs e) { if (--frames == 0) painted.TrySetResult(); }
+    }
 
     /// <summary>The layout still changes while the window closes, but its title bar is gone by then.</summary>
     private void Leave() => View.LayoutUpdated -= KeepButtonsClickable;
@@ -106,8 +141,17 @@ public sealed partial class MainWindow : Window
 
     // MARK: The title bar
 
-    /// <summary>Room for the minimise, maximise and close buttons.</summary>
-    public double ButtonsWidth => Full ? 0 : AppWindow.TitleBar.RightInset / Scale;
+    private double buttons = 138;
+
+    /// <summary>Room for the minimise, maximise and close buttons, also while they are hidden, so nothing moves when they come back.</summary>
+    public double ButtonsWidth
+    {
+        get
+        {
+            if (AppWindow.TitleBar.RightInset is > 0 and var inset) buttons = inset / Scale;
+            return Full ? 0 : buttons;
+        }
+    }
 
     private RectInt32[] holes = [];
 
@@ -136,8 +180,12 @@ public sealed partial class MainWindow : Window
     /// <summary>White buttons on a video, and none while it plays undisturbed.</summary>
     public void DressButtons(bool overVideo, bool faded)
     {
-        if ((overVideo, faded) == (this.overVideo, this.faded)) return;
-        (this.overVideo, this.faded) = (overVideo, faded);
+        // Windows ignores see-through colours for these buttons. The documentation leaves out that there is a third height,
+        // for no buttons at all.
+        if (faded != this.faded) AppWindow.TitleBar.PreferredHeightOption = faded ? (TitleBarHeightOption)2 : TitleBarHeightOption.Tall;
+        this.faded = faded;
+        if (overVideo == this.overVideo) return;
+        this.overVideo = overVideo;
         ColourButtons();
     }
 
@@ -145,12 +193,12 @@ public sealed partial class MainWindow : Window
     {
         var bar = AppWindow.TitleBar;
         bar.PreferredTheme = overVideo ? TitleBarTheme.Dark : TitleBarTheme.UseDefaultAppMode;
-        if (Look.HighContrast && !faded) { bar.ButtonForegroundColor = bar.ButtonInactiveForegroundColor = null; return; }
+        if (Look.HighContrast) { bar.ButtonForegroundColor = bar.ButtonInactiveForegroundColor = null; return; }
         var dark = overVideo || View.ActualTheme == ElementTheme.Dark;
         byte tone = dark ? (byte)255 : (byte)0;
         bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Windows.UI.Color.FromArgb(0, 0, 0, 0);
-        bar.ButtonForegroundColor = Windows.UI.Color.FromArgb(faded ? (byte)0 : (byte)255, tone, tone, tone);
-        bar.ButtonInactiveForegroundColor = Windows.UI.Color.FromArgb(faded ? (byte)0 : (byte)140, tone, tone, tone);
+        bar.ButtonForegroundColor = Windows.UI.Color.FromArgb(255, tone, tone, tone);
+        bar.ButtonInactiveForegroundColor = Windows.UI.Color.FromArgb(140, tone, tone, tone);
         bar.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(24, tone, tone, tone);
         bar.ButtonHoverForegroundColor = Windows.UI.Color.FromArgb(255, tone, tone, tone);
         bar.ButtonPressedBackgroundColor = Windows.UI.Color.FromArgb(16, tone, tone, tone);

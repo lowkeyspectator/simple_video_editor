@@ -40,7 +40,7 @@ public sealed partial class ClipRow : UserControl
 
         Mark.Glyph = active ? "\uE767" : "\uE76F";
         Mark.Visibility = Look.When(!missing && (active || near));
-        Mark.Opacity = active ? 1 : 0.6;
+        Mark.Opacity = active || Look.HighContrast ? 1 : 0.6;
         Face.Style = (Style)Resources[active ? "Playing" : "Resting"];
         foreach (var words in (TextBlock[])[Heading, Details]) words.Style = (Style)Resources[(words == Heading ? "Heading" : "Details") + (active ? "Playing" : "Resting")];
         Mark.Style = (Style)Resources[active ? "MarkPlaying" : "MarkResting"];

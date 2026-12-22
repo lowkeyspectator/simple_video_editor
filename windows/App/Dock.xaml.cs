@@ -12,6 +12,8 @@ public sealed partial class Dock : UserControl
     {
         InitializeComponent();
         Motion.Appear(Peek, seconds: 0.12);
+        // There the colour changes with the button's.
+        if (Look.HighContrast) Length.ClearValue(TextBlock.ForegroundProperty);
         Line.Hovering += Show;
         editor.PropertyChanged += Changed;
         editor.Dragged += Measure;
@@ -69,7 +71,10 @@ public sealed partial class Dock : UserControl
         if (seconds == counted) return;
         counted = seconds;
         Add.IsEnabled = seconds > 0;
-        AddWords.Text = seconds == 1 ? "Add last second" : $"Add last {(seconds == 0 ? editor.Quick : seconds)} seconds";
+        var last = seconds == 0 ? Clock.Number(editor.Quick) : seconds.ToString();
+        var words = last == "1" ? "Add last second" : $"Add last {last} seconds";
+        AddWords.Text = tight ? $"Last {last} s" : words;
+        AutomationProperties.SetName(Add, words);
     }
 
     private void Measure()
@@ -84,19 +89,21 @@ public sealed partial class Dock : UserControl
 
     // MARK: Size
 
-    private bool brief;
+    private bool brief, tight;
 
-    /// <summary>With little room, the line moves above the buttons. With even less, some buttons lose their words.</summary>
-    public void Fit(bool narrow, bool compact)
+    /// <summary>With little room, the line moves above the buttons. With even less, some buttons get by with fewer words.</summary>
+    public void Fit(double width)
     {
+        bool narrow = width < 1000, compact = width < 640, tiny = width < 480;
         Grid.SetRow(Line, narrow ? 0 : 1);
         Grid.SetColumn(Line, narrow ? 0 : 1);
         Grid.SetColumnSpan(Line, narrow ? 3 : 1);
         Panel.RowSpacing = narrow ? 6 : 0;
         Panel.Padding = narrow ? new(14, 10, 12, 10) : new(12);
         Line.Samples = compact ? 7 : 10;
-        if (brief == compact) return;
-        brief = compact;
+        if ((brief, tight) == (compact, tiny)) return;
+        (brief, tight) = (compact, tiny);
+        StartWords.Text = tight ? "Start" : "Start here";
         Update();
     }
 

@@ -4,7 +4,7 @@ using System.Drawing.Imaging;
 namespace SimpleVideoEditor.Tour;
 
 /// <summary>One run of the app, used through what is on the screen.</summary>
-internal sealed class Session : IDisposable
+internal sealed partial class Session : IDisposable
 {
     public static string Out = ".";
     public static int Failures;
@@ -30,7 +30,8 @@ internal sealed class Session : IDisposable
     {
         var clock = Stopwatch.StartNew();
         process = Launch(exe, home, arguments);
-        while (Window == 0 && clock.Elapsed.TotalSeconds < 40 && !process.HasExited)
+        // The app only shows its window once there is something in it.
+        while ((Window == 0 || Desktop.Cloaked(Window)) && clock.Elapsed.TotalSeconds < 40 && !process.HasExited)
         {
             Thread.Sleep(5);
             process.Refresh();
@@ -38,15 +39,17 @@ internal sealed class Session : IDisposable
         }
         Started = clock.Elapsed.TotalSeconds;
         if (Window == 0) throw new($"The app didn't open a window{(process.HasExited ? $", it ended with {process.ExitCode:X}" : "")}.");
-        Desktop.Owner = (uint)process.Id;
+        (Desktop.Owner, Desktop.Main) = ((uint)process.Id, Window);
         Desktop.Activate(Window);
         if (!Desktop.Front(0)) Check(false, "the app's window comes to the front");
     }
 
-    /// <summary>Watches the middle of the screen for some seconds, and keeps a picture whenever it has changed.</summary>
-    public static void Film(string name, double seconds)
+    /// <summary>Watches the middle of the screen for some seconds, and keeps a picture whenever it has changed. Returns when that was.</summary>
+    public static double[] Film(string name, double seconds) =>
+        Film(name, seconds, System.Drawing.Rectangle.Inflate(Desktop.Whole, -Desktop.Whole.Width / 7, -Desktop.Whole.Height / 20));
+
+    private static double[] Film(string name, double seconds, System.Drawing.Rectangle area)
     {
-        var area = System.Drawing.Rectangle.Inflate(Desktop.Whole, -Desktop.Whole.Width / 7, -Desktop.Whole.Height / 20);
         var clock = Stopwatch.StartNew();
         System.Drawing.Bitmap? before = null;
         var taken = new List<(double At, System.Drawing.Bitmap Picture)>();
@@ -58,12 +61,30 @@ internal sealed class Session : IDisposable
             taken.Add((at, before = now));
         }
         Console.WriteLine($"        {name}: the screen changed after {string.Join(", ", taken.Skip(1).Select(t => $"{t.At:0}"))} ms");
-        foreach (var (at, picture) in taken.Skip(1).Take(14))
+        foreach (var (at, picture) in taken.Skip(1).Take(20))
         {
-            using var small = new System.Drawing.Bitmap(picture, picture.Width / 2, picture.Height / 2);
+            using var small = new System.Drawing.Bitmap(picture, picture.Width * 2 / 5, picture.Height * 2 / 5);
             small.Save(Path.Combine(Out, $"{name}-{at:0000}.png"), ImageFormat.Png);
         }
         foreach (var (_, picture) in taken) picture.Dispose();
+        return [.. taken.Skip(1).Select(t => t.At)];
+    }
+
+    /// <summary>Waits until nothing in the window changes any more, such as pictures that are still being read.</summary>
+    public void Settle(double calm = 0.7, double most = 12)
+    {
+        var clock = Stopwatch.StartNew();
+        var changed = 0.0;
+        var before = Desktop.Capture(Desktop.Bounds(Window));
+        while (clock.Elapsed.TotalSeconds - changed < calm && clock.Elapsed.TotalSeconds < most)
+        {
+            Thread.Sleep(50);
+            var now = Desktop.Capture(Desktop.Bounds(Window));
+            if (now.Size != before.Size || Desktop.Differ(before, now)) changed = clock.Elapsed.TotalSeconds;
+            before.Dispose();
+            before = now;
+        }
+        before.Dispose();
     }
 
     // MARK: Finding things
@@ -101,6 +122,7 @@ internal sealed class Session : IDisposable
         .Where(e => !e.Current.IsOffscreen && e.Current.Name.Length > 0).Select(e => $"{e.Current.LocalizedControlType} “{e.Current.Name}”").Distinct();
 
     public bool Has(string name, double seconds = 8) => Find(name, null, seconds) is not null;
+
     public bool Gone(string name, double seconds = 6)
     {
         var clock = Stopwatch.StartNew();
@@ -130,6 +152,7 @@ internal sealed class Session : IDisposable
     /// <summary>A picture of the window as it really is on the screen.</summary>
     public void Shot(string name)
     {
+        Desktop.Uncover();
         using var picture = Desktop.Capture(Desktop.Bounds(Window));
         picture.Save(Path.Combine(Out, $"{name}.png"), ImageFormat.Png);
     }

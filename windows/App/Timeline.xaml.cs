@@ -17,7 +17,6 @@ public sealed partial class Timeline : UserControl
         Place.Children.Add(line);
         Strip.Children.Add(handles);
         AutomationProperties.SetName(handles, "Trim strip");
-        Pictures.Margin = new(Rail.Grip, 0, Rail.Grip, 0);
         Motion.Appear(Strip, y: 14);
         handles.OutOfView += time => { focus = time; Arrange(); };
         line.Hovering += time => Hovering?.Invoke(time);

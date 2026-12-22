@@ -41,7 +41,7 @@
             <TextBlock x:Name="Heading" />
             <TextBlock x:Name="Details" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular" />
         </StackPanel>
-        <FontIcon x:Name="Mark" Grid.Column="2" Margin="0,0,6,0" FontSize="16" />
+        <FontIcon x:Name="Mark" Grid.Column="2" Margin="0,0,6,0" FontSize="{StaticResource IconNormal}" />
         <Button x:Name="Search" Grid.Column="2" VerticalAlignment="Center" Click="Finds" Content="Find…" ToolTipService.ToolTip="Show where this video is now" Visibility="Collapsed" />
     </Grid>
 </UserControl>

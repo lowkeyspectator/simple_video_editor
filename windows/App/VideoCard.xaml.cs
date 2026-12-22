@@ -24,6 +24,7 @@ public sealed partial class VideoCard : Button
         Heading.Style = (Style)Application.Current.Resources[hero ? "TitleLargeTextBlockStyle" : "BodyStrongTextBlockStyle"];
         Details.Style = (Style)Application.Current.Resources[hero ? "BodyTextBlockStyle" : "CaptionTextBlockStyle"];
         if (hero) CornerRadius = new(12);
+        Heading.IsTextTrimmedChanged += (_, _) => Explain();
     }
 
     /// <summary>The picture, so it can fly to its new place when the video opens.</summary>
@@ -58,8 +59,11 @@ public sealed partial class VideoCard : Button
         PillIcon.Glyph = Short ? "\uE8C6" : Look.PlayGlyph;
         PillWords.Text = Action;
         AutomationProperties.SetName(this, $"{Action}, {Heading.Text}, {Details.Text.Replace("  ·", ",")}");
-        ToolTipService.SetToolTip(this, Hero ? null : Heading.Text);
+        Explain();
     }
+
+    /// <summary>A name that is there in full needs no second one floating over it.</summary>
+    private void Explain() => ToolTipService.SetToolTip(this, Heading.IsTextTrimmed ? Heading.Text : null);
 
     private void Open(object sender, RoutedEventArgs e) => Open();
 
