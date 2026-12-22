@@ -4,7 +4,7 @@ Compared with the finished app (commit e7b23a8) and Google's own pages, listed a
 
 ## Missing in the app for Google Play
 
-- **A higher version code than on GitHub.** The code says 1, so the first Google Play version needs 2 or more (see "Moving from GitHub to Google Play"). Nothing else is missing: the app links to the privacy policy on its first screen and in its menu, and has its final application id, `io.github.lowkeyspectator.simplevideoeditor`. Once Google Play knows that id, it can't be changed or reused.
+- **A higher version code than on GitHub.** GitHub's 1.0.2 has code 3, so the first Google Play version needs 4 or more (see "Moving from GitHub to Google Play"). Version 1.1 gets code 4. Nothing else is missing: the app links to the privacy policy on its first screen and in its menu, and has its final application id, `io.github.lowkeyspectator.simplevideoeditor`. Once Google Play knows that id, it can't be changed or reused.
 
 ## What the developer has to do personally
 
