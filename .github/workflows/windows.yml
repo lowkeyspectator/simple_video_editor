@@ -1,8 +1,9 @@
 name: Windows app
 # A push starts this only when it changes something that is built or tested here, so not for texts, for what only the
 # Microsoft Store gets, or for the other apps. And then only the parts that it touches are tested again.
-# A tag whose name begins with windows-test- tests everything, which every release needs:
-#   git push origin <commit>:refs/tags/windows-test-1.2
+# A tag whose name begins with windows-test- tests everything, which every release needs, and also on Windows Server 2022,
+# which is built like Windows 10. Pushed together with its commit, it is the only one that tests it:
+#   git push --atomic origin native-windows native-windows:refs/tags/windows-test-1.2
 on:
   push:
     branches: [native-windows]
@@ -27,6 +28,7 @@ jobs:
       package: ${{ steps.look.outputs.package }}
       setup: ${{ steps.look.outputs.setup }}
       greeting: ${{ steps.look.outputs.greeting }}
+      machines: ${{ steps.look.outputs.machines }}
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 50 }
@@ -35,8 +37,14 @@ jobs:
         run: |
           # Nothing in here means everything: for a tag, or when nobody knows any more what was there before.
           files=
-          if [ "$GITHUB_REF_TYPE" = branch ]; then files=$(git diff --name-only "$BEFORE" HEAD | grep -v '\.md$' || true); fi
+          if [ "$GITHUB_REF_TYPE" = branch ]; then
+            files=$(git diff --name-only "$BEFORE" HEAD | grep -v '\.md$' || true)
+            if git ls-remote origin 'refs/tags/windows-test-*' | grep -q "$GITHUB_SHA"; then files='A tag tests this commit already.'; fi
+          fi
           part() { if [ -z "$files" ] || grep -qE "$2" <<< "$files"; then echo "$1=true" >> "$GITHUB_OUTPUT"; fi; }
+          machines='"windows-latest", "windows-11-vs2026-arm"'
+          if [ "$GITHUB_REF_TYPE" = tag ]; then machines+=', "windows-2022"'; fi
+          echo "machines=[$machines]" >> "$GITHUB_OUTPUT"
           part core '^windows/(Core|Tests/(Core|videos))/'
           part media '^windows/(Media|Tests/(Media|videos)|Core/Sound)/'
           part app '^windows/App/'
@@ -121,15 +129,18 @@ jobs:
     concurrency: { group: "media-${{ matrix.os }}-${{ github.ref_type }}", cancel-in-progress: true }
     strategy:
       fail-fast: false
-      matrix: { os: [windows-latest, windows-11-vs2026-arm] }
+      matrix: { os: "${{ fromJSON(needs.changed.outputs.machines) }}" }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        if: matrix.os == 'windows-2022'
+        with: { dotnet-version: 10.0.x }
       - uses: actions/download-artifact@v8
         with: { name: videos, path: videos }
       - name: Install Media Foundation, which Windows Server leaves out
-        if: matrix.os == 'windows-latest'
+        if: matrix.os != 'windows-11-vs2026-arm'
         shell: pwsh
         run: Install-WindowsFeature Server-Media-Foundation | Format-List Success
       - shell: pwsh
@@ -141,20 +152,23 @@ jobs:
     concurrency: { group: "app-${{ matrix.os }}-${{ github.ref_type }}", cancel-in-progress: true }
     strategy:
       fail-fast: false
-      matrix: { os: [windows-latest, windows-11-vs2026-arm] }
+      matrix: { os: "${{ fromJSON(needs.changed.outputs.machines) }}" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        if: matrix.os == 'windows-2022'
+        with: { dotnet-version: 10.0.x }
       - name: Install Media Foundation, which Windows Server leaves out
-        if: matrix.os == 'windows-latest'
+        if: matrix.os != 'windows-11-vs2026-arm'
         shell: pwsh
         run: Install-WindowsFeature Server-Media-Foundation | Format-List Success
       - shell: pwsh
         run: windows/App/ci.ps1
       - uses: actions/upload-artifact@v7
         if: always()
-        with: { name: "app-${{ runner.arch }}", path: windows/artifacts/out, if-no-files-found: ignore }
+        with: { name: "app-${{ runner.arch }}${{ matrix.os == 'windows-2022' && '-2022' || '' }}", path: windows/artifacts/out, if-no-files-found: ignore }
   package:
     name: Package (${{ matrix.os }})
     needs: changed
@@ -181,23 +195,26 @@ jobs:
         run: windows/Tests/Windows/start.ps1
   whole:
     name: The whole app (${{ matrix.os }})
-    needs: [videos, package]
+    needs: [changed, videos, package]
     # Also if one of the two packages failed, to know about the other.
     if: ${{ !cancelled() && needs.videos.result == 'success' && (needs.package.result == 'success' || needs.package.result == 'failure') }}
     concurrency: { group: "whole-${{ matrix.os }}-${{ github.ref_type }}", cancel-in-progress: true }
     strategy:
       fail-fast: false
-      matrix: { os: [windows-latest, windows-11-vs2026-arm] }
+      matrix: { os: "${{ fromJSON(needs.changed.outputs.machines) }}" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        if: matrix.os == 'windows-2022'
+        with: { dotnet-version: 10.0.x }
       - uses: actions/download-artifact@v8
         with: { pattern: simple_video_editor-*.zip, path: zips, merge-multiple: true, skip-decompress: true }
       - uses: actions/download-artifact@v8
         with: { name: videos, path: videos }
       - name: Install Media Foundation, which Windows Server leaves out
-        if: matrix.os == 'windows-latest'
+        if: matrix.os != 'windows-11-vs2026-arm'
         shell: pwsh
         run: Install-WindowsFeature Server-Media-Foundation | Format-List Success
       - shell: cmd
@@ -206,7 +223,7 @@ jobs:
         run: windows/Tests/Windows/whole.ps1
       - uses: actions/upload-artifact@v7
         if: always()
-        with: { name: "whole-${{ runner.arch }}", path: windows/artifacts/pictures, if-no-files-found: ignore }
+        with: { name: "whole-${{ runner.arch }}${{ matrix.os == 'windows-2022' && '-2022' || '' }}", path: windows/artifacts/pictures, if-no-files-found: ignore }
   installer:
     name: Installer
     needs: [changed, package]
@@ -225,12 +242,12 @@ jobs:
         with: { path: windows/artifacts/package/*-setup.exe, archive: false }
   install:
     name: Install (${{ matrix.os }})
-    needs: installer
+    needs: [changed, installer]
     if: ${{ !cancelled() && needs.installer.result == 'success' }}
     concurrency: { group: "install-${{ matrix.os }}-${{ github.ref_type }}", cancel-in-progress: true }
     strategy:
       fail-fast: false
-      matrix: { os: [windows-latest, windows-11-vs2026-arm] }
+      matrix: { os: "${{ fromJSON(needs.changed.outputs.machines) }}" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -238,7 +255,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with: { pattern: simple_video_editor-*-setup.exe, path: setup, merge-multiple: true }
       - name: Install Media Foundation, which Windows Server leaves out
-        if: matrix.os == 'windows-latest'
+        if: matrix.os != 'windows-11-vs2026-arm'
         shell: pwsh
         run: Install-WindowsFeature Server-Media-Foundation | Format-List Success
       - name: Install it by hand
@@ -257,7 +274,7 @@ jobs:
         run: windows/Tests/Windows/install.ps1 setup remove
       - uses: actions/upload-artifact@v7
         if: always()
-        with: { name: "install-${{ runner.arch }}", path: windows/artifacts/pictures, if-no-files-found: ignore }
+        with: { name: "install-${{ runner.arch }}${{ matrix.os == 'windows-2022' && '-2022' || '' }}", path: windows/artifacts/pictures, if-no-files-found: ignore }
   update:
     name: Update from the last release (${{ matrix.os }})
     needs: [videos, installer]
