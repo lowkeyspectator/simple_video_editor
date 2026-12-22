@@ -41,6 +41,39 @@ public class JoinTests(ITestOutputHelper log) : Joining(log)
     public void JoinsAVideoMadeByTheMacApp(bool made) => Check("from-mac.mp4", [new(Samples.Get("macreel.mp4"), 0, 4.5)],
         [.. Expected(Samples.Get("count30.mp4"), 3.5, 5, 0), .. Expected(Samples.Get("count30.mp4"), 10.2, 12.2, 1.5), .. Expected(Samples.Get("count30.mp4"), 7, 8, 3.5)], [0.5, 2.3, 3.3, 3.5], With(made), hidden: 4);
 
+    /// <summary>Windows' own encoder and some cameras begin every picture with a mark. Data in front of it makes two pictures of one for Windows.</summary>
+    [Theory, InlineData("x264.mp4"), InlineData("hevc.mp4")]
+    public void NothingIsPutInFrontOfAMark(string name)
+    {
+        var hevc = name == "hevc.mp4";
+        var marked = Samples.Output("marked-" + name);
+        string[] codec = hevc ? ["-c:v", "libx265", "-preset", "superfast", "-x265-params", "log-level=none:aud=1:keyint=60:bframes=2", "-tag:v", "hvc1"]
+            : ["-c:v", "libx264", "-preset", "veryfast", "-x264-params", "aud=1:keyint=60:bframes=2"];
+        Samples.Run("ffmpeg", ["-v", "error", "-nostdin", "-y", "-i", Samples.Get(name), "-t", "8", "-c:a", "copy", .. codec, marked]);
+        var mark = hevc ? 35 : 9;
+        Assert.All(Pieces(marked).Pictures, p => Assert.Equal(mark, p[0]));     // or this would prove nothing
+
+        Check("marks-" + name, [new(Samples.Get(name), 3.5, 5), new(marked, 4.1, 7.1), new(Samples.Get(name), 7.1, 8)], remake: Samples.Remake);
+        var (track, pictures) = Pieces(Samples.Output("made-marks-" + name));
+        Assert.All(pictures, p => Assert.DoesNotContain(mark, p.Skip(1)));
+        // The start-up data is there, though, wherever decoding can begin.
+        Assert.All(pictures.Where((_, i) => track.IsKey(i)), p => Assert.Equal(hevc ? 32 : 7, p[0]));
+    }
+
+    /// <summary>The kinds of the pieces that every stored picture is made of.</summary>
+    private static (Track Track, List<List<int>> Pictures) Pieces(string file)
+    {
+        var video = Movie.Read(file).Video!;
+        var data = File.ReadAllBytes(file);
+        return (video, [.. Enumerable.Range(0, video.Count).Select(i =>
+        {
+            var kinds = new List<int>();
+            for (long at = video.Offsets[i], end = at + video.Sizes[i]; at < end; at += 4 + System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(data.AsSpan((int)at)))
+                kinds.Add(video.Codec.StartsWith('h') ? data[at + 4] >> 1 & 63 : data[at + 4] & 31);
+            return kinds;
+        })]);
+    }
+
     [Fact]
     public void StartsAndEndsOnTheRightPicture()
     {
