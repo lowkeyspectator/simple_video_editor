@@ -9,58 +9,6 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 # Of every test only one runs at a time, and of those that wait only the newest: many pushes come at once.
 jobs:
-  # Only once: does the check for sound notice when the guard is missing, and what does opening hours of video cost?
-  recordings:
-    name: Long recordings
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions: { contents: read, actions: read }
-    steps:
-      - uses: actions/download-artifact@v8
-        with: { name: videos, path: videos, run-id: 51021467791, github-token: "${{ github.token }}" }
-      - run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
-          mkdir long
-          for kind in mkv mp4; do ffmpeg -v error -nostdin -stream_loop 539 -i videos/x264.mp4 -c copy long/three-hours.$kind; done
-          ffmpeg -v error -nostdin -stream_loop 539 -i videos/x264.mp4 -c copy -f matroska - > long/three-hours-cut-short.mkv
-          ls -l long
-      - uses: actions/upload-artifact@v7
-        with: { name: long, path: long, retention-days: 1 }
-  unguarded:
-    name: Unguarded (${{ matrix.os }})
-    needs: recordings
-    strategy:
-      fail-fast: false
-      matrix: { os: [windows-latest, windows-11-vs2026-arm] }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    permissions: { contents: read, actions: read }
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with: { name: videos, path: videos, run-id: 51021467791, github-token: "${{ github.token }}" }
-      - uses: actions/download-artifact@v8
-        with: { name: long, path: long }
-      - name: Install Media Foundation, which Windows Server leaves out
-        if: matrix.os == 'windows-latest'
-        shell: pwsh
-        run: Install-WindowsFeature Server-Media-Foundation | Format-List Success
-      - shell: cmd
-        run: |
-          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
-          if "%PROCESSOR_ARCHITECTURE%"=="ARM64" (call "%VS%\VC\Auxiliary\Build\vcvarsall.bat" arm64) else (call "%VS%\VC\Auxiliary\Build\vcvarsall.bat" x64)
-          cl /nologo /EHsc /std:c++20 /O2 /DUNICODE /D_UNICODE windows\Tests\Windows\hang.cpp /Fe:opening.exe
-          opening.exe videos\x264.mp4 videos\x264.mkv long\three-hours.mp4 long\three-hours.mkv long\three-hours-cut-short.mkv
-          exit /b 0
-      - shell: pwsh
-        run: |
-          $file = (Resolve-Path windows/Media/SoundReader.cs).Path
-          $guard = 'private bool Risky => !ended && latest > close;'
-          $text = [IO.File]::ReadAllText($file)
-          if (-not $text.Contains($guard)) { throw 'the guard looks different' }
-          [IO.File]::WriteAllText($file, $text.Replace($guard, 'private bool Risky => false;'))
-          dotnet run --project windows/Tests/Media -c Release -- .\videos 'one packet'
-          exit 0
   changed:
     name: What changed
     runs-on: ubuntu-latest
