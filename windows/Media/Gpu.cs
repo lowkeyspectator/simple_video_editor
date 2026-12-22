@@ -29,6 +29,9 @@ internal sealed unsafe class Gpu : IDisposable
     public Action<Gpu, Canvas>? Smear { get; init; }
 
     private readonly Com<ID3D11Multithread> gate;
+    // When there was no graphics chip, this tells whether something has changed since then.
+    private readonly Com<IDXGIFactory2>? offers;
+    private static int refusals;
 
     /// <param name="software">Leave the graphics chip alone.</param>
     /// <param name="share">Hand its pictures on as textures even if it can't decode, so that tests can do so without a graphics chip.</param>
@@ -49,6 +52,16 @@ internal sealed unsafe class Gpu : IDisposable
         }
         // Without a working driver, Windows passes its stand-in off as the graphics chip.
         Real = made is not null && About() is not { VendorId: 0x1414, DeviceId: 0x8C };
+        // While its driver is updated, the chip is gone for some seconds. Windows doesn't always say when it is back. In case
+        // the changes never end, only the first few of these stand-ins pay attention.
+        if (!software && !Real && Interlocked.Increment(ref refusals) <= 10)
+        {
+            using var adapter = Adapter();
+            var id = IDXGIFactory2.IID_Guid;
+            void* parent;
+            adapter.Ptr->GetParent(&id, &parent);
+            offers = new((IDXGIFactory2*)parent);
+        }
         // Windows' decoders use the same device from their own threads.
         gate = Context.As<ID3D11Multithread>()!;
         gate.Ptr->SetMultithreadProtected(true);
@@ -81,8 +94,11 @@ internal sealed unsafe class Gpu : IDisposable
         return Device.Ptr->CheckFormatSupport(format, out var support).Succeeded && (support & needed) == needed;
     }
 
-    /// <summary>Its driver was updated or gave up, so nothing made with it works any more. Or it was caught drawing nonsense.</summary>
-    public bool Lost => Judge is { Draws: false } || Device.Ptr->GetDeviceRemovedReason().Failed;
+    /// <summary>
+    /// Its driver was updated or gave up, so nothing made with it works any more. Or it was caught drawing nonsense. Or it
+    /// is only a stand-in, and by now there may be a graphics chip.
+    /// </summary>
+    public bool Lost => Judge is { Draws: false } || Device.Ptr->GetDeviceRemovedReason().Failed || offers is not null && !(bool)offers.Ptr->IsCurrent();
 
     /// <summary>Keeps other threads out while several steps belong together.</summary>
     public void Enter() => gate.Ptr->Enter();
@@ -160,6 +176,7 @@ internal sealed unsafe class Gpu : IDisposable
     public void Dispose()
     {
         Manager?.Dispose();
+        offers?.Dispose();
         gate.Dispose();
         Context.Dispose();
         Device.Dispose();

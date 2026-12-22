@@ -59,16 +59,27 @@ internal static class JudgeTests
     private static void Damaged()
     {
         Chips.Need();
-        using var notes = new Notes();
         var green = Mistake.Decoding[0].Make!();
         var mistake = new Mistake("a green beginning", "x264.mp4", () =>
         {
             var count = 0;
             return picture => count++ < 2 ? green(picture) : picture;
         });
-        using var gpu = Chips.Make(false, Chips.Watch(mistake), mistake);
-        using var reader = new PictureReader(Films.Open(Films.At(mistake.Film)), gpu, sure: true);
-        Check.That(reader.Ask() is not null && notes.All.Count == 0, "the chip isn't trusted any more: " + string.Join(" ", notes.All));
+        var video = Films.Open(Films.At(mistake.Film));
+        // In some videos no other picture than the first stands on its own.
+        var single = video with { Frames = new([.. Enumerable.Range(0, video.Frames.Count).Select(video.Frames.At)], video.Frames.End, [video.Frames.At(0)]) };
+        foreach (var one in new[] { video, single })
+        {
+            using var notes = new Notes();
+            using var gpu = Chips.Make(false, Chips.Watch(mistake), mistake);
+            using var reader = new PictureReader(one, gpu, sure: true);
+            Check.That(reader.Ask() is not null && notes.All.Count == 0, "the chip isn't trusted any more: " + string.Join(" ", notes.All));
+        }
+        // But one that goes on like that is.
+        using var more = new Notes();
+        using var wrong = Chips.Make(false, Chips.Watch(Mistake.Decoding[0]), Mistake.Decoding[0]);
+        using var last = new PictureReader(single, wrong, sure: true);
+        Check.That(last.Ask() is null && more.All.Count == 1, $"a chip that only makes green pictures is trusted, with {more.All.Count} notes");
     }
 
     private static void Noticed(Mistake mistake)
