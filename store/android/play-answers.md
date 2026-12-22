@@ -4,7 +4,7 @@ Version 1.1 will be the first one on Google Play. The answers were compared with
 
 ## Missing in the app for Google Play
 
-Nothing. Version 1.1 has code 4, and Google Play needs a higher one than GitHub's 1.0.2, which has code 3 (see "Moving from GitHub to Google Play"). The app links to the privacy policy on its first screen and in its menu, and has its final application id, `io.github.lowkeyspectator.simplevideoeditor`. Once Google Play knows that id, it can't be changed or reused.
+Nothing. Version 1.1 has code 4 and is on GitHub since 22 December 2026. Google Play can take the same one (see "Moving from GitHub to Google Play"). The app links to the privacy policy on its first screen and in its menu, and has its final application id, `io.github.lowkeyspectator.simplevideoeditor`. Once Google Play knows that id, it can't be changed or reused.
 
 ## What the developer has to do personally
 

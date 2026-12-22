@@ -2,7 +2,7 @@
 #
 #   source pictures.sh emulator-5580 FOLDER        then: before; add "Balloon festival"; shot 1-library; …; after
 #
-# How the pictures of 1.0 were made (22 December 2026):
+# How the pictures were made (22 December 2026, first with 1.0 and again with 1.1):
 # - The videos come from ../footage/make.sh and lie in the emulator's Movies folder. "Sunday match" stays out, because
 #   Google can reject an app whose pictures look made for children. ../footage/dates.py gives them different dates;
 #   Android only reads a file again after its change time differs, so touch it and scan the folder.
@@ -10,19 +10,30 @@
 #   Evening at the lake, Fireworks over the bay, Balloon festival.
 # - Library without clips. Then one clip from each video except Harbor lights. Watching: Balloon festival, while it plays.
 #   Trimming: Fireworks over the bay, Loud moments, the playhead on the strip where the rockets burst (1:21).
-#   Clip list: one clip at 0.5x and one muted. Export: undo both, so that "Original" is offered, then 1080p.
-# - Google takes 24-bit PNG without transparency, at most twice as long as wide. 1080x1920 fits, the phone's 1080x2400 doesn't.
+#   Clip list: one clip at 0.5x and one muted, music, and a crossfade. The third clip starts at 1:21, so that its small
+#   picture shows the rockets. Export: undo all four, so that "Original" is offered, then 1080p.
+# - Tablet pictures: call "tablet" after "before", then library, watching, trimming and export again. Google takes at least
+#   four of them, 16:9, with 1080 to 7680 pixels on each side. The clip list has its place at the side there.
+# - Google takes 24-bit PNG without transparency, at most 2.3 times as long as wide. It only features apps with 16:9 or 9:16
+#   pictures of at least 1080 pixels, so the phone's 1080x2400 becomes 1080x1920.
 # - The recording for the background work form: adb shell screenrecord, a list of clips of more than a minute, 1080p.
 
 E=$1 P=$2 APP=io.github.lowkeyspectator.simplevideoeditor
 a() { adb -s "$E" "$@"; }
 demo() { a shell am broadcast -a com.android.systemui.demo "$@" > /dev/null; }
-before() {
-    a shell wm size 1080x1920; a shell cmd uimode night yes > /dev/null; a shell settings put global sysui_demo_allowed 1
+# A full battery, Wi-Fi and 9:41 at the top. Every new screen size needs it again.
+bar() {
     demo -e command enter; demo -e command clock -e hhmm 0941; demo -e command battery -e level 100 -e plugged false
     demo -e command network -e wifi show -e level 4 -e fully true; demo -e command network -e mobile hide; demo -e command notifications -e visible false
 }
-after() { demo -e command exit; a shell settings put global sysui_demo_allowed 0; a shell wm size reset; a shell cmd uimode night no > /dev/null; }
+before() { a shell wm size 1080x1920; a shell cmd uimode night yes > /dev/null; a shell settings put global sysui_demo_allowed 1; bar; }
+# Three buttons at the bottom would bring a bar with the icons of other apps on a screen this wide, so gestures replace them.
+buttons() { a shell cmd overlay enable-exclusive --category "com.android.internal.systemui.navbar.$1"; }
+tablet() { demo -e command exit; buttons gestural; a shell wm size 2560x1440; a shell wm density 320; sleep 6; bar; }
+after() {
+    demo -e command exit; a shell settings put global sysui_demo_allowed 0; a shell cmd uimode night no > /dev/null
+    a shell wm size reset; a shell wm density reset; buttons threebutton
+}
 
 # Lists what is on the screen, or finds the middle of what says TEXT.
 ui() {
