@@ -89,8 +89,9 @@ public sealed class ExportChoice : Observable
     public bool Converts => Height != 0;
     public bool HasShape => Shape != Shape.Automatic;
     public IEnumerable<int> Heights => ExportSettings.Heights.Where(h => h <= Math.Max(1080, reel.ShortSide));
-    /// <summary>The frame rate it has unless another one is chosen.</summary>
+    /// <summary>The frame rate it has unless another one is chosen, and what to call that choice.</summary>
     public int Usual => reel.Rate;
+    public string UsualName => reel.Recorded == Usual ? $"Same as footage ({Usual})" : $"Best for this footage ({Usual})";
 
     public ExportSettings Settings => Height == 0 ? ExportSettings.Original : new()
     {

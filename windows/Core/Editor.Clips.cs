@@ -304,7 +304,13 @@ public sealed partial class Editor
                 return s with { Id = fresh[s.Id] = Guid.NewGuid(), Path = file, SourceSize = video.Bytes, SourceDuration = video.Duration, Start = Math.Min(s.Start, Math.Max(0, end - 0.1)), End = end, Copy = null };
             }).ToList();
             var count = list.Zip(Shots).Count(p => p.First != p.Second);
-            if (count == 0) return;
+            if (count == 0)
+            {
+                // It is back where it was, for instance on a drive that was plugged in again.
+                Locate();
+                Say("Footage found");
+                return;
+            }
             Change(list);
             if (Showing.Screen == Screen.Clip && fresh.TryGetValue(Showing.Clip, out var now)) Show(Showing.Trim(now));
             Say(count == 1 ? "Footage found" : $"Footage found for {count} clips", undoes: true);

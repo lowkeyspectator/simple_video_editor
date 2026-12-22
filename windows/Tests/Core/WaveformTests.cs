@@ -74,6 +74,22 @@ public class WaveformTests
     });
 
     [Fact]
+    public void ALongStretchAppearsBitByBit() => Ui.Run(async () =>
+    {
+        var media = new FakeMedia { Loudness = _ => 0.5f };
+        var wave = new Waveform(media);
+        wave.Show("a", 0, 3 * 3600);        // a whole match in the strip isn't worth it
+        await Task.Delay(50);
+        Assert.Empty(media.Heard);
+        wave.Show("a", 0, 600);
+        await Ui.Until(() => wave.Bars(0, 600, 1200).Count() >= 235);
+        Assert.Equal(("a", 0, 15), media.Heard[0]);
+        Assert.All(media.Heard, h => Assert.InRange(h.Blocks, 1, 15));
+        wave.Show("a", 0, 3 * 3600);
+        Assert.False(wave.Any);
+    });
+
+    [Fact]
     public void LongVideosDoNotFillTheMemory() => Ui.Run(async () =>
     {
         var media = new FakeMedia { Loudness = _ => 0.5f };

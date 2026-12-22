@@ -179,6 +179,7 @@ public class ReelTests
         var ntsc = Make((Video("ntsc", rate: 60000 / 1001.0), 0, 10, 1));
         Assert.Equal((30000, 1001), ntsc.Timing(new() { Height = 1080, Fps = 30 }));
         Assert.Equal((25, 1), ntsc.Timing(new() { Height = 1080, Fps = 25 }));
+        Assert.Equal("Same as footage (60)", new ExportChoice(ntsc, canBeSmaller: true).UsualName);
     }
 
     [Theory]
@@ -187,6 +188,7 @@ public class ReelTests
     {
         var reel = Make((Video("fast", rate: rate), 0, 10, 1));
         Assert.Equal((count, seconds), reel.Timing(new() { Height = 1080 }));
+        Assert.Equal($"Best for this footage ({reel.Rate})", new ExportChoice(reel, canBeSmaller: true).UsualName);
         // Sixty a second repeats nothing here.
         Assert.DoesNotContain("Your footage is", new ExportChoice(reel, canBeSmaller: true) { Fps = 60 }.Note);
     }

@@ -482,6 +482,25 @@ public class EditorTests
     });
 
     [Fact]
+    public void ChoosingAVideoThatIsBackInItsPlaceFindsItsClips() => Run(async (bench, editor) =>
+    {
+        var file = await Open(bench);
+        editor.Select(10, 20);
+        editor.AddSelection();
+        Assert.True(await editor.FinishAsync(TimeSpan.FromSeconds(10)));
+        editor.GoHome();
+        File.Move(file, file + ".away");
+        Directory.Delete(Path.Combine(bench.Home, "Shots"), true);
+        editor.Refresh();
+        await Ui.Until(() => editor.Located.Count == 0);
+        File.Move(file + ".away", file);
+        await editor.RelinkAsync(editor.Shots[0].Id, file);
+        await Ui.Until(() => editor.Located.Count == 1);
+        Assert.Equal("Footage found", editor.Toast?.Text);
+        Assert.Equal(file, editor.Located[editor.Shots[0].Id].File);
+    });
+
+    [Fact]
     public void KeepsTryingToSave() => Run(async (bench, editor) =>
     {
         await Open(bench);

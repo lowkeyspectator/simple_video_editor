@@ -49,6 +49,10 @@ public sealed class Waveform(IMedia media)
 {
     // Half an hour of sound and three megabytes.
     private const int Most = 256;
+    // What is read at once, so a long stretch appears bit by bit.
+    private const int Some = 15;
+    /// <summary>A strip that shows more seconds than this has no sound. Each bar would stand for a long time, and reading it takes too long.</summary>
+    public const int Longest = Most / 2 * Levels.Seconds;
     private readonly Dictionary<int, float[]> blocks = [];
     private string? file;
     private (int From, int To)? wanted;
@@ -64,6 +68,7 @@ public sealed class Waveform(IMedia media)
     /// <param name="video">The file that is open, or null.</param>
     public async void Show(string? video, double origin, double span)
     {
+        if (span > Longest) video = null;
         if (video != file)
         {
             loading?.Cancel();
@@ -87,7 +92,7 @@ public sealed class Waveform(IMedia media)
                 {
                     if (blocks.ContainsKey(block)) continue;
                     var last = block;
-                    while (last < to && !blocks.ContainsKey(last + 1)) last++;
+                    while (last < to && last - block < Some - 1 && !blocks.ContainsKey(last + 1)) last++;
                     var levels = await media.LevelsAsync(video, block, last - block + 1, cancel);
                     if (cancel.IsCancellationRequested || levels is null) return;
                     for (var i = 0; i < levels.Length; i++) blocks[block + i] = levels[i];
