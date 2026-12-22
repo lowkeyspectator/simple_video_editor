@@ -61,11 +61,7 @@ public sealed partial class App : Application
         Engine.Noticed += Note;
         Engine = new();
         Player = new(Engine);
-        IMedia media = Engine;
-#if DRIVE
-        if (Environment.GetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_FINISHES") is not null) media = new Finishing(Engine);
-#endif
-        Editor = new(new Store(Home), Settings, media, Player);
+        Editor = new(new Store(Home), Settings, Engine, Player);
         GrowIcons();
         Reached("editor");
         Window = new();
