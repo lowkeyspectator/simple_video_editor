@@ -51,7 +51,7 @@ jobs:
         with: { path: videos, key: "videos-${{ hashFiles('windows/Tests/videos/**') }}" }
       - if: steps.made.outputs.cache-hit != 'true'
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          windows/Tests/ffmpeg.sh
           windows/Tests/videos/make.sh videos
       - uses: actions/upload-artifact@v7
         with: { name: videos, path: videos }
@@ -67,7 +67,7 @@ jobs:
         with: { dotnet-version: 10.0.x }
       - uses: actions/download-artifact@v8
         with: { name: videos, path: videos }
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+      - run: windows/Tests/ffmpeg.sh
       - run: dotnet run --project windows/Tests/Core -c Release
         env: { VIDEOS: "${{ github.workspace }}/videos", JOINED: "${{ github.workspace }}/joined" }
       - uses: actions/upload-artifact@v7
