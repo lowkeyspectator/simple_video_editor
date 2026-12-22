@@ -22,7 +22,7 @@ private_text() {
 }
 
 # The team comes from Xcode's own sign-in, so that it isn't written down in a public place.
-# options METHOD DESTINATION FILE
+# options METHOD DESTINATION FILE [KEY that is true]
 options() {
     local team
     team=$(defaults export com.apple.dt.Xcode - | python3 -I -c 'import plistlib, sys
@@ -37,6 +37,7 @@ sys.exit("Xcode is signed in to more than one team.") if len(teams) > 1 else pri
 <key>destination</key><string>$2</string>
 <key>signingStyle</key><string>automatic</string>
 <key>teamID</key><string>$team</string>
+${4:+<key>$4</key><true/>}
 </dict></plist>
 END
 }

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds the iPhone and iPad app from one commit, checks it and signs it for the App Store.
-# With UPLOAD=1 it also uploads it to App Store Connect. The upload is only for testing: nobody gets the app
-# before you add testers there or send it for review.
+# With UPLOAD=test it also uploads it to App Store Connect, marked so that only people from your own team there can
+# ever get it. With UPLOAD=store the same build can later go to other testers and into the App Store.
 #
 #   release-ios.sh COMMIT EMPTY_FOLDER        (run it from inside the repository)
 #
@@ -42,8 +42,12 @@ codesign --verify --strict "$signed"
 ends=$(security cms -D -i "$signed/embedded.mobileprovision" | plutil -extract ExpirationDate raw -)
 echo "signed    until $ends"
 echo "file      $ipa ($(($(stat -f %z "$ipa") / 1024)) KB)"
-[ -n "${UPLOAD:-}" ] || { echo "Nothing was sent. UPLOAD=1 also uploads it to App Store Connect."; exit 0; }
+case ${UPLOAD:-} in
+    test) only=testFlightInternalTestingOnly ;;
+    store) only= ;;
+    *) echo "Nothing was sent. UPLOAD=test or UPLOAD=store also uploads it to App Store Connect."; exit 0 ;;
+esac
 
-options app-store-connect upload "$OUT/upload.plist"
+options app-store-connect upload "$OUT/upload.plist" $only
 quietly send xcodebuild -exportArchive -archivePath "$OUT/app.xcarchive" -exportPath "$OUT/upload" -exportOptionsPlist "$OUT/upload.plist" -allowProvisioningUpdates
 echo "Sent to App Store Connect. Apple needs a few minutes to process it, and then it appears under TestFlight."
