@@ -215,20 +215,6 @@ jobs:
         run: windows/setup.ps1 zips
       - uses: actions/upload-artifact@v7
         with: { path: windows/artifacts/package/*-setup.exe, archive: false }
-  # Only once: whom would Windows' Restart Manager, which Setup used until now, close for an update on this machine?
-  who:
-    name: Who would be closed
-    runs-on: windows-11-vs2026-arm
-    timeout-minutes: 5
-    permissions: { contents: read, actions: read }
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with: { pattern: simple_video_editor-*-setup.exe, path: setup, merge-multiple: true, run-id: 51008418027, github-token: "${{ github.token }}" }
-      - shell: pwsh
-        run: windows/Tests/Windows/install.ps1 setup install
-      - shell: pwsh
-        run: windows/Tests/Windows/who.ps1
   install:
     name: Install (${{ matrix.os }})
     needs: installer
