@@ -45,6 +45,11 @@ internal sealed class FakeMedia : IMedia
     public Dictionary<string, MediaInfo> Files { get; } = [];
     public IReadOnlyList<double> Loud { get; set; } = [];
     public bool MakesSmaller => true;
+    /// <summary>Whether it says that it can do music and fades.</summary>
+    public bool Finishes { get; set; }
+    /// <summary>The songs it can play, and how many seconds they last.</summary>
+    public Dictionary<string, double> Songs { get; } = [];
+    public Task<double?> SongAsync(string file, CancellationToken cancel = default) => Task.FromResult<double?>(Songs.TryGetValue(file, out var length) ? length : null);
     public (Reel Reel, ExportSettings Settings, string Destination)? Exported { get; private set; }
     public TaskCompletionSource? Hold { get; set; }
     public Exception? Trouble { get; set; }
@@ -103,6 +108,8 @@ internal sealed class FakePlayer : IPlayer
     public event Action? Changed;
     public event Action<Exception>? Failed;
     public IReadOnlyList<Part> Parts { get; private set; } = [];
+    /// <summary>Null when the parts were opened without music and fades.</summary>
+    public Arrangement? Arrangement { get; private set; }
     public bool Playing { get; private set; }
     public double Time { get; set; }
     public double Rate { get; private set; }
@@ -116,8 +123,14 @@ internal sealed class FakePlayer : IPlayer
 
     public Task OpenAsync(IReadOnlyList<Part> parts, double at, CancellationToken cancel)
     {
-        (Parts, Time) = (parts, at);
+        (Parts, Time, Arrangement) = (parts, at, null);
         return Trouble is { } trouble ? Task.FromException(trouble) : Task.CompletedTask;
+    }
+    public Task OpenAsync(Arrangement arrangement, double at, CancellationToken cancel)
+    {
+        var opening = OpenAsync(arrangement.Parts, at, cancel);
+        Arrangement = arrangement;
+        return opening;
     }
     public void Close() { Parts = []; if (Playing) Pause(); }
     public void Play(double rate) { Rate = rate; if (Playing) return; Playing = true; Changed?.Invoke(); }

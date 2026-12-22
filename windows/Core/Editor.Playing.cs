@@ -34,6 +34,7 @@ public sealed partial class Editor
         var cancel = (loading = new()).Token;
         if (Toast?.Added is not null) Toast = null;     // it points at the list on the screen being left
         if (Showing.Screen == Screen.Video && Duration > 0) before = (Showing.File!, Head.Time, Selection);
+        if (what.Screen == Screen.Reel) reelPlace = (at ?? 0, play);
         player.Close();
         stuck = false;
         stopAt = null;
@@ -64,7 +65,7 @@ public sealed partial class Editor
                     Selection = returning ? before?.Selection : video.Duration <= 60 ? new(0, video.Duration) : null;
                     FitStrip();
                     Explain(video, video.File);
-                    await Begin([new(video.File, 0, video.Duration)], at ?? 0);
+                    await Begin(new([new(video.File, 0, video.Duration)]), at ?? 0);
                     break;
                 case Screen.Clip:
                     if (Find(what.Clip) is not { } shot) { Close(); return; }
@@ -77,7 +78,7 @@ public sealed partial class Editor
                     Selection = new(Math.Max(0, shot.Start - offset), Math.Min(source.Duration, shot.End - offset));
                     FitStrip();
                     Explain(source, shot.Path);
-                    await Begin([new(source.File, 0, source.Duration, 1, shot.Loudness)], at ?? shot.Start - offset);
+                    await Begin(new([new(source.File, 0, source.Duration, 1, shot.Loudness)]), at ?? shot.Start - offset);
                     break;
                 case Screen.Reel:
                     var reel = await PlanAsync(cancel);
@@ -85,7 +86,7 @@ public sealed partial class Editor
                     pictures = reel.Rate;
                     ReelStarts = [.. reel.Starts];
                     Duration = reel.Duration;
-                    await Begin([.. reel.Pieces.Select(p => p.Part)], at ?? 0);
+                    await Begin(reel.Arrangement, at ?? 0);
                     break;
             }
         }
@@ -98,11 +99,11 @@ public sealed partial class Editor
             if (what.Screen != Screen.Video) Locate();      // so the list of clips shows what is missing
         }
 
-        async Task Begin(Part[] parts, double time)
+        async Task Begin(Arrangement parts, double time)
         {
             Head.Time = Math.Clamp(time, 0, Duration);
             seeking = true;
-            var opening = player.OpenAsync(parts, Head.Time, cancel);
+            var opening = parts.Plain ? player.OpenAsync(parts.Parts, Head.Time, cancel) : player.OpenAsync(parts, Head.Time, cancel);
             if (play) player.Play(Speed);
             await opening;
             if (cancel.IsCancellationRequested) return;
@@ -125,12 +126,12 @@ public sealed partial class Editor
     /// <summary>Lays the clips end to end. Every file is looked at once, however many clips use it.</summary>
     private async Task<Reel> PlanAsync(CancellationToken cancel)
     {
-        var list = Shots;
-        var places = (await Task.Run(() => store.Locate(list), cancel)).Found;
+        var (list, extra) = (Shots, Finish);
+        var (places, music) = await Task.Run(() => (store.Locate(list).Found, extra.Music is { } m ? store.Find(m) ?? throw EditorException.NoMusic(m.Title) : null), cancel);
         var files = new Dictionary<string, MediaInfo>();
         foreach (var group in places.Values.Select(p => p.File).Distinct().Chunk(4))
             foreach (var info in await Task.WhenAll(group.Select(f => media.OpenAsync(f, cancel)))) files[info.File] = info;
-        return new(list, places, files);
+        return new(list, places, files, extra, music);
     }
 
     /// <summary>Leaves a clip or the highlights for the same moment in the video, with any unfinished selection.</summary>

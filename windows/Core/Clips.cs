@@ -55,7 +55,7 @@ public readonly record struct Selection(double Start, double End)
 public sealed record Project
 {
     public List<Shot> Shots { get; set; } = [];
-    /// <summary>What another version saved for the highlights as a whole, such as a Mac's music and fades.</summary>
+    /// <summary>What was saved for the highlights as a whole: music and fades (see <see cref="Finish"/>), and what other versions know.</summary>
     [JsonExtensionData] public Dictionary<string, JsonElement>? Other { get; set; }
 }
 
@@ -71,6 +71,8 @@ public sealed record Preferences
 
 [JsonSerializable(typeof(Project))]
 [JsonSerializable(typeof(Preferences))]
+[JsonSerializable(typeof(Music))]
+[JsonSerializable(typeof(string))]
 internal sealed partial class Json : JsonSerializerContext
 {
     internal static readonly Json Saved = new(new JsonSerializerOptions
@@ -97,6 +99,8 @@ public class EditorException(string message, Exception? inner = null) : Exceptio
     }
     public static EditorException Empty() => new("There are no clips in your highlights yet.");
     public static EditorException NoVideo(string name) => new($"“{name}” has no video that this PC can play.");
+    /// <param name="title">The song's.</param>
+    public static EditorException NoMusic(string title) => new($"The music “{title}” can't be found or played. Choose it again, or remove it from your highlights.");
 }
 
 /// <summary>The video uses a format Windows only plays after a free or paid add-on from the Microsoft Store.</summary>

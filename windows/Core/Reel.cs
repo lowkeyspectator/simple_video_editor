@@ -19,7 +19,9 @@ public readonly record struct Obstacle(string Title, string Why);
 public sealed class Reel
 {
     public IReadOnlyList<Piece> Pieces { get; }
-    public double Duration { get; }
+    /// <summary>The same in time, with music and fades.</summary>
+    public Arrangement Arrangement { get; }
+    public double Duration => Arrangement.Duration;
     /// <summary>Most of the footage is taller than it is wide.</summary>
     public bool Upright { get; }
     /// <summary>The longer side of the biggest picture that faces the way the finished video does.</summary>
@@ -39,13 +41,16 @@ public sealed class Reel
     public double Flow { get; }
     /// <summary>Empty when the clips can be joined without changing anything.</summary>
     public IReadOnlyList<Obstacle> Obstacles { get; }
+    /// <summary>What is added to the clips and can't be in an untouched copy, in words. Null when there is nothing.</summary>
+    public string? Extras { get; }
 
     public IEnumerable<double> Starts => Pieces.Select(p => p.At);
     /// <summary>The finished video's shorter side when its size is left alone.</summary>
     public int ShortSide => Even(LongSide * 9 / 16.0);
 
     /// <param name="places">Where each clip's footage is now.</param>
-    public Reel(IReadOnlyList<Shot> shots, IReadOnlyDictionary<Guid, Footage> places, IReadOnlyDictionary<string, MediaInfo> files)
+    /// <param name="music">Where the music of the finish is.</param>
+    public Reel(IReadOnlyList<Shot> shots, IReadOnlyDictionary<Guid, Footage> places, IReadOnlyDictionary<string, MediaInfo> files, Finish? finish = null, string? music = null)
     {
         if (shots.Count == 0) throw EditorException.Empty();
         var missing = shots.Where(s => !places.ContainsKey(s.Id)).Select(s => s.Title).ToList();
@@ -53,16 +58,15 @@ public sealed class Reel
 
         var pieces = new List<Piece>(shots.Count);
         var obstacles = new List<Obstacle>();
-        double at = 0, upright = 0, bytes = 0;
+        double upright = 0, bytes = 0;
         foreach (var shot in shots)
         {
             var place = places[shot.Id];
             var source = files[place.File];
             double start = Math.Max(0, shot.Start - place.Offset), end = Math.Min(source.Duration, shot.End - place.Offset);
             if (end - start < 0.001) throw EditorException.NoVideo(shot.Title);
-            var piece = new Piece(shot, source, start, end, at);
+            var piece = new Piece(shot, source, start, end, 0);
             pieces.Add(piece);
-            at += piece.Duration;
             bytes += source.Flow * piece.Length;
             upright += source.Upright ? piece.Length : -piece.Length;
         }
@@ -75,12 +79,14 @@ public sealed class Reel
                 : shot.Pace != 1 ? "a changed speed" : shot.Loudness != 1 ? "a changed volume" : null;
             if (why is not null && !obstacles.Exists(o => o.Title == shot.Title)) obstacles.Add(new(shot.Title, why));
         }
-        Pieces = pieces;
-        Duration = at;
+        finish ??= Finish.None;
+        Arrangement = new([.. pieces.Select(p => p.Part)], finish.Fade, finish.Music is { } m && music is not null ? new(music, m.Title, m.Loudness) : null);
+        Pieces = [.. pieces.Select((p, i) => p with { At = Arrangement.Start(i) })];
+        Extras = finish.Extras(shots.Count);
         Upright = upright > 0;
         Bytes = (long)bytes;
         Obstacles = obstacles;
-        HasSound = pieces.Exists(p => p.Source.HasSound);
+        HasSound = pieces.Exists(p => p.Source.HasSound) || Arrangement.Song is not null;
         Silent = [.. pieces.Where(p => p.Source.Unheard is not null && p.Shot.Loudness > 0).Select(p => (p.Shot.Title, p.Source.Unheard!))];
         Flow = pieces.Max(p => p.Source.Flow);
         Rate = Math.Clamp(Most(Steady), 1, 60);
@@ -142,6 +148,16 @@ public sealed class Reel
             var piece = Pieces[i];
             yield return (piece, Math.Min(piece.Start + Math.Max(0, t - piece.At) * piece.Shot.Pace, piece.End));
         }
+    }
+
+    /// <summary>The same with fades: for every frame, the pictures it is made of, the lowest first. A layer's part is the place of its clip in Pieces.</summary>
+    public IEnumerable<IReadOnlyList<Layer>> Frames(ExportSettings settings)
+    {
+        var (rate, seconds) = Timing(settings);
+        var frame = Size(settings);
+        var count = Math.Max(1, (long)Math.Round(Duration * rate / seconds));
+        for (long n = 0; n < count; n++)
+            yield return Arrangement.Layers(n * (double)seconds / rate, frame, i => Place(Pieces[i].Source, frame, settings.Fill));
     }
 
     /// <summary>Where a picture goes inside the frame. Parts outside the frame are cut off.</summary>

@@ -175,6 +175,12 @@ public interface IMedia
 
     /// <summary>Whether this PC can make HEVC video, which is smaller.</summary>
     bool MakesSmaller { get; }
+
+    /// <summary>Whether the player and the export can do music and fades. While they can't, <see cref="Reel.Arrangement"/> never has any.</summary>
+    bool Finishes => false;
+
+    /// <summary>How many seconds a sound file lasts. Null when it can't be played here.</summary>
+    Task<double?> SongAsync(string file, CancellationToken cancel = default) => Task.FromResult<double?>(null);
 }
 
 /// <summary>Shows one video, or several ranges one after another as if they were one.</summary>
@@ -191,6 +197,8 @@ public interface IPlayer
 
     /// <summary>Opens and shows the picture at a time. Play and Pause may be called before it is ready; the last one counts.</summary>
     Task OpenAsync(IReadOnlyList<Part> parts, double at, CancellationToken cancel);
+    /// <summary>The same with music and fades, which it only gets when <see cref="IMedia.Finishes"/> says so.</summary>
+    Task OpenAsync(Arrangement arrangement, double at, CancellationToken cancel) => OpenAsync(arrangement.Parts, at, cancel);
     void Close();
     void Play(double rate);
     void Pause();
