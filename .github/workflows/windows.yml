@@ -9,31 +9,6 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 # Of every test only one runs at a time, and of those that wait only the newest: many pushes come at once.
 jobs:
-  # Only once: what does opening hours of video cost, compared with a jump?
-  opening:
-    name: Opening (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix: { os: [windows-latest, windows-11-vs2026-arm] }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
-    permissions: { contents: read, actions: read }
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with: { name: videos, path: videos, run-id: 51021467791, github-token: "${{ github.token }}" }
-      - uses: actions/download-artifact@v8
-        with: { name: long, path: long, run-id: 51022054603, github-token: "${{ github.token }}" }
-      - name: Install Media Foundation, which Windows Server leaves out
-        if: matrix.os == 'windows-latest'
-        shell: pwsh
-        run: Install-WindowsFeature Server-Media-Foundation | Format-List Success
-      - shell: cmd
-        run: |
-          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
-          if "%PROCESSOR_ARCHITECTURE%"=="ARM64" (call "%VS%\VC\Auxiliary\Build\vcvarsall.bat" arm64) else (call "%VS%\VC\Auxiliary\Build\vcvarsall.bat" x64)
-          cl /nologo /EHsc /std:c++20 /O2 /DUNICODE /D_UNICODE windows\Tests\Windows\hang.cpp /Fe:opening.exe || exit /b 1
-          opening.exe videos\x264.mp4 videos\x264.mkv long\three-hours.mp4 long\three-hours.mkv long\three-hours-cut-short.mkv
   changed:
     name: What changed
     runs-on: ubuntu-latest
