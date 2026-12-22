@@ -78,6 +78,19 @@ The app is our own work. It is written in Swift and SwiftUI, uses only Apple's f
 - **Third-party content:** none.
 - **Sign-in for the reviewer:** not needed.
 
+### The next update, version 2.1.4
+
+For build 11, commit 42c3b5f, once Apple has approved 2.1.3. "What's New in This Version" takes 4,000 characters:
+
+```text
+More room when you hold your iPhone sideways: the clip list shows several clips at once, and the big picture reaches the edges.
+Search results stay above the keyboard.
+Small text is easier to read.
+After you remove all your clips, the app soon frees the space their footage took.
+```
+
+This version deletes the last copies when it is opened twice in a row with an empty list. The privacy policy says that they stay for as long as the list is empty. That sentence has to change when the update comes out.
+
 ## Google Play
 
 These texts are for version 1.1, the first one on Google Play. They were compared with its code, commit 1c93218, on 22 December 2026.
