@@ -1,0 +1,14 @@
+{
+  "$schema": "https://aka.ms/CsWin32.schema.json",
+  "allowMarshaling": false,
+  "useSafeHandles": false,
+  "comInterop": {
+    "preserveSigMethods": [
+      "IMFSourceReader.ReadSample",
+      "IMFSourceReader.SetCurrentMediaType",
+      "IMFSourceReader.SetStreamSelection",
+      "IMFSourceReader.GetNativeMediaType",
+      "IMFSourceReader.GetPresentationAttribute"
+    ]
+  }
+}
