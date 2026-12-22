@@ -107,7 +107,7 @@ public sealed partial class Store(string home)
 
         double from = Math.Max(0, shot.Start - 5), to = Math.Min(shot.SourceDuration, shot.End + 5);
         if (to - from < shot.SourceDuration * 0.9 && Movie.Knows(shot.Path) && Movie.TryRead(shot.Path) is { Video: { } video } movie
-            && Splicer.Obstacle(movie, movie) is null)
+            && Splicer.Obstacle(movie, movie, movie) is null)
         {
             // Starting at a picture that stands on its own, the copy needs nothing hidden in front of it.
             from = Splicer.CleanStart(movie, from);

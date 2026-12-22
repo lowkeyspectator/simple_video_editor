@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace SimpleVideoEditor.Mp4;
 
@@ -53,6 +54,7 @@ public sealed class Movie
         }
         if (index is null) throw new InvalidDataException("The video has no index. It may not have finished downloading or recording.");
         movie.Parse(index, fragments);
+        movie.Video?.LookAtKeys(file);
         return movie;
 
         byte[] Load(long at, long length)
@@ -175,40 +177,54 @@ public sealed class Track
     public (int Channels, int SampleRate) Sound => Entries.Count == 0 || Entries[0].Length < 36 ? (0, 0) : Audio.Format(Entries[0]);
 
     internal bool IsKey(int i) => Keys is null || Keys[i];
+    /// <summary>False when its key pictures still lean on earlier footage, so that joining there would go wrong.</summary>
+    internal bool Cuts { get; private set; } = true;
+
+    /// <summary>Some H.264 encoders mark pictures as key that don't make a decoder start afresh. A few of them tell.</summary>
+    internal void LookAtKeys(SafeFileHandle file)
+    {
+        if (Keys is null || !Codec.StartsWith("avc", StringComparison.Ordinal)) return;
+        for (int i = 1, looked = 0; i < Count && looked < 4 && Cuts; i++)
+            if (Keys[i]) { looked++; Cuts = Picture.RoleOf(Entries[Math.Min(EntryOf?[i] ?? 0, Entries.Count - 1)], file, Offsets[i], Sizes[i]) is Picture.Role.Fresh or Picture.Role.Unknown; }
+    }
+
     /// <summary>When sample i is shown, in the track's own units.</summary>
     internal long ShownAt(int i) => Times[i] + Shifts[i];
 
-    /// <summary>When every picture is shown, in seconds from the start of the video, in order.</summary>
-    public double[] ShownTimes()
+    /// <summary>
+    /// The pictures people see, in order: when each appears, in seconds from the start of the video, and its place in
+    /// the file. Leaves out those that are gone in a blink, which is how joining without loss hides some.
+    /// </summary>
+    private List<(double Time, int Sample)> Seen()
     {
-        var times = new List<double>(Count);
+        var seen = new List<(double, int)>(Count);
         var shown = new long[Count];
-        for (var i = 0; i < Count; i++) shown[i] = ShownAt(i);
-        Array.Sort(shown);
+        var index = new int[Count];
+        for (var i = 0; i < Count; i++) { shown[i] = ShownAt(i); index[i] = i; }
+        Array.Sort(shown, index);
         foreach (var e in Timeline)
         {
             var end = e.Media + (long)Math.Round(e.Length * Timescale);
             var i = Array.BinarySearch(shown, e.Media);
             if (i < 0) i = Math.Max(0, ~i - 1);      // a picture already showing when this part begins
-            for (; i < shown.Length && shown[i] < end; i++) times.Add(e.At + Math.Max(0, shown[i] - e.Media) / (double)Timescale);
+            for (; i < shown.Length && shown[i] < end; i++)
+            {
+                var from = Math.Max(shown[i], e.Media);
+                var to = i + 1 < shown.Length ? Math.Min(shown[i + 1], end) : end;
+                if (to - from >= Timescale * 0.0005) seen.Add((e.At + (from - e.Media) / (double)Timescale, index[i]));
+            }
         }
-        return [.. times];
+        return seen;
     }
 
-    /// <summary>When the pictures that decode on their own are shown, in seconds from the start of the video, in order.</summary>
-    public double[] KeyTimes()
+    /// <summary>When every picture is shown, and when those are that decode on their own. In seconds from the start of the video, in order.</summary>
+    public (double[] All, double[] Keys) ShownTimes()
     {
-        var times = new List<double>();
-        foreach (var e in Timeline)
-        {
-            var end = e.Media + (long)Math.Round(e.Length * Timescale);
-            var from = times.Count;
-            for (var i = 0; i < Count; i++)
-                if (IsKey(i) && ShownAt(i) is var shown && shown >= e.Media && shown < end) times.Add(e.At + (shown - e.Media) / (double)Timescale);
-            times.Sort(from, times.Count - from, null);
-        }
-        return [.. times];
+        var seen = Seen();
+        return ([.. seen.Select(s => s.Time)], [.. seen.Where(s => IsKey(s.Sample)).Select(s => s.Time)]);
     }
+
+    public double[] KeyTimes() => ShownTimes().Keys;
 
     internal static Track Parse(byte[] d, int from, int to)
     {
@@ -368,11 +384,12 @@ public sealed class Track
     internal void Finish(uint movieScale)
     {
         if (Count == 0) return;
-        long first = long.MaxValue, last = 0;
+        long first = long.MaxValue, final = long.MinValue, last = 0;
         for (var i = 0; i < Count; i++)
         {
-            first = Math.Min(first, ShownAt(i));
-            last = Math.Max(last, ShownAt(i) + Times[i + 1] - Times[i]);
+            var shown = ShownAt(i);
+            first = Math.Min(first, shown);
+            if (shown > final) (final, last) = (shown, shown + Times[i + 1] - Times[i]);
         }
         var parts = new List<Edit>();
         double at = 0;

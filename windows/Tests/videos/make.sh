@@ -22,7 +22,8 @@ aac="-c:a aac -b:a 96k"
 ) &
 from -i count30.mp4 -c:v libx264 -preset veryfast -crf 26 -g 300 -keyint_min 300 -sc_threshold 0 -bf 3 $aac long.mp4 &
 from -i count30.mp4 -c:v libx264 -preset veryfast -crf 26 -x264-params keyint=60:min-keyint=60:open-gop=1:bframes=3 $aac opengop.mp4 &
-from -i count30.mp4 -c:v libx265 -preset superfast -x265-params log-level=error:keyint=60:min-keyint=60 -crf 28 -tag:v hvc1 $aac hevc.mp4 &
+from -i count30.mp4 -c:v libx265 -preset superfast -x265-params log-level=error:keyint=60:min-keyint=60:open-gop=0 -crf 28 -tag:v hvc1 $aac hevc.mp4 &
+from -i count30.mp4 -c:v libx265 -preset superfast -x265-params log-level=error:keyint=60:min-keyint=60:open-gop=1:bframes=4 -crf 28 -tag:v hvc1 $aac hevc-open.mp4 &
 from -i count30.mp4 -vf scale=out_color_matrix=bt2020:out_range=tv,format=yuv420p10le -c:v libx265 -preset superfast -crf 28 -tag:v hvc1 \
   -x265-params log-level=error:keyint=60:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc \
   -color_primaries bt2020 -color_trc arib-std-b67 -colorspace bt2020nc $aac hdr.mp4 &

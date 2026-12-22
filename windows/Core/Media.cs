@@ -37,11 +37,12 @@ public sealed record MediaInfo
     {
         if (movie.Video is not { } video || movie.Duration <= 0) return null;
         var (width, height) = video.Shown;
+        var (times, keys) = video.ShownTimes();
         return new()
         {
             File = movie.Path, Movie = movie, Bytes = movie.Bytes, Duration = movie.Duration,
             Width = width, Height = height, HasSound = movie.Sound is not null,
-            Frames = new(video.ShownTimes(), movie.Duration, video.KeyTimes()),
+            Frames = new(times, movie.Duration, keys),
         };
     }
 }

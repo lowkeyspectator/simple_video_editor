@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace SimpleVideoEditor.Mp4;
 
@@ -76,16 +77,59 @@ internal static class Audio
         return w.Done();
     }
 
-    /// <summary>One packet of digital silence, for clips that have no sound of their own.</summary>
+    /// <summary>One packet of digital silence, for clips that have no sound of their own. Null when the format has none that is sure to work.</summary>
     internal static byte[]? Silence(byte[] entry)
     {
-        if (Settings(entry) is not { Length: >= 2 } s || s[0] >> 3 != 2) return null;      // plain AAC only
-        return ((s[1] >> 3) & 15) switch
+        // AAC, with or without its two add-ons for low bit rates.
+        if (Settings(entry) is not { Length: >= 2 } s || s[0] >> 3 is not (2 or 5 or 29)) return null;
+        // What each speaker layout is made of: 0 is one channel, 1 a pair, 3 the bass channel.
+        int[]? elements = ((s[1] >> 3) & 15) switch { 1 => [0], 2 => [1], 3 => [0, 1], 4 => [0, 1, 0], 5 => [0, 1, 1], 6 => [0, 1, 1, 3], 7 => [0, 1, 1, 1, 3], _ => null };
+        if (elements is null) return null;
+
+        var bits = new System.Text.StringBuilder();
+        var seen = new int[4];
+        foreach (var e in elements)
         {
-            1 => [0x00, 0xC8, 0x00, 0x80, 0x23, 0x80],
-            2 => [0x21, 0x00, 0x49, 0x90, 0x02, 0x19, 0x00, 0x23, 0x80],
-            _ => null,
-        };
+            Put(e, 3);
+            Put(seen[e]++, 4);
+            if (e == 1) { Put(1, 1); Window(); Put(0, 2); Channel(); Channel(); }       // a pair shares its window
+            else { Put(140, 8); Window(); Put(0, 3); }
+        }
+        Put(7, 3);
+        while (bits.Length % 8 != 0) bits.Append('0');
+        return Convert.FromHexString(string.Concat(bits.ToString().Chunk(8).Select(b => Convert.ToByte(new string(b), 2).ToString("X2"))));
+
+        void Put(int value, int count) => bits.Append(Convert.ToString(value, 2).PadLeft(count, '0'));
+        void Window() => Put(0b00010000000, 11);        // one long window with nothing in it
+        void Channel() { Put(140, 8); Put(0, 3); }      // a volume, and none of the optional parts
+    }
+
+    /// <summary>Whether two recordings' sound can follow each other in one track.</summary>
+    internal static bool SoundsLike(byte[] a, byte[] b)
+    {
+        if (Encoding.Latin1.GetString(a, 4, 4) != Encoding.Latin1.GetString(b, 4, 4) || Format(a) != Format(b)) return false;
+        byte[]? x = Settings(a), y = Settings(b);
+        return (x is null) == (y is null) && (x is null || x[0] >> 3 == y![0] >> 3);
+    }
+
+    /// <summary>Seconds of sound in one packet.</summary>
+    internal static double PacketLength(Track t)
+    {
+        var lengths = new long[Math.Min(t.Count, 99)];
+        for (var i = 0; i < lengths.Length; i++) lengths[i] = t.Times[i + 1] - t.Times[i];
+        Array.Sort(lengths);
+        return lengths[lengths.Length / 2] / (double)t.Timescale;
+    }
+
+    /// <summary>Whether a video's sound can be cut and joined packet by packet.</summary>
+    internal static bool CanCut(Movie movie)
+    {
+        if (movie.Sound is not { } t) return true;
+        if (Standard(t.Entries[0]) is null || !t.Entries.TrueForAll(e => SoundsLike(t.Entries[0], e))) return false;
+        // Long packets would put the sound too far from the picture.
+        if (PacketLength(t) is <= 0 or > 0.05) return false;
+        // Where silence can't be made, there must be sound from beginning to end.
+        return Silence(t.Entries[0]) is not null || (t.Timeline.Length == 1 && t.Timeline[0].At < 0.05 && t.Duration > movie.Duration - 0.05);
     }
 }
 
@@ -115,10 +159,80 @@ internal static class Picture
         return w.Done();
     }
 
-    /// <summary>
-    /// The decoder's start-up data (SPS, PPS and so on) as it would appear inside the picture data. Repeated where
-    /// footage from another recording begins, for players that only read it once at the start of a file.
-    /// </summary>
+    /// <summary>Whether two recordings can share a file without one of them getting the other's colours.</summary>
+    internal static bool LooksLike(byte[] a, byte[] b)
+    {
+        return Look(a) == Look(b);
+
+        static (int Depth, bool Hdr) Look(byte[] e)
+        {
+            int depth = 8, transfer = 0;
+            foreach (var (type, start, _) in Box.In(e, 86, e.Length))
+            {
+                if (type == "avcC") depth = e[start + 1] is 110 or 122 or 244 ? 10 : 8;
+                else if (type == "hvcC") depth = 8 + (e[start + 17] & 7);
+                else if (type == "vpcC") depth = e[start + 6] >> 4;
+                else if (type == "av1C") depth = (e[start + 2] & 0x40) != 0 ? 10 : 8;
+                else if (type == "colr" && Encoding.Latin1.GetString(e, start, 4) is "nclx" or "nclc") transfer = Box.U16(e, start + 6);
+            }
+            return (depth, transfer is 16 or 18);
+        }
+    }
+
+    internal enum Role
+    {
+        Unknown,
+        Ordinary,
+        /// <summary>No other picture leans on it.</summary>
+        Spare,
+        /// <summary>Decoders forget everything before it.</summary>
+        Fresh,
+        /// <summary>Decoding can start here, but decoders that are already running don't forget. Only HEVC has these.</summary>
+        Open,
+    }
+
+    /// <summary>What a stored picture means to a decoder, told from its first bytes.</summary>
+    internal static Role RoleOf(byte[] entry, SafeFileHandle file, long at, int size)
+    {
+        foreach (var (_, header, hevc, layers) in Pieces(entry, file, at, size))
+        {
+            if (hevc)
+            {
+                int kind = (header >> 9) & 63, layer = (header & 7) - 1;
+                if (kind < 32) return kind == 21 ? Role.Open : kind is >= 16 and <= 20 ? Role.Fresh : kind <= 14 && kind % 2 == 0 && layer == layers - 1 ? Role.Spare : Role.Ordinary;
+            }
+            else if (((header >> 8) & 31) is >= 1 and <= 5 and var kind) return kind == 5 ? Role.Fresh : (header >> 13 & 3) == 0 ? Role.Spare : Role.Ordinary;
+        }
+        return Role.Unknown;
+    }
+
+    /// <summary>The changes that make decoders forget everything before a picture that is only an open start.</summary>
+    internal static (int At, byte Value)[] Freshen(byte[] entry, SafeFileHandle file, long at, int size) =>
+        [.. Pieces(entry, file, at, size).Where(p => p.Hevc && ((p.Header >> 9) & 63) == 21).Select(p => (p.At, (byte)((p.Header >> 8 & 0x81) | 18 << 1)))];
+
+    /// <summary>A stored picture is a row of pieces, each led by its length. Gives where each piece's own first two bytes are, and what they say.</summary>
+    private static IEnumerable<(int At, int Header, bool Hevc, int Layers)> Pieces(byte[] entry, SafeFileHandle file, long at, int size)
+    {
+        int prefix = 0, layers = 0;
+        var hevc = false;
+        foreach (var (type, start, _) in Box.In(entry, 86, entry.Length))
+        {
+            if (type == "avcC") prefix = (entry[start + 4] & 3) + 1;
+            else if (type == "hvcC") (hevc, prefix, layers) = (true, (entry[start + 21] & 3) + 1, (entry[start + 21] >> 3) & 7);
+        }
+        if (prefix == 0) yield break;
+        var head = new byte[prefix + 2];
+        for (long p = 0; p + head.Length <= size;)
+        {
+            if (RandomAccess.Read(file, head, at + p) < head.Length) yield break;
+            long length = 0;
+            for (var i = 0; i < prefix; i++) length = length << 8 | head[i];
+            yield return ((int)p + prefix, head[prefix] << 8 | head[prefix + 1], hevc, layers);
+            p += prefix + length;
+        }
+    }
+
+    /// <summary>The decoder's start-up data (SPS, PPS and so on) as it would appear inside the picture data.</summary>
     internal static byte[]? StartUp(byte[] entry)
     {
         foreach (var (type, start, _) in Box.In(entry, 86, entry.Length))
@@ -190,4 +304,5 @@ internal sealed class BoxWriter
     internal void Bytes(ReadOnlySpan<byte> v) => v.CopyTo(Next(v.Length));
     internal void Text(string v) => Encoding.Latin1.GetBytes(v, Next(v.Length));
     internal byte[] Done() => data[..at];
+    internal void Clear() => at = 0;
 }

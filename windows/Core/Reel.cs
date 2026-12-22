@@ -63,7 +63,14 @@ public sealed class Reel
             var rate = (int)Math.Round(source.Frames.Rate);
             rates[rate] = rates.GetValueOrDefault(rate) + piece.Length;
 
-            var why = Untouchable(pieces[0].Source, source) ?? (shot.Pace != 1 ? "a changed speed" : shot.Loudness != 1 ? "a changed volume" : null);
+        }
+        var first = pieces[0].Source.Movie;
+        var heard = pieces.Select(p => p.Source.Movie).FirstOrDefault(m => m?.Sound is not null);
+        foreach (var (shot, source) in pieces.Select(p => (p.Shot, p.Source)))
+        {
+            var why = source.Movie is not { } movie ? "a file type that can't be copied as it is"
+                : first is not null && Splicer.Obstacle(first, movie, heard) is { } reason ? reason       // without an index, the first clip already rules it out
+                : shot.Pace != 1 ? "a changed speed" : shot.Loudness != 1 ? "a changed volume" : null;
             if (why is not null && !obstacles.Exists(o => o.Title == shot.Title)) obstacles.Add(new(shot.Title, why));
         }
         Pieces = pieces;
@@ -76,11 +83,6 @@ public sealed class Reel
         Rate = Math.Clamp(rates.MaxBy(r => r.Value).Key, 1, 60);
         LongSide = pieces.Where(p => p.Source.Upright == Upright).Select(p => Math.Max(p.Source.Width, p.Source.Height)).Append(1920).Max();
     }
-
-    private static string? Untouchable(MediaInfo first, MediaInfo other) =>
-        other.Movie is not { } movie ? "a file type that can't be copied as it is"
-        : first.Movie is not { } a ? null       // the first clip already rules it out
-        : Splicer.Obstacle(a, movie);
 
     /// <summary>
     /// The finished picture. Never smaller than the largest footage unless asked, and upright when most of the
