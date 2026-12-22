@@ -7,7 +7,7 @@
 # DRY=1 stops after signing, before anything is sent.
 
 set -euo pipefail
-stop() { echo "$*" >&2; exit 1; }
+source "$(dirname "$0")/apple.sh"
 [ $# = 2 ] || stop "Usage: release-mac.sh COMMIT EMPTY_FOLDER"
 ID=io.github.lowkeyspectator.simplevideoeditor
 NAME=simple_video_editor
@@ -18,48 +18,11 @@ OUT=$2
 mkdir -p "$OUT/src" "$OUT/unpacked"
 OUT=$(cd "$OUT" && pwd)
 
-# Keeps Xcode's chatter in a file, and shows the end of it if something fails. Email addresses are hidden.
-quietly() {
-    local what=$1 log="$OUT/$1.log"
-    shift
-    "$@" > "$log" 2>&1 && return
-    echo "This step failed: $what" >&2
-    grep -vE '^[[:space:]]*$|_createLoggingBundle' "$log" | tail -20 | sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/<email>/g' >&2
-    return 1
-}
-
-# Anyone can read what's inside an app, so nothing in it should come from the computer it was built on.
-# Short names are left out, because they turn up inside ordinary words.
-private_text() {
-    local n words=(-e /Users/ -e /private/tmp/ -e /var/folders/)
-    for n in "$(id -un)" "$(id -F)" "$(scutil --get ComputerName 2> /dev/null)"; do [ ${#n} -lt 5 ] || words+=(-e "$n"); done
-    grep -iF "${words[@]}" | sort -u | head -5
-}
-
-# The team comes from Xcode's own sign-in, so that it isn't written down in a public place.
-options() {
-    local team
-    team=$(defaults export com.apple.dt.Xcode - | python3 -I -c 'import plistlib, sys
-p = plistlib.loads(sys.stdin.buffer.read())
-teams = sorted({t["teamID"] for v in p["IDEProvisioningTeamByIdentifier"].values() for t in v if not t["isFreeProvisioningTeam"]})
-sys.exit("Xcode is signed in to more than one team.") if len(teams) > 1 else print(teams[0])') || stop "Can't tell which developer team to sign with. Is Xcode signed in?"
-    cat > "$2" << END
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>method</key><string>developer-id</string>
-<key>destination</key><string>$1</string>
-<key>signingStyle</key><string>automatic</string>
-<key>teamID</key><string>$team</string>
-</dict></plist>
-END
-}
-
 # Build what is in the commit, never what is in the working folder.
 git -C "$REPO" archive "$COMMIT" apple | tar -x -C "$OUT/src"
 quietly build xcodebuild archive -quiet -project "$OUT/src/apple/SimpleVideoEditor.xcodeproj" -scheme SimpleVideoEditor \
     -configuration Release -destination 'generic/platform=macOS' -archivePath "$OUT/app.xcarchive" -derivedDataPath "$OUT/dd" ARCHS=arm64
-options export "$OUT/export.plist"
+options developer-id export "$OUT/export.plist"
 quietly sign xcodebuild -exportArchive -archivePath "$OUT/app.xcarchive" -exportPath "$OUT/signed" -exportOptionsPlist "$OUT/export.plist" -allowProvisioningUpdates
 app=$OUT/signed/$NAME.app
 codesign --verify --strict --deep "$app"
@@ -78,7 +41,7 @@ echo "version   $V ($(info CFBundleVersion)), macOS $(info LSMinimumSystemVersio
 echo "signed    until $(cd "$OUT" && codesign -d --extract-certificates="$OUT/certificate" "$app" 2> /dev/null; openssl x509 -inform DER -in "$OUT/certificate0" -noout -enddate | cut -d= -f2)"
 [ -z "${DRY:-}" ] || { echo "Stopped here because of DRY. Nothing was sent to Apple."; exit 0; }
 
-options upload "$OUT/upload.plist"
+options developer-id upload "$OUT/upload.plist"
 quietly send xcodebuild -exportArchive -archivePath "$OUT/app.xcarchive" -exportPath "$OUT/upload" -exportOptionsPlist "$OUT/upload.plist" -allowProvisioningUpdates
 echo "Sent to Apple. This usually takes a few minutes."
 approved=

@@ -1,12 +1,6 @@
 #!/bin/bash
 # Checks a built iPhone app for what Apple's upload check rejects, as far as that's possible without an account.
-# Anyone can read what's inside an app, so nothing in it should come from the computer it was built on.
-# Short names are left out, because they turn up inside ordinary words.
-private_text() {
-    local n words=(-e /Users/ -e /private/tmp/ -e /var/folders/)
-    for n in "$(id -un)" "$(id -F)" "$(scutil --get ComputerName 2> /dev/null)"; do [ ${#n} -lt 5 ] || words+=(-e "$n"); done
-    grep -iF "${words[@]}" | sort -u | head -5
-}
+source "$(dirname "$0")/apple.sh"
 A="$1"; P="$A/Info.plist"; bad=0
 get() { /usr/libexec/PlistBuddy -c "Print :$1" "$P" 2>/dev/null; }
 ok() { echo "ok    $1"; }; no() { echo "WRONG $1"; bad=$((bad+1)); }

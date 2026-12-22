@@ -1,6 +1,6 @@
 <!--
 DRAFT, written on 21 December 2026 while the app was still being built. Before publishing:
-1. Fill in both places in [BRACKETS].
+1. Fill in the place in [BRACKETS], and check that "Tested on" is still right.
 2. Try every line under "What it does" in the finished app. Change or delete what isn't true.
 3. Compare "Install" with windows/README.md, and with the pictures that the build job "How Windows greets a download" takes.
 4. Delete this comment and the one under "Known problems".
@@ -8,7 +8,7 @@ Title of the release: simple_video_editor 1.0 for Windows. Tag: windows-v1.0
 -->
 Pick the best moments out of long videos and join them into one highlights video.
 
-**Needs:** Windows 10 version 2004 or later, or Windows 11, with an Intel, AMD or Arm processor. Tested on **[WINDOWS VERSIONS]**.
+**Needs:** Windows 10 version 2004 or later, or Windows 11, with an Intel, AMD or Arm processor. Tested on Windows 11 (Arm) and Windows Server 2025 (Intel and AMD), both on virtual machines without a graphics chip or sound. **Nobody has tried it on an ordinary PC yet**, so please report what doesn't work there.
 
 ## Install
 
