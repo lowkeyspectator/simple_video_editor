@@ -27,7 +27,9 @@ ArchitecturesInstallIn64BitMode=x64compatible or arm64
 ; Windows 10 version 2004
 MinVersion=10.0.19041
 WizardStyle=modern dynamic windows11
+WizardSizePercent=100
 WizardSmallImageFile=setup.png
+WizardSmallImageFileDynamicDark=setup.png
 SetupIconFile=App\Assets\icon.ico
 UninstallDisplayName={#Name}
 UninstallDisplayIcon={app}\{#Name}.exe

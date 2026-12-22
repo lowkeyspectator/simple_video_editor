@@ -5,7 +5,7 @@ The native Windows version, written in C# with WinUI 3, the toolkit behind Windo
 ## Get it
 
 1. Download `simple_video_editor-1.0-windows-setup.exe` from the [releases page](https://github.com/lowkeyspectator/simple_video_editor/releases). It has the right version for every PC, with an Intel, AMD or Arm processor.
-2. Open it. The app isn't signed yet, so Windows says that it doesn't know it: choose **More info**, then **Run anyway**.
+2. Open it. Windows says that it protected your PC, because the app isn't signed yet and Windows doesn't know it. Click **More info**, then **Run anyway**.
 3. Click **Install**. The app opens, and from then on it is in the Start menu.
 
 It needs Windows 10 version 2004 or later, no administrator and nothing else. A newer version installs over the older one. To remove the app, open Windows Settings and look under Apps. Your highlights and their footage stay.

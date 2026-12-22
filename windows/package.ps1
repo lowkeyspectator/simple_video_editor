@@ -34,7 +34,7 @@ the work of many more people. Their terms are below too. Microsoft lets apps pas
 who use them accept its terms, so by using simple_video_editor you do. The part of .NET that calls Windows comes from the
 Windows SDK, and its terms are at https://aka.ms/WinSDKLicenseURL
 '@, ('=' * 100), 'simple_video_editor', '', (Get-Content LICENSE -Raw).Trim())
-$terms | Group-Object Text | ForEach-Object { $lines += ('=' * 100), (($_.Group.From | Select-Object -Unique) -join "`r`n"), '', $_.Name }
+foreach ($text in $terms.Text | Select-Object -Unique) { $lines += ('=' * 100), ((($terms | Where-Object Text -CEQ $text).From | Select-Object -Unique) -join "`n"), '', $text }
 Set-Content "$out\Licenses.txt" (($lines -join "`n") -replace "`r?`n", "`r`n")
 
 $files = Get-ChildItem $out -Recurse -File

@@ -7,7 +7,6 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
-using Data = System.Runtime.InteropServices.ComTypes.IDataObject;
 
 public sealed class Shown
 {
@@ -130,8 +129,17 @@ public static class Desk
         }
     }
 
-    public static void Click(int x, int y)
+    /// <summary>A real click. Whatever else lies over the window at that place is put out of sight first.</summary>
+    public static void Click(IntPtr window, int x, int y)
     {
+        for (var i = 0; i < 6; i++)
+        {
+            var top = GetAncestor(WindowFromPoint(new() { X = x, Y = y }), 2);
+            if (top == IntPtr.Zero || top == window || Look(top).Kind == Look(window).Kind) break;
+            Console.WriteLine($"Hidden: {Look(top)}");
+            ShowWindow(top, 0);
+            System.Threading.Thread.Sleep(400);
+        }
         SetCursorPos(x, y);
         System.Threading.Thread.Sleep(80);
         mouse_event(2, 0, 0, 0, IntPtr.Zero);
@@ -158,28 +166,18 @@ public static class Desk
         void GetUIName([MarshalAs(UnmanagedType.LPWStr)] out string name);
         void GetIconLocation([MarshalAs(UnmanagedType.LPWStr)] out string path, out int index);
         [PreserveSig] int IsRecommended();
-        void MakeDefault([MarshalAs(UnmanagedType.LPWStr)] string why);
-        void Invoke(Data file);
     }
     [ComImport, Guid("973810ae-9599-4b88-9e4d-6ee98c9552da"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IEnumAssocHandlers { [PreserveSig] int Next(uint count, out IAssocHandler handler, out uint fetched); }
-    [ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IShellItem { void BindToHandler(IntPtr context, in Guid handler, in Guid kind, out Data data); }
     [DllImport("shell32", CharSet = CharSet.Unicode, PreserveSig = false)] static extern void SHAssocEnumHandlers(string kind, int filter, out IEnumAssocHandlers list);
-    [DllImport("shell32", CharSet = CharSet.Unicode, PreserveSig = false)] static extern void SHCreateItemFromParsingName(string path, IntPtr context, in Guid kind, out IShellItem item);
     [DllImport("shlwapi", CharSet = CharSet.Unicode)] static extern int AssocQueryStringW(int flags, int what, string kind, string extra, StringBuilder text, ref int size);
-
-    static IEnumerable<IAssocHandler> Handlers(string kind)
-    {
-        SHAssocEnumHandlers(kind, 0, out var list);
-        while (list.Next(1, out var handler, out var fetched) == 0 && fetched == 1) yield return handler;
-    }
 
     /// <summary>What File Explorer lists under "Open with".</summary>
     public static List<string> Offered(string kind)
     {
         var all = new List<string>();
-        foreach (var handler in Handlers(kind))
+        SHAssocEnumHandlers(kind, 0, out var list);
+        while (list.Next(1, out var handler, out var fetched) == 0 && fetched == 1)
         {
             handler.GetName(out var path);
             handler.GetUIName(out var name);
@@ -194,20 +192,6 @@ public static class Desk
         var size = 1000;
         var text = new StringBuilder(size);
         return AssocQueryStringW(0, 2, kind, null, text, ref size) == 0 ? text.ToString() : "nothing";
-    }
-
-    public static bool OpenWith(string file, string program)
-    {
-        foreach (var handler in Handlers(System.IO.Path.GetExtension(file)))
-        {
-            handler.GetName(out var path);
-            if (!path.Equals(program, StringComparison.OrdinalIgnoreCase)) continue;
-            SHCreateItemFromParsingName(file, IntPtr.Zero, typeof(IShellItem).GUID, out var item);
-            item.BindToHandler(IntPtr.Zero, new Guid("B8C0BD9F-ED24-455c-83E6-D5390C4FE8C4"), typeof(Data).GUID, out var data);
-            handler.Invoke(data);
-            return true;
-        }
-        return false;
     }
 }
 '@
@@ -240,5 +224,5 @@ function Invoke-Click($window, $name) {
     $part = Wait-For { Find-Part $window $name } 5
     if (!$part) { throw "There is no $name in $window" }
     $place = $part.Current.BoundingRectangle
-    [Desk]::Click($place.X + $place.Width / 2, $place.Y + $place.Height / 2)
+    [Desk]::Click($window.Handle, $place.X + $place.Width / 2, $place.Y + $place.Height / 2)
 }

@@ -55,12 +55,14 @@ Check "Windows lists it among the installed apps: $($about.DisplayName) $($about
 $offered = [Desk]::Offered('.mp4')
 $offered | ForEach-Object { "        $_" }
 Check '"Open with" offers it for videos' ($offered -match [Regex]::Escape($exe))
+$command = (Get-Item "$entry\shell\open\command" -ErrorAction Ignore)?.GetValue('')
+Check 'and would start it with the video' ($command -eq "`"$exe`" `"%1`"")
 Check "what opens videos by itself is as before: $usual" ([Desk]::Usual('.mp4') -eq $usual)
 $sample = Get-Item 'windows\App\Tour\videos\Final*.mp4'
 $video = Join-Path ([Environment]::GetFolderPath('MyVideos')) $sample.Name
 Copy-Item -LiteralPath $sample.FullName $video
 $first = (App).Id
-Check 'it can be told to open one' ([Desk]::OpenWith($video, $exe))
+Start-Process $exe "`"$video`""
 Check 'the open window shows that video' (Wait-For { (App).MainWindowTitle -like 'Final*simple_video_editor' } 15)
 Check 'without opening the app twice' (Wait-For { @(Get-Process simple_video_editor).Count -eq 1 -and (App).Id -eq $first } 5)
 "        its title: $((App).MainWindowTitle)"
