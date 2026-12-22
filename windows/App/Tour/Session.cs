@@ -18,6 +18,49 @@ internal sealed partial class Session : IDisposable
         Console.WriteLine($"{(good ? "ok      " : "FAILED  ")}{what}");
     }
 
+    /// <summary>
+    /// Does one part of a test. A console that comes up in the middle of it takes a click or a key, or closes a menu. When
+    /// something went wrong in such a part, nobody can tell why, so it starts over with all files as they were.
+    /// </summary>
+    /// <param name="root">Holds everything that the app reads and writes.</param>
+    /// <param name="passing">A folder in it that no other part needs.</param>
+    public static void Undisturbed(string root, string passing, Action part)
+    {
+        var kept = $"{root} kept";
+        var whole = Copied(root, kept, passing);
+        for (var again = 0; ; again++)
+        {
+            var (consoles, failures) = (Desktop.Consoles, Failures);
+            part();
+            if (Failures == failures || Desktop.Consoles == consoles || again == 2 || !whole || !Copied(kept, root, passing)) return;
+            Failures = failures;
+            Console.WriteLine("\n        A console came up in the middle of this part, so what went wrong in it doesn't count, and it starts over.");
+        }
+    }
+
+    /// <summary>Makes a folder hold the same files as another one, if they can be read right now.</summary>
+    private static bool Copied(string from, string to, string except)
+    {
+        try
+        {
+            Directory.CreateDirectory(to);
+            foreach (var file in Directory.GetFiles(to, "*", SearchOption.AllDirectories)) File.Delete(file);
+            foreach (var file in Directory.GetFiles(from, "*", SearchOption.AllDirectories))
+            {
+                var name = Path.GetRelativePath(from, file);
+                if (name.StartsWith(except + Path.DirectorySeparatorChar)) continue;
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(to, name))!);
+                File.Copy(file, Path.Combine(to, name));
+            }
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Console.WriteLine($"        This part can't start over: {e.Message}");
+            return false;
+        }
+    }
+
     /// <summary>Whether the app gets the rights it has for people, instead of those of an administrator.</summary>
     public static bool Plainly;
 

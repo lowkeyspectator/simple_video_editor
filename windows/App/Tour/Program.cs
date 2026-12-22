@@ -14,6 +14,7 @@ Out = Path.GetFullPath(args[2]);
 var parts = args[3..];
 Directory.CreateDirectory(Out);
 Console.OutputEncoding = System.Text.Encoding.UTF8;
+Desktop.Guard();
 Console.WriteLine($"Screen: {Desktop.Enlarge()}");
 Plainly = true;
 
@@ -164,7 +165,11 @@ object Saved(string file, double from, double to, double length, long? size = nu
 
 void Part(string name, Action run)
 {
-    if (parts.Length > 0 && !parts.Contains(name)) return;
+    if (parts.Length == 0 || parts.Contains(name)) Undisturbed(root, "Many videos", () => Try(name, run));
+}
+
+void Try(string name, Action run)
+{
     var clock = Stopwatch.StartNew();
     var began = DateTime.Now;
     Console.WriteLine($"\n{name}");

@@ -18,7 +18,8 @@ Console.OutputEncoding = System.Text.Encoding.UTF8;
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 Console.WriteLine($"Screen: {Desktop.Enlarge()}, {Environment.ProcessorCount} processor cores");
 Desktop.Dark(true);
-// Some of these machines open a console now and then, right over the app.
+Desktop.Guard();
+// Other windows may still come up over the app.
 new Thread(() => { while (true) { Thread.Sleep(400); Desktop.Uncover(); } }) { IsBackground = true }.Start();
 
 const ushort Ctrl = 0x11, Shift = 0x10, Alt = 0x12, Enter = 0x0D, Esc = 0x1B, Space = 0x20, End = 0x23, HomeKey = 0x24, Left = 0x25, Right = 0x27, F11 = 0x7A;
@@ -60,7 +61,11 @@ void Put(string from, string name, int days)
 
 void Part(string name, Action run)
 {
-    if (parts.Length > 0 && !parts.Contains(name)) return;
+    if (parts.Length == 0 || parts.Contains(name)) Undisturbed(root, "Finished", () => Try(name, run));
+}
+
+void Try(string name, Action run)
+{
     var clock = Stopwatch.StartNew();
     Console.WriteLine($"\n{name}");
     Desktop.Uncover();
