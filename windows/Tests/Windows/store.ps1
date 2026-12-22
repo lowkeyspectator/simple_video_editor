@@ -92,8 +92,7 @@ $video = Join-Path $videos $sample.Name
 Copy-Item -LiteralPath $sample.FullName $video
 [Hand]::Over($video, $kind)
 $shown = Wait-For { (App).MainWindowTitle -like 'Final*simple_video_editor' } 12
-# Only a note, until App.xaml.cs takes the files that Windows hands to a packaged app.
-"NOTE    while it runs, it changes to that video: $([bool]$shown)"
+Check 'while it runs, it changes to that video' $shown
 Check 'it is still one copy' ("$((Get-Process simple_video_editor -ErrorAction Ignore).Id)" -eq $app.Id)
 $null = $app.CloseMainWindow()
 Check 'it closes' $app.WaitForExit(5000)
