@@ -8,6 +8,7 @@ What it takes to publish the apps: release scripts, checks, and the pictures for
 - **`android/check-apk.sh APK`** checks an Android app before people get it: the key, the permissions, the version, and private names left inside.
 - **`android/notes-android-1.0.md`** and **`android/play-answers.md`** are drafts: the text for the first download, and the answers to Google Play's questions.
 - **`windows/release-windows.sh COMMIT FOLDER`** gets the Windows downloads that GitHub built and tested, and checks them with **`windows/check-windows.py`**. **`windows/notes-windows-1.0.md`** is the draft for the first download.
+- **`windows/microsoft-store.md`** says how the package for the Microsoft Store is made and tested, what is still missing, and the steps in Partner Center.
 - **`footage/`** makes the sample videos that the pictures show. Everything in them is drawn by `scenes.metal`, so no picture shows anything that belongs to someone else. `footage/make.sh FOLDER` makes all eight in about 3 minutes.
 - **`art/`** makes the icon and banner for Google Play and the pictures for the Microsoft Store: `art/make.sh`.
 - **`check-ios.sh APP`** checks a built iPhone app for what Apple's upload check rejects: the icon, the privacy file, missing explanations for permissions, private names left inside, and more.
