@@ -1,8 +1,8 @@
 // Makes the small sample films for the store pictures. Each repeats 24 seconds that our own scenes.metal draws, but they
-// are in the file only once: its tables name the same pictures again and again. So a film of 12 minutes takes a few MB,
-// and to every player it is 12 minutes long.
+// are in the file only once: its tables name the same pictures again and again. So a film of 12 minutes takes a few MB.
+// Players on a Mac play it like any other. Windows can't jump in it, so Program.cs makes a usual film of it first.
 //
-//   swiftc -O films.swift -o films && ./films <folder with scenes.metal and videos.txt> <folder for the films> [part of a name]
+//   swiftc -O films.swift -o films-maker && ./films-maker <folder with scenes.metal and videos.txt> <folder for the films> [part of a name]
 //
 // Each line of videos.txt: scene | seconds | Mbit/s | width | height | where the scene starts | date | name.
 // The dates are written as the time in London, which is also what the clocks of GitHub's machines show.
@@ -20,7 +20,7 @@ struct Film {
         let f = line.split(separator: "|").map(String.init), clock = DateFormatter()
         (clock.locale, clock.timeZone, clock.dateFormat) = (Locale(identifier: "en_US_POSIX"), .gmt, "yyyyMMddHHmm")
         (scene, seconds, width, height, start, date, name) = (Int32(f[0])!, Int(f[1])!, Int(f[3])!, Int(f[4])!, Double(f[5])!, clock.date(from: f[6])!, f[7])
-        // Three of them fill the window in the pictures. The others are only seen small.
+        // Three of them have fine details and fill the window in the pictures. The others look good with less.
         rate = ["Balloon festival", "Sunday match", "Fireworks over the bay"].contains(name) ? 3.5 : 1.5
     }
 }

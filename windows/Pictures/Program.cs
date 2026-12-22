@@ -121,7 +121,8 @@ void Take(Session app, string name)
 }
 
 void Go(Session app, double seconds) => ((RangeValuePattern)app.Get("Position in video", ControlType.Slider).GetCurrentPattern(RangeValuePattern.Pattern)).SetValue(seconds);
-void Pause(Session app) { if (app.Has("Pause", 0)) app.Keys(Space); app.Get("Play"); }
+// While it plays, the buttons hide after a while, so there may be no "Pause" to find.
+void Pause(Session app) { if (!app.Has("Play", 0)) app.Keys(Space); app.Get("Play"); }
 
 /// <summary>Stops at this moment. The click takes the keyboard's frame away from the time line.</summary>
 void Stop(Session app, double seconds)
@@ -205,10 +206,12 @@ try
         {
             app.Press($"Watch video, {film}*");
             app.Get("Pause");
+            Rest(1);
             foreach (var from in (double[])[22, Math.Floor(length / 48) * 24 - 2, length - 6])
             {
                 Go(app, from);
                 Rest(4);
+                Desktop.Point(900 + from % 50, 500);       // brings the buttons back
                 var now = app.Value(app.Get("Position in video", ControlType.Slider));
                 Check(now > from + 2.5 && now < from + 5.9, $"{film} plays from {from:0} s to {now:0.0} s");
             }
