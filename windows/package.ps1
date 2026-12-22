@@ -16,7 +16,7 @@ Get-ChildItem $out -Recurse -Filter *.pdb | Remove-Item
 # The app is built on the work of others, whose terms have to come with it. Tools that only help to build it stay out.
 $built = Get-Content windows\artifacts\obj\App\project.assets.json -Raw | ConvertFrom-Json -AsHashtable
 $store = @($built.packageFolders.Keys)[0]
-$parts = @(Get-ChildItem (Join-Path $store "microsoft.netcore.app.runtime.nativeaot.win-$arch") -Directory | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
+$parts = @((Get-ChildItem (Join-Path $store "microsoft.netcore.app.runtime.nativeaot.win-$arch") -Directory | Sort-Object LastWriteTime | Select-Object -Last 1).FullName)
 $parts += $built.libraries.Values | Where-Object { $_.type -eq 'package' -and $_.path -notmatch 'buildtools|illink|ilcompiler|cswin32|win32metadata|win32docs' } | ForEach-Object { Join-Path $store $_.path }
 $terms = foreach ($part in $parts) {
     foreach ($file in Get-ChildItem $part -File | Where-Object Name -Match '^(licen[sc]e|notice|third-?party-?notices)[^.]*(\.txt|\.md)?$') {
@@ -39,7 +39,7 @@ Set-Content "$out\Licenses.txt" (($lines -join "`n") -replace "`r?`n", "`r`n")
 
 $files = Get-ChildItem $out -Recurse -File
 '{0} files, {1:0.0} MB, with the terms of {2} packages:' -f $files.Count, (($files | Measure-Object Length -Sum).Sum / 1MB), @($terms.From | Select-Object -Unique).Count
-$files | Sort-Object Length -Descending | ForEach-Object { '  {0,9:N0}  {1}' -f $_.Length, [IO.Path]::GetRelativePath((Resolve-Path $out), $_.FullName) }
+$files | Sort-Object Length -Descending | ForEach-Object { '  {0,9:N0}  {1}' -f $_.Length, [IO.Path]::GetRelativePath((Resolve-Path $out).Path, $_.FullName) }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-[IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path $out), "$pwd\$zip", 'SmallestSize', $true)
+[IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path $out).Path, "$pwd\$zip", 'SmallestSize', $true)
 '{0}: {1:0.0} MB' -f (Split-Path $zip -Leaf), ((Get-Item $zip).Length / 1MB)
