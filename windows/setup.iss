@@ -22,6 +22,9 @@ DefaultDirName={autopf}\{#Name}
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 DisableFinishedPage=yes
+; Setup closes the app itself, see CloseApp. Otherwise it would leave that to Windows' Restart Manager, which closes every
+; program that has one of the files open. That brought down the whole machine that tries this installer.
+CloseApplications=no
 ArchitecturesAllowed=x64compatible or arm64
 ArchitecturesInstallIn64BitMode=x64compatible or arm64
 ; Windows 10 version 2004
@@ -80,15 +83,15 @@ function QueryFullProcessImageName(Process: THandle; Flags: DWORD; Path: String;
 function WaitForSingleObject(Process: THandle; Time: DWORD): DWORD; external 'WaitForSingleObject@kernel32.dll stdcall';
 function CloseHandle(Process: THandle): BOOL; external 'CloseHandle@kernel32.dll stdcall';
 
-{ Closes the app the way its own X does. While it exports it asks first, so this gives up after a while, and Setup then
-  says itself what is in its way. }
-procedure CloseApp;
+{ Closes the app the way its own X does. While it exports it asks first, so this gives up after a while. }
+function CloseApp: Boolean;
 var
   Window: HWND;
   Process: THandle;
   Id, Size: DWORD;
   Path: String;
 begin
+  Result := True;
   { The name that every app made with this toolkit has for its windows }
   Window := FindWindowEx(0, 0, 'WinUIDesktopWin32WindowClass', 0);
   while Window <> 0 do
@@ -100,7 +103,8 @@ begin
     if (QueryFullProcessImageName(Process, 0, Path, Size) <> 0) and (CompareText(Copy(Path, 1, Size), ExpandConstant('{app}\{#Name}.exe')) = 0) then
     begin
       PostMessage(Window, 16, 0, 0);
-      if WaitForSingleObject(Process, 10000) = 0 then Log('The app has closed.') else Log('The app is still open.');
+      Result := WaitForSingleObject(Process, 10000) = 0;
+      if Result then Log('The app has closed.') else Log('The app is still open.');
     end;
     CloseHandle(Process);
     Window := FindWindowEx(0, Window, 'WinUIDesktopWin32WindowClass', 0);
@@ -109,7 +113,12 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  CloseApp;
+  while not CloseApp do
+    if SuppressibleMsgBox('{#Name} is still open. If it is exporting, let it finish or stop it. Then click Retry.', mbInformation, MB_RETRYCANCEL, IDCANCEL) = IDCANCEL then
+    begin
+      Result := '{#Name} is still open, so nothing was changed.';
+      Exit;
+    end;
 end;
 
 procedure CurUninstallStepChanged(Step: TUninstallStep);

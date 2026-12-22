@@ -156,6 +156,10 @@ public static class Desk
         return false;
     }
 
+    /// <summary>For an app that doesn't answer for a while.</summary>
+    [DllImport("ntdll")] public static extern int NtSuspendProcess(IntPtr process);
+    [DllImport("ntdll")] public static extern int NtResumeProcess(IntPtr process);
+
     /// <summary>Ends the script if it takes too long, and says what is on the screen then.</summary>
     public static void Limit(int seconds)
     {
@@ -242,13 +246,14 @@ function Find-Part($window, $name) {
 }
 
 # Clicks on something until it has gone, as every button here goes when it is pressed. Gives the number of clicks.
-function Invoke-Click($window, $name) {
+# With -Once it doesn't look whether it has gone, for a window that is busy for a while.
+function Invoke-Click($window, $name, [switch] $Once) {
     foreach ($click in 1..4) {
         $part = Wait-For { Find-Part $window $name } 5
         if (!$part) { break }
         $place = $part.Current.BoundingRectangle
         if (![Desk]::Click($window, $place.X + $place.Width / 2, $place.Y + $place.Height / 2)) { break }
-        if (Wait-For { try { !(Find-Part $window $name) } catch { $true } } 4) { return $click }
+        if ($Once -or (Wait-For { try { !(Find-Part $window $name) } catch { $true } } 4)) { return $click }
     }
     Save-Picture 'no-click'
     throw "Can't press $name in $window. On the screen:`n  $([Desk]::Windows() -join "`n  ")"

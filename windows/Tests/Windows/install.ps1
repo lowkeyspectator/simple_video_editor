@@ -73,12 +73,27 @@ if ($Part -eq 'use') {
     Save-Picture 'open-with'
 
     "`nUpdating in the middle of playing"
-    # An earlier version of the app took GitHub's whole Arm machine down here, so nothing may come between.
+    # In the same go as "Open with", because this PowerShell then still has the app's file open. Setup must leave it alone.
     $running = App
     $again = Start-Process $setup.FullName '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=again.log' -Wait -PassThru
     Check "installing again works (code $($again.ExitCode))" ($again.ExitCode -eq 0 -and (Test-Path $exe))
     Check 'and closes the running app first, the way its own X does' ($running.HasExited -and (Select-String -Quiet 'The app has closed' again.log))
     if ($failed) { Get-Content again.log -Tail 60 -ErrorAction Ignore }
+
+    "`nUpdating while the app can't close yet"
+    Start-Process $link
+    $running = Wait-For { App } 30
+    Start-Sleep 2
+    [Desk]::NtSuspendProcess($running.Handle) | Out-Null
+    Invoke-Click (Open-Setup) 'Install' -Once | Out-Null
+    $question = Wait-For { [Desk]::Windows() | Where-Object { $_.Program -like '*-setup*' -and (Find-Part $_ 'Retry') } | Select-Object -First 1 } 25
+    Check 'the installer says that it is still open' $question
+    if ($question) { Save-Picture 'still-open' $question } else { Save-Picture 'failed'; [Desk]::Windows() | ForEach-Object { "        $_" } }
+    [Desk]::NtResumeProcess($running.Handle) | Out-Null
+    if ($question) { Invoke-Click $question 'Retry' | Out-Null }
+    Check 'and goes on once it has closed' (Wait-For { $running.HasExited -and (App) } 60)
+    (App).CloseMainWindow() | Out-Null
+    Check 'the new one closes too' (Wait-For { !(Get-Process simple_video_editor -ErrorAction Ignore) } 15)
 }
 
 if ($Part -eq 'remove') {
