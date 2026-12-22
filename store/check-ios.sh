@@ -1,5 +1,12 @@
 #!/bin/bash
 # Checks a built iPhone app for what Apple's upload check rejects, as far as that's possible without an account.
+# Anyone can read what's inside an app, so nothing in it should come from the computer it was built on.
+# Short names are left out, because they turn up inside ordinary words.
+private_text() {
+    local n words=(-e /Users/ -e /private/tmp/ -e /var/folders/)
+    for n in "$(id -un)" "$(id -F)" "$(scutil --get ComputerName 2> /dev/null)"; do [ ${#n} -lt 5 ] || words+=(-e "$n"); done
+    grep -iF "${words[@]}" | sort -u | head -5
+}
 A="$1"; P="$A/Info.plist"; bad=0
 get() { /usr/libexec/PlistBuddy -c "Print :$1" "$P" 2>/dev/null; }
 ok() { echo "ok    $1"; }; no() { echo "WRONG $1"; bad=$((bad+1)); }
@@ -41,5 +48,5 @@ use 'MPMediaLibrary|MPMediaQuery|MPMediaPicker' NSAppleMusicUsageDescription
 use 'CLLocationManager' NSLocationWhenInUseUsageDescription
 grep -qiE 'UIWebView|NSURLSession|URLSession|CFSocket|_getaddrinfo|nw_connection_create' "$T/s.txt" && echo "      network code found: $(grep -oiE 'UIWebView|NSURLSession|URLSession|CFSocket|_getaddrinfo|nw_connection_create' "$T/s.txt" | sort -u | tr '\n' ' ')" || ok "no network code"
 /usr/libexec/PlistBuddy -c "Print :CFBundleDocumentTypes" "$P" >/dev/null 2>&1 && { [ -n "$(get LSSupportsOpeningDocumentsInPlace)" ] && ok "opens documents, and says if in place" || no "document types without LSSupportsOpeningDocumentsInPlace"; }
-grep -iE "/Users/|$(id -un)" "$T/s.txt" | head -3 | sed 's/^/WRONG private text inside: /'
+private="$(private_text < "$T/s.txt")"; [ -z "$private" ] && ok "no private text inside" || no "private text inside: $private"
 rm -rf "$T"; echo; [ $bad = 0 ] && echo "Nothing wrong found." || echo "$bad things to fix."
