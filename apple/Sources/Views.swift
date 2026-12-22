@@ -149,7 +149,7 @@ struct ContentView: View {
         }
         .animation(still ? nil : .snappy(duration: 0.26), value: browsing)
         .sheet(isPresented: Binding(get: { browsing && compact && !m.shots.isEmpty }, set: { browsing = $0 })) {
-            Storyboard(close: { browsing = false })
+            Storyboard(compact: true, close: { browsing = false })
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationBackground(Color.window)
@@ -170,21 +170,10 @@ struct ContentView: View {
             }
         }
         .overlay(alignment: .top) {
-            if let message = m.toast {
-                HStack(spacing: 16) {
-                    Text(message).lineLimit(2)
-                    if let id = m.justAdded, m.shots.contains(where: { $0.id == id }) {
-                        Button("Trim") { m.show(.shot(id)) }
-                        Button("Undo") { m.undo() }
-                    } else if m.toastUndoes, m.canUndo {
-                        Button("Undo") { m.undo() }
-                    }
-                }
-                .font(.system(size: 14, weight: .semibold)).buttonStyle(.plain)
-                .padding(.horizontal, 20).frame(minHeight: 44).floating()
-                .frame(maxWidth: 500).padding(.horizontal, 16).padding(.top, topGap + 62)
-                .onAppear { AccessibilityNotification.Announcement(message).post() }
-                .transition(still ? .opacity : .move(edge: .top).combined(with: .opacity))
+            // Over the open clip list on a phone, the list shows this itself: nothing behind a sheet can be tapped.
+            if let message = m.toast, !(browsing && compact) {
+                ToastBar(message: message).padding(.horizontal, 16).padding(.top, topGap + 62)
+                    .transition(still ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
         .animation(still ? nil : .snappy(duration: 0.28), value: m.toast)
@@ -213,5 +202,29 @@ struct ContentView: View {
         #else
         8
         #endif
+    }
+}
+
+/// Says what just happened, with a way to take it back.
+struct ToastBar: View {
+    @EnvironmentObject private var m: Model
+    let message: String
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Text(message).lineLimit(2)
+            if let id = m.justAdded, m.shots.contains(where: { $0.id == id }) {
+                Button("Trim") { m.show(.shot(id)) }
+                undo
+            } else if m.toastUndoes, m.canUndo { undo }
+        }
+        .font(.system(size: 14, weight: .semibold)).buttonStyle(.plain)
+        .padding(.horizontal, 20).frame(minHeight: 44).floating()
+        .frame(maxWidth: 500)
+        .onAppear { AccessibilityNotification.Announcement(message).post() }
+    }
+
+    private var undo: some View {
+        Button { m.undo() } label: { Text("Undo").frame(minHeight: 44).contentShape(Rectangle()) }
     }
 }

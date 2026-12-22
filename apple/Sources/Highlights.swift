@@ -82,29 +82,14 @@ struct MoreMenu: View {
 
     var body: some View {
         Menu {
+            if let shot = m.editing {
+                ClipChoices(shot: shot)
+                Button("Split here") { m.split() }
+                Button("Remove clip", role: .destructive) { m.remove(shot.id) }
+                Divider()
+            }
             if m.showing != .nothing {
-                Menu("Playback speed") { SpeedChoices() }
-                Picker("Jump by", selection: $m.jump) {
-                    ForEach(Model.jumps, id: \.self) { value in Text(value.formatted() + " s").tag(value) }
-                }
-                .pickerStyle(.menu)
-                Picker("Quick add length", selection: $m.quick) {
-                    ForEach(Model.quickLengths, id: \.self) { value in Text("\(Int(value)) seconds").tag(value) }
-                }
-                .pickerStyle(.menu)
-                if m.selection != nil {
-                    Button("Zoom in") { m.zoomIn() }
-                    Button("Zoom out") { m.zoomOut() }
-                }
-                if m.isVideo {
-                    Button("Next loud moment") { m.moment(1) }
-                    Button("Previous loud moment") { m.moment(-1) }
-                }
-                if let shot = m.editing {
-                    ClipChoices(shot: shot)
-                    Button("Split here") { m.split() }
-                    Button("Remove clip", role: .destructive) { m.remove(shot.id) }
-                }
+                Menu("Playback") { playback }
                 Divider()
             }
             if m.canUndo { Button("Undo") { m.undo() } }
@@ -131,11 +116,33 @@ struct MoreMenu: View {
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .accessibilityLabel("More options").help("More options")
     }
+
+    @ViewBuilder private var playback: some View {
+        Menu("Playback speed") { SpeedChoices() }
+        Picker("Jump by", selection: $m.jump) {
+            ForEach(Model.jumps, id: \.self) { value in Text(value.formatted() + " s").tag(value) }
+        }
+        .pickerStyle(.menu)
+        Picker("Quick add length", selection: $m.quick) {
+            ForEach(Model.quickLengths, id: \.self) { value in Text("\(Int(value)) seconds").tag(value) }
+        }
+        .pickerStyle(.menu)
+        if m.selection != nil {
+            Button("Zoom in") { m.zoomIn() }
+            Button("Zoom out") { m.zoomOut() }
+        }
+        if m.isVideo {
+            Button("Next loud moment") { m.moment(1) }
+            Button("Previous loud moment") { m.moment(-1) }
+        }
+    }
 }
 
 struct Storyboard: View {
     @EnvironmentObject private var m: Model
     @Environment(\.accessibilityReduceMotion) private var still
+    /// In a sheet over the player, as on a phone.
+    var compact = false
     let close: () -> Void
     @ViewState private var target: UUID?
     @ViewState private var lifted: UUID?
@@ -160,6 +167,13 @@ struct Storyboard: View {
                     .buttonStyle(.plain).accessibilityLabel("Close clips")
             }
             list
+                .overlay(alignment: .bottom) {
+                    if compact, let message = m.toast {
+                        ToastBar(message: message).padding(.bottom, 4)
+                            .transition(still ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .animation(still ? nil : .snappy(duration: 0.28), value: m.toast)
             FinishControls()
             HStack {
                 Button {

@@ -188,9 +188,9 @@ struct Cinema: View {
     private var controls: some View {
         ZStack {
             VStack(spacing: 0) {
-                HStack(spacing: 16) {
+                HStack(spacing: compact ? 6 : 16) {
                     ReturnButton().keepVisible(chrome, "back")
-                    Spacer(minLength: 8)
+                    Spacer(minLength: 0)
                     Group {
                         if trimming { TrimCommands() }
                         else { CollectionControls(browsing: $browsing) }
@@ -242,6 +242,7 @@ struct Cinema: View {
 
 private struct ReturnButton: View {
     @EnvironmentObject private var m: Model
+    @Environment(\.compact) private var compact
     private var choosing: Bool { m.isVideo && m.selection != nil }
     private var title: String {
         switch m.showing {
@@ -259,8 +260,8 @@ private struct ReturnButton: View {
             else { m.close() }
         } label: {
             Label(title, systemImage: choosing ? "xmark" : "chevron.backward")
-                .font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                .padding(.horizontal, 18).frame(height: 46).contentShape(Rectangle())
+                .font(.system(size: 15, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.85)
+                .padding(.horizontal, compact ? 14 : 18).frame(height: 46).contentShape(Rectangle())
         }
         .buttonStyle(.plain).floating()
         .accessibilityLabel("\(label), \(title)").help(label)
@@ -489,19 +490,17 @@ private struct Boundary: View {
 
 private struct PreviewButton: View {
     @EnvironmentObject private var m: Model
-    @ViewState private var length = ""
+    @ViewState private var seconds = 0.0
     var body: some View {
         Button { m.playSelection() } label: {
             VStack(spacing: 3) {
                 Label("Preview", systemImage: "play.fill")
-                Text(length).monospacedDigit().foregroundStyle(trimYellow)
+                Text(String(format: "%.1f s", seconds / (m.editing?.pace ?? 1))).monospacedDigit().foregroundStyle(trimYellow)
             }
             .frame(minWidth: 78)
         }
         .help("Play just this clip (P)")
-        .onReceive(m.trim.compactMap { $0 }.map { Int((($0.upperBound - $0.lowerBound) * 10).rounded()) }
-            .removeDuplicates()) { ticks in
-                length = String(format: "%.1f s", Double(ticks) / 10)
-            }
+        .onReceive(m.trim.compactMap { $0 }.map { (($0.upperBound - $0.lowerBound) * 40).rounded() / 40 }
+            .removeDuplicates()) { seconds = $0 }
     }
 }
