@@ -58,7 +58,8 @@ from -f lavfi -i "testsrc2=size=320x180:rate=10:duration=120" -f lavfi -i "aeval
   # Without the note that says how long it is.
   from -i song.wav -c:a libmp3lame -q:a 4 -write_xing 0 bare.mp3
   from -i song.wav -ar 22050 -ac 1 -c:a libmp3lame -b:a 64k half.mp3
-  from -i song.wav -c:a aac -b:a 128k song.m4a
+  # Without noise that every decoder makes up on its own, never the same twice.
+  from -i song.wav -c:a aac -b:a 128k -aac_pns 0 song.m4a
   from -i song.wav -c:a alac lossless.m4a
   from -i song.wav -c:a aac -b:a 128k song.aac
   from -i song.wav -c:a wmav2 -b:a 128k song.wma

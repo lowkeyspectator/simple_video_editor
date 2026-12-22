@@ -13,7 +13,7 @@ public class SongEndsTests
     [InlineData("lossless.m4a", 44100, 0, true)]
     [InlineData("apple.m4a", 44100, 2112, true)]
     // Stored at half the rate that it is played at.
-    [InlineData("apple-he.m4a", 44100, 4224, true)]
+    [InlineData("apple-he.m4a", 44100, 2 * (2112 + 481), true)]
     // Windows takes the note in the first one for a frame of sound.
     [InlineData("song.mp3", 44100, 1152 + 577, false)]
     [InlineData("cover.mp3", 44100, 577, false)]

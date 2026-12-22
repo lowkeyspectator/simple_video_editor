@@ -48,8 +48,10 @@ internal readonly record struct SongEnds(long Skip, long? Length, bool Index)
         double skip = Math.Max(0, part.Media - track.ShownAt(0)), music = track.Times[^1] - part.Media;
         // The length of a part is rounded, often to thousandths of a second. The end of the track isn't.
         if (music / track.Timescale - part.Length > 0.0011) music = part.Length * track.Timescale;
-        if (skip == 0 && Apple(file) is var (before, length) && length > 0 && before + length <= track.Times[^1]) (skip, music) = (before, length);
         var scale = rate / (double)track.Timescale;
+        if (skip == 0 && Apple(file) is var (before, length) && length > 0 && before + length <= track.Times[^1])
+            // Where only half of the sound is stored, and decoders guess the other half, they are later by this much. The note leaves that out.
+            (skip, music) = (before + (scale == 2 ? 481 : 0), length);
         return new((long)Math.Round(skip * scale), (long)Math.Round(music * scale), true);
     }
 

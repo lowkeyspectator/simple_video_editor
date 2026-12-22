@@ -7,6 +7,7 @@ internal sealed class Loop(ISoundSource song) : ISoundSource
     private long round;                 // when it last began
     private long start;                 // what somebody asked for
     private long? place;                // when the next sound should begin. Nobody knows right after a jump
+    private long? packet;               // when the song's own next one should, with what belongs before its beginning
     private bool fresh;                 // nothing has come since it began
     private bool over;                  // and nothing more will, before it begins again
     private float[] before = [];        // the last few milliseconds
@@ -28,7 +29,7 @@ internal sealed class Loop(ISoundSource song) : ISoundSource
     /// <summary>Lets the song begin at one moment, and goes on from another.</summary>
     private void Begin(long at, long from)
     {
-        (round, fresh, over) = (at, from == at, false);
+        (round, packet, fresh, over) = (at, null, from == at, false);
         song.Seek((from - at) / (double)Rate);
     }
 
@@ -40,9 +41,10 @@ internal sealed class Loop(ISoundSource song) : ISoundSource
             {
                 var at = round + (long)Math.Round(time * Rate);
                 // Decoders round times to their own clock. So close to the expected place, it isn't a real gap.
-                if (place is { } expected && Math.Abs(at - expected) <= Rate / 500) at = expected;
+                if (packet is { } expected && Math.Abs(at - expected) <= Rate / 500) at = expected;
+                packet = at + samples.Length / Channels;
                 // They need some sound before the beginning to get going, and encoders fill up their last packet.
-                long first = Math.Max(at, round), last = Math.Min(at + samples.Length / Channels, End);
+                long first = Math.Max(Math.Max(at, round), place ?? start), last = Math.Min(packet.Value, End);
                 if (last > first) return Give(first, samples.Slice((int)(first - at) * Channels, (int)(last - first) * Channels));
                 if (at >= End) break;
             }

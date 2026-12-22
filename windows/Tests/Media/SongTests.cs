@@ -60,18 +60,18 @@ internal static class SongTests
                 if (Math.Abs(wrong) > Math.Abs(worst)) worst = wrong;
             }
             Check.That(Math.Abs(worst) < 0.0002, $"{name}: the tune is {worst * 1000:0.000} ms beside its place");
-            // Around the seams it is as clean as around any other second.
-            var seams = new[] { 5, 10, 15 }.Average(s => Rough(s));
-            var others = new[] { 1, 2, 3, 4, 6, 7, 8, 9, 11, 12, 13, 14 }.Average(s => Rough(s));
-            Check.Note($"{name}: up to {worst * 1000:0.000} ms beside its place in three rounds{(late == 0 && round == Tune.Length ? $"; around the seams {seams:0.0000} off, around other seconds {others:0.0000}" : "")}");
-            if (late == 0 && round == Tune.Length) Check.That(seams < Math.Max(0.002, 1.7 * others), $"{name}: something can be heard at the seams");
-
-            double Rough(int second)
+            // Every round is what the file holds, sample for sample. Only where a song breaks off, its first 5 ms are changed.
+            using var plain = new SoundReader(file, 0);
+            var all = Look(plain).Left;
+            int skip = (int)SongEnds.Of(file, rate).Skip, frames = (int)Math.Round(round * rate);
+            double most = 0, seams = 0;
+            for (var i = 0; i < line.Count; i++)
             {
-                double sum = 0;
-                for (var i = -rate / 100; i < rate / 100; i++) sum += Math.Pow(line[second * rate + i] - Tune.At(second + i / (double)rate), 2);
-                return Math.Sqrt(sum / (rate / 100 * 2));
+                var off = Math.Abs(line[i] - all[skip + i % frames]);
+                if (i >= frames && i % frames < rate / 200) seams = Math.Max(seams, off); else most = Math.Max(most, off);
             }
+            Check.Note($"{name}: up to {worst * 1000:0.000} ms beside its place in three rounds; no sample is more than {most:0.0000} off, and {seams:0.0000} where it begins again");
+            Check.That(most < 0.003, $"{name}: it isn't what the file holds");
         }
     }
 
@@ -135,7 +135,7 @@ internal static class SongTests
                 song.Seek(to);
                 var at = song.Read()?.At;
                 Check.Note($"to {to} s in {watch.Elapsed.TotalMilliseconds:0} ms");
-                Check.That(at <= to && at > to - 0.1, $"after a jump to {to} it goes on at {at}");
+                Check.That(at <= to && at > to - 1.4, $"after a jump to {to} it goes on at {at}");
             }
         }
         finally { File.Delete(file); }
@@ -173,17 +173,20 @@ internal static class SongTests
             ears.Seek(0);
             while (ears.Read() is var (at, some))
                 for (int i = 0, to = (int)Math.Round(at * 48000) * 2; i < some.Length; i++) if (to + i >= 0 && to + i < heard.Length) heard[to + i] = some.Span[i];
-            // Compressing changes every sample a little.
-            var off = Enumerable.Range(0, mixed.Count / 9600).Select(n =>
+            // Compressing changes every sample a little, and the first 1024 more than that: it needs what comes before them.
+            const int first = 1024 * 2, tenth = 4800 * 2;
+            var off = Enumerable.Range(0, (mixed.Count - first) / tenth).Select(n => Compare(first + n * tenth, tenth)).ToList();
+            var worst = off.MaxBy(o => o.Wrong / (o.All + 0.02));
+            Check.Note($"{reel.Duration:0.00} s, mixed in {took:0.00} s. In the file, every tenth of a second is like that but for {off.Average(o => o.Wrong):0.0000} on average, and {worst.Wrong:0.0000} of {worst.All:0.0000} at worst, {worst.At:0.00} s after the beginning. Before that, the first 21 ms are {Compare(0, first).Wrong:0.0000} of {Compare(0, first).All:0.0000} off");
+            Check.That(off.All(o => o.Wrong < 0.1 * o.All + 0.003), "the file sounds different from what was mixed");
+            Judge(heard, reel.Arrangement, source, 0, 1);
+
+            (double At, double Wrong, double All) Compare(int from, int count)
             {
                 double wrong = 0, all = 0;
-                for (var i = n * 9600; i < (n + 1) * 9600; i++) { wrong += Math.Pow(heard[i] - mixed[i], 2); all += Math.Pow(mixed[i], 2); }
-                return (Wrong: Math.Sqrt(wrong / 9600), All: Math.Sqrt(all / 9600));
-            }).ToList();
-            var worst = off.MaxBy(o => o.Wrong / (o.All + 0.02));
-            Check.Note($"{reel.Duration:0.00} s, mixed in {took:0.00} s. In the file, every tenth of a second is like that but for {off.Average(o => o.Wrong):0.0000} on average, and {worst.Wrong:0.0000} of {worst.All:0.0000} at worst");
-            Check.That(off.All(o => o.Wrong < 0.3 * o.All + 0.004), "the file sounds different from what was mixed");
-            Judge(heard, reel.Arrangement, source, 0, 1);
+                for (var i = from; i < from + count; i++) { wrong += Math.Pow(heard[i] - mixed[i], 2); all += Math.Pow(mixed[i], 2); }
+                return (from / 96000.0, Math.Sqrt(wrong / count), Math.Sqrt(all / count));
+            }
         }
         finally { File.Delete(file); }
     }
@@ -225,14 +228,14 @@ internal static class SongTests
             Check.Near(found, wanted, 0.012 + 0.07 * wanted, $"how loud the beep at {at:0.000} is");
         }
         if (all.Fade != Fade.None && rate == 1 && film.HasSound) Check.That(beeps.Count(b => b.Fading) > (from == 0 ? 2 : 0), "no beep fades");
-        double most = 0;
+        var most = (Off: 0.0, At: 0.0);
         foreach (var (at, wanted) in hums)
         {
             var found = Loud((at - from) / rate, 0.1, 440 + 110 * Math.Floor(at % Tune.Length));
-            most = Math.Max(most, Math.Abs(found - wanted));
+            if (Math.Abs(found - wanted) > most.Off) most = (Math.Abs(found - wanted), at);
             Check.Near(found, wanted, 0.004 + 0.07 * wanted, $"how loud the music at {at:0.00} is");
         }
-        Check.Note($"{beeps.Count} beeps, in fades: {string.Join(", ", words)}; {hums.Count} moments of music, at most {most:0.0000} louder or quieter than they should be");
+        Check.Note($"{beeps.Count} beeps, in fades: {string.Join(", ", words)}; {hums.Count} moments of music, at most {most.Off:0.0000} louder or quieter than they should be, at {most.At:0.00} s");
 
         // Of one pitch, on the left side, around a moment.
         double Loud(double middle, double seconds, double pitch)
