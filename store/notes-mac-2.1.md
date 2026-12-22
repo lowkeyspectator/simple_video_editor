@@ -40,4 +40,4 @@ Your videos stay on your Mac. The app doesn't connect to the internet or collect
 - **"Original" can't copy a few unusual videos**, such as HEVC with a see-through background. The app tells you, and 1080p works for them. The background turns black, and its edges can look rough.
 - **HDR footage loses its HDR colours** in every quality except "Original", so it can look different.
 
-More details are in the [review](https://github.com/lowkeyspectator/simple_video_editor/blob/mac-v2.1/docs/REVIEW.md). Please report anything else under [Issues](https://github.com/lowkeyspectator/simple_video_editor/issues).
+More details are in the [review](https://github.com/lowkeyspectator/simple_video_editor/blob/native-apps/docs/REVIEW.md). Please report anything else under [Issues](https://github.com/lowkeyspectator/simple_video_editor/issues).
