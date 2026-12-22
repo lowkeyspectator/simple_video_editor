@@ -96,3 +96,16 @@ DXGI_SWAP_CHAIN_DESC1
 DXGI_MATRIX_3X2_F
 DwmFlush
 DwmGetCompositionTimingInfo
+IMMDeviceEnumerator
+IMMDevice
+IMMDeviceCollection
+IAudioClient
+IAudioRenderClient
+IAudioClock
+IAudioStreamVolume
+WAVEFORMATEXTENSIBLE
+AUDCLNT_STREAMFLAGS_*
+AUDCLNT_E_*
+CoCreateInstance
+AvSetMmThreadCharacteristics
+AvRevertMmThreadCharacteristics
