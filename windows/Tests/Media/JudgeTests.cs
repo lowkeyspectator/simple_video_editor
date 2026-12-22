@@ -14,7 +14,8 @@ internal static class JudgeTests
 {
     public static async Task All()
     {
-        await Check.Run("Chip: finds pictures in the middle of its decoder's textures", Sliced);
+        await Check.Run("Chip: leaves out what lies around the pictures in its decoder's textures", () => Packed(slices: false));
+        await Check.Run("Chip: finds pictures in every slice of its decoder's textures", () => Packed(slices: true));
         await Check.Run("Chip: finds nothing wrong with any of the test videos", Innocent);
         await Check.Run("Chip: a damaged beginning proves nothing", Damaged);
         await Check.Run("Chip: refusing one size says nothing about others", Refused);
@@ -33,26 +34,33 @@ internal static class JudgeTests
     /// The decoder of a real chip puts each picture into one slice of a large texture, with padding around it. Here all the
     /// rest is full of rubbish, and none of that may ever be seen.
     /// </summary>
-    private static unsafe void Sliced()
+    /// <param name="slices">Otherwise there is only the padding.</param>
+    private static unsafe void Packed(bool slices)
     {
         Chips.Need();
+        if (slices)
+        {
+            var ways = Chips.Ways();
+            Check.Note($"video textures with several slices can be made for these uses: {(ways.Count > 0 ? string.Join("; ", ways) : "none")}");
+            if (ways.Count == 0) throw new NotHere("Windows makes video textures with several slices only for real decoders.");
+        }
         foreach (var name in new[] { "x264.mp4", "cheers.mp4", "tall.mp4", "rotated.mp4", "big.mp4", "hdr.mp4" })
         {
             MediaInfo video;
             try { video = Films.Open(Films.At(name)); }
             catch (EditorException) { continue; }       // no decoder for it here
-            using var gpu = Chips.Packing();
+            using var gpu = Chips.Packing(slices);
             using var painter = new Painter(gpu);
             using PictureReader packed = new(video, gpu), usual = new(video, gpu, plain: true);
             Decoded picture = packed.At(video.Duration / 2)!, right = usual.At(video.Duration / 2)!;
             using (var texture = Mf.Texture(picture.Sample, out var slice))
             {
                 texture!.Ptr->GetDesc(out var d);
-                Check.That(slice > 0 && d.ArraySize > slice && d.Width > picture.Format.Width && d.Height > picture.Format.Height, $"{name} isn't in the middle of a texture, so this proves nothing");
+                Check.That(slice > 0 == slices && d.ArraySize > slice && d.Width > picture.Format.Width && d.Height > picture.Format.Height, $"{name} isn't in the middle of a texture, so this proves nothing");
             }
             // An export that has nothing to change copies them on the chip, into a texture of the encoder's.
             var (shown, deep) = (picture.Format.Shown, picture.Format.Deep);
-            var target = Chips.Slice(gpu, shown.Width, shown.Height, deep ? DXGI_FORMAT.DXGI_FORMAT_P010 : DXGI_FORMAT.DXGI_FORMAT_NV12, 2);
+            var target = Chips.Slice(gpu, shown.Width, shown.Height, deep ? DXGI_FORMAT.DXGI_FORMAT_P010 : DXGI_FORMAT.DXGI_FORMAT_NV12, slices ? 2u : 0);
             using var copy = new Decoded(target, picture.Time, new(shown.Width, shown.Height, new(0, 0, shown.Width, shown.Height), deep, picture.Format.Colours));
             Check.That(Remaker.Copy(picture, target, gpu), $"{name} isn't copied on the chip");
 
@@ -91,7 +99,7 @@ internal static class JudgeTests
                 Make = software =>
                 {
                     gaveUp |= software;
-                    return software ? new(software: true) : Chips.Packing();
+                    return software ? new(software: true) : Chips.Packing(slices);
                 },
             }.Run(file);
             using var made = new Truth(Films.Open(file));
@@ -453,15 +461,48 @@ internal sealed record Mistake(string Name, string Film, Func<Func<Com<IMFSample
 /// </summary>
 internal static class Chips
 {
+    private static D3D11_BIND_FLAG? way;
+
     public static Gpu Make(bool software, Judge? judge, Mistake? mistake) => software || judge is { Draws: false } ? new(software: true)
         : new(share: true) { Real = true, Judge = judge, Spoil = mistake?.Make, Smear = mistake?.Smear };
 
-    /// <summary>One whose decoder puts every picture into some slice of a larger texture, as the real ones do.</summary>
-    public static Gpu Packing()
+    /// <summary>One whose decoder puts every picture into a larger texture, as the real ones do.</summary>
+    /// <param name="slices">Into some slice of it, but never into the first.</param>
+    public static Gpu Packing(bool slices)
     {
         Gpu? made = null;
         uint count = 0;
-        return made = new(share: true) { Real = true, Judge = null, Spoil = () => picture => Pack(made!, picture, 1 + count++ % 4) };
+        return made = new(share: true) { Real = true, Judge = null, Spoil = () => picture => Pack(made!, picture, slices ? 1 + count++ % 4 : 0) };
+    }
+
+    /// <summary>What Windows lets video textures with several slices be used for. It is choosy about that.</summary>
+    public static List<D3D11_BIND_FLAG> Ways()
+    {
+        using var gpu = new Gpu(share: true);
+        D3D11_BIND_FLAG[] all =
+        [
+            D3D11_BIND_FLAG.D3D11_BIND_DECODER, 0, D3D11_BIND_FLAG.D3D11_BIND_DECODER | D3D11_BIND_FLAG.D3D11_BIND_SHADER_RESOURCE,
+            D3D11_BIND_FLAG.D3D11_BIND_SHADER_RESOURCE, D3D11_BIND_FLAG.D3D11_BIND_RENDER_TARGET,
+        ];
+        return [.. all.Where(use =>
+        {
+            using var made = Texture(gpu, 64, 64, DXGI_FORMAT.DXGI_FORMAT_NV12, use, 5);
+            return made is not null;
+        })];
+    }
+
+    /// <summary>Null when Windows doesn't want to.</summary>
+    private static unsafe Com<ID3D11Texture2D>? Texture(Gpu gpu, int width, int height, DXGI_FORMAT format, D3D11_BIND_FLAG use, uint slices)
+    {
+        var d = new D3D11_TEXTURE2D_DESC
+        {
+            Width = (uint)width, Height = (uint)height, MipLevels = 1, ArraySize = slices, Format = format, SampleDesc = new() { Count = 1 },
+            Usage = D3D11_USAGE.D3D11_USAGE_DEFAULT, BindFlags = use,
+        };
+        ID3D11Texture2D* made;
+        try { gpu.Device.Ptr->CreateTexture2D(d, null, &made); }
+        catch (Exception) { return null; }
+        return new(made);
     }
 
     private static unsafe Com<IMFSample> Pack(Gpu gpu, Com<IMFSample> picture, uint slice)
@@ -475,22 +516,17 @@ internal static class Chips
         return made;
     }
 
-    /// <summary>One of five slices of a texture. There is only rubbish in them.</summary>
+    /// <summary>One of five slices of a texture, or all of one that has no others. There is only rubbish in it.</summary>
     public static unsafe Com<IMFSample> Slice(Gpu gpu, int width, int height, DXGI_FORMAT format, uint slice)
     {
-        var d = new D3D11_TEXTURE2D_DESC
-        {
-            Width = (uint)width, Height = (uint)height, MipLevels = 1, ArraySize = 5, Format = format, SampleDesc = new() { Count = 1 },
-            Usage = D3D11_USAGE.D3D11_USAGE_DEFAULT, BindFlags = D3D11_BIND_FLAG.D3D11_BIND_SHADER_RESOURCE,
-        };
-        ID3D11Texture2D* made;
-        gpu.Device.Ptr->CreateTexture2D(d, null, &made);
-        using var texture = new Com<ID3D11Texture2D>(made);
+        var count = slice > 0 ? 5u : 1;
+        way ??= Ways() is [var first, ..] ? first : D3D11_BIND_FLAG.D3D11_BIND_SHADER_RESOURCE;
+        using var texture = Texture(gpu, width, height, format, count > 1 ? way.Value : D3D11_BIND_FLAG.D3D11_BIND_SHADER_RESOURCE, count) ?? throw new InvalidOperationException($"Windows makes no texture of {width} × {height} with {count} slices.");
         var row = width * (format == DXGI_FORMAT.DXGI_FORMAT_NV12 ? 1 : 2);
         var rubbish = new byte[row * height * 3 / 2];
         Array.Fill(rubbish, (byte)180);
         fixed (byte* data = rubbish)
-            for (uint i = 0; i < d.ArraySize; i++) gpu.Context.Ptr->UpdateSubresource((ID3D11Resource*)made, i, (D3D11_BOX*)null, data, (uint)row, 0);
+            for (uint i = 0; i < count; i++) gpu.Context.Ptr->UpdateSubresource((ID3D11Resource*)texture.Ptr, i, (D3D11_BOX*)null, data, (uint)row, 0);
 
         IMFMediaBuffer* memory;
         var id = ID3D11Texture2D.IID_Guid;
