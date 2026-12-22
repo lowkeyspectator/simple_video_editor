@@ -9,6 +9,8 @@ public sealed partial class Editor
     public MediaInfo? Open { get; private set => Set(ref field, value); }
     /// <summary>Zero until the video is ready.</summary>
     public double Duration { get; private set => Set(ref field, value); }
+    /// <summary>The first picture is on screen, so whatever stood in for it can go.</summary>
+    public bool Ready { get; private set => Set(ref field, value); }
     /// <summary>Where each clip begins while the highlights play.</summary>
     public IReadOnlyList<double> ReelStarts { get; private set => Set(ref field, value); } = [];
     /// <summary>The clip on screen while the highlights play.</summary>
@@ -38,6 +40,7 @@ public sealed partial class Editor
         seeking = false;
         moments?.Cancel();
         FindingMoments = false;
+        Ready = false;
         (Open, Duration, offset, ReelStarts, PlayingShot) = (null, 0, 0, [], null);
         Selection = null;
         Span = 30;
@@ -97,6 +100,7 @@ public sealed partial class Editor
             if (play) player.Play(Speed);
             await opening;
             if (cancel.IsCancellationRequested) return;
+            Ready = true;
             seeking = false;
             Chase();
         }

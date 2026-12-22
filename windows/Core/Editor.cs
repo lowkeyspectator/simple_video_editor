@@ -250,17 +250,18 @@ public sealed partial class Editor : Observable, IDisposable
     public IReadOnlyDictionary<Guid, Footage> Located { get; private set => Set(ref field, value); } = new Dictionary<Guid, Footage>();
 
     private int locating;
-    private bool checking;
+    /// <summary>The footage is being looked for, so a clip that isn't in Located may still turn up.</summary>
+    public bool Looking { get; private set => Set(ref field, value); }
 
     private async void Locate()
     {
         var token = ++locating;
         var list = Shots;
-        checking = list.Count > 0;
+        Looking = list.Count > 0;
         var places = await Task.Run(() => store.Locate(list));
         if (token != locating) return;
-        checking = false;
         if (places.Found.Count != Located.Count || places.Found.Any(p => !Located.TryGetValue(p.Key, out var old) || old != p.Value)) Located = places.Found;
+        Looking = false;
         foreach (var s in list)
             if (!places.Safe.Contains(s.Id) && places.Found.ContainsKey(s.Id) && !securing.Contains(s.Id) && !refused.Contains(s.Id)) Protect(s.Id);
     }
@@ -277,7 +278,7 @@ public sealed partial class Editor : Observable, IDisposable
 
     /// <summary>Footage is being copied, so the originals are still needed.</summary>
     public bool Securing => securing.Count > 0;
-    public bool Unfinished => checking || securing.Count > 0 || !saving.IsCompleted;
+    public bool Unfinished => Looking || securing.Count > 0 || !saving.IsCompleted;
 
     /// <summary>Keeps our own copy of the footage, so the original can be deleted later.</summary>
     private void Protect(Guid id)
