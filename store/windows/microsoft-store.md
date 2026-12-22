@@ -14,8 +14,8 @@ Not tried: Windows 10, Windows 11 on x64, S mode, sharing, an update from one ve
 
 ## Before it can go out
 
-- Merge `windows-store` into `native-windows`. It adds a line to `windows/README.md`: the Store version keeps its settings in `%LOCALAPPDATA%\Packages\<package>\LocalCache\Local\simple_video_editor\`.
-- The package is called "Simple Video Highlights", like the app in the other stores. The app itself still shows "simple_video_editor" at the top of its window. It should show the package's name when it runs from the Store.
+- `windows-store` was merged into `native-windows` on 22 December 2026 (`82ea109`). The Store version keeps its settings in `%LOCALAPPDATA%\Packages\<package>\LocalCache\Local\simple_video_editor\`.
+- The package is called "Simple Video Highlights", like the app in the other stores. From version 1.1 on, the window of the Store version shows that name too. When 1.1 comes into `windows-store`, the two window titles in `windows/Tests/Windows/store.ps1` (lines 102 and 108) have to change from "Final*simple_video_editor" to "Final*Simple Video Highlights".
 - For each new version, merge it into `windows-store` and let the run pass again.
 
 ## Steps in Partner Center
