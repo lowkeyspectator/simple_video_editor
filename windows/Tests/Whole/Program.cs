@@ -80,7 +80,13 @@ void Part(string name, Action run)
     Console.WriteLine($"        {clock.Elapsed.TotalSeconds:0} s");
 }
 
-Session Open() => new(exe, home);
+Session Open()
+{
+    var app = new Session(exe, home);
+    // Windows passes a click on only a tenth of a second after the window came up, which is sooner than a person can click.
+    Rest(0.5);
+    return app;
+}
 
 /// <summary>The numbers can only be read where a video fills the screen. Going back to the library leaves the full screen.</summary>
 void Fill(Session app)
@@ -309,7 +315,8 @@ void Play(Session app, string what, Expected due)
     {
         for (var i = 0; i < 3 && !app.Has("Watch video, Crowd*", 0.5); i++) { app.Keys(Alt, Left); Rest(0.5); }
         Fill(app);
-        var (x, y) = Middle(app.Get("Play highlights*"));
+        // The button's tooltip has the same name, and lies over a video.
+        var (x, y) = Middle(app.Get("Play highlights*", ControlType.Button));
         Desktop.Click(x, y);
     });
     var trouble = seen.Compare(due, 1, out var summary);
