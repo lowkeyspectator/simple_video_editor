@@ -1,3 +1,5 @@
+**On Android 10, please wait for version 1.0.1.** Menus can stay invisible there after a tap, also the one behind **Add videos**. Android 17 doesn't have this problem, and the versions between them haven't been tried.
+
 Pick the best moments out of long videos and join them into one highlights video.
 
 **Needs:** a phone or tablet with Android 10 or later. So far it has only been tested on emulators with Android 10 and Android 17, not on a real phone or tablet.
