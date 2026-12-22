@@ -17,6 +17,8 @@ public sealed class Player : IPlayer, IDisposable
     private const int Linger = 300;
     /// <summary>A PC that is too slow for a video shows fewer pictures, but at least one this often, also while it looks for one. In seconds.</summary>
     private const double Rarely = 0.1;
+    /// <summary>A fade goes on this often even if none of its pictures changes, as in slow motion. With most screens that is every other refresh. In seconds.</summary>
+    private const double Often = 0.03;
 
     private readonly IMedia media;
     private readonly Func<bool, Gpu> make;
@@ -101,7 +103,9 @@ public sealed class Player : IPlayer, IDisposable
         }
     }
 
-    public Task OpenAsync(IReadOnlyList<Part> parts, double at, CancellationToken cancel)
+    public Task OpenAsync(IReadOnlyList<Part> parts, double at, CancellationToken cancel) => OpenAsync(new Arrangement(parts), at, cancel);
+
+    public Task OpenAsync(Arrangement arrangement, double at, CancellationToken cancel)
     {
         Close();
         if (cancel.IsCancellationRequested) return Task.FromCanceled(cancel);
@@ -110,24 +114,24 @@ public sealed class Player : IPlayer, IDisposable
         {
             if (closed) return Task.CompletedTask;
             (waiting, opening) = (arrived, true);
-            // One part changes its volume while it plays. Several keep what they say.
-            single = parts.Count == 1;
-            volume = single ? parts[0].Volume : 1;
+            // One part changes its volume while it plays. Several keep what they say, and so does one with music.
+            single = arrangement is { Parts.Count: 1, Song: null };
+            volume = single ? arrangement.Parts[0].Volume : 1;
             Go(at);
         }
-        return Open(single ? [parts[0] with { Volume = 1 }] : parts, arrived, cancel);
+        return Open(single ? new([arrangement.Parts[0] with { Volume = 1 }]) : arrangement, arrived, cancel);
     }
 
-    private async Task Open(IReadOnlyList<Part> parts, TaskCompletionSource arrived, CancellationToken cancel)
+    private async Task Open(Arrangement arrangement, TaskCompletionSource arrived, CancellationToken cancel)
     {
         try
         {
             var files = new Dictionary<string, MediaInfo>();
-            foreach (var part in parts) if (!files.ContainsKey(part.File)) files[part.File] = await media.OpenAsync(part.File, cancel).ConfigureAwait(false);
+            foreach (var part in arrangement.Parts) if (!files.ContainsKey(part.File)) files[part.File] = await media.OpenAsync(part.File, cancel).ConfigureAwait(false);
             lock (gate)
                 if (waiting == arrived)
                 {
-                    open = new(parts, files);
+                    open = new(arrangement, files);
                     Go(from);
                 }
             // If something else was opened meanwhile, this was cancelled.
@@ -278,7 +282,7 @@ public sealed class Player : IPlayer, IDisposable
         if (stage.Size != now.Size)
         {
             // What couldn't be painted without a size has to be painted now.
-            stale |= stage.Picture is null && current is not null;
+            stale |= stage.Slides.Count == 0 && current is not null;
             stage.Fit(now.Size);
             if (stage.Chain != SwapChain)
             {
@@ -292,7 +296,7 @@ public sealed class Player : IPlayer, IDisposable
         }
         if (current is null)
         {
-            if (stage.Picture is null) return Timeout.Infinite;
+            if (stage.Slides.Count == 0) return Timeout.Infinite;
             var rest = Linger - (int)Stopwatch.GetElapsedTime(left).TotalMilliseconds;
             if (rest > 0) return rest;
             stage.Clear();
@@ -314,7 +318,9 @@ public sealed class Player : IPlayer, IDisposable
         if (now.Playing) { Tick(now); return 0; }
         // Ready for the next step. Once in a while it looks whether the graphics chip is still there.
         projector.Prepare(now.From, 1, now.Cancel);
-        return 2000;
+        // If it was paused while the part that comes was still being opened, its picture is due by now.
+        if (projector.Slides.Count > stage.Slides.Count) Show();
+        return projector.Lacks(now.From) ? 20 : 2000;
     }
 
     /// <summary>For another thread, which found out that the graphics chip shows wrong pictures. This one may be resting.</summary>
@@ -370,7 +376,7 @@ public sealed class Player : IPlayer, IDisposable
         void Pass()
         {
             if (Stopwatch.GetElapsedTime(Math.Max(begun, painted)).TotalSeconds < Rarely) return;
-            if (stage!.Picture is null || Math.Abs(projector!.Time - place) < Math.Abs(stage.Time - place)) Show();
+            if (stage!.Slides.Count == 0 || Math.Abs(projector!.Time - place) < Math.Abs(stage.Time - place)) Show();
         }
     }
 
@@ -380,7 +386,7 @@ public sealed class Player : IPlayer, IDisposable
         if (heard != now.Number)
         {
             lock (gate) sound.Volume = volume;
-            sound.Play(now.Open!.Parts, now.Open.Video, now.From, now.Rate);
+            sound.Play(now.Open!.Arrangement, now.Open.Video, now.From, now.Rate);
             awake ??= new("Playing a video", screen: true);
             beat.Look();
             (moment, hurry) = (now.From, false);
@@ -391,7 +397,7 @@ public sealed class Player : IPlayer, IDisposable
         Advance(sound.At(time + beat.Length * 3 / 2), time, now.Rate);
         projector!.Follow(moment, now.Cancel);
         // Going on with the next one is the quickest way to catch up. But something has to move on the screen.
-        if (projector.Picture != stage!.Picture && projector.Due(moment) && (!projector.Behind(moment) || Stopwatch.GetElapsedTime(painted, time).TotalSeconds > Rarely))
+        if ((projector.Slides != stage!.Slides || Fading(moment) && moment - stage.Time > Often * now.Rate) && projector.Due(moment) && (!projector.Behind(moment) || Stopwatch.GetElapsedTime(painted, time).TotalSeconds > Rarely))
         {
             // Pausing goes back to this picture's time. Whether it still gets to the screen is decided here, once and for all.
             lock (gate)
@@ -416,6 +422,9 @@ public sealed class Player : IPlayer, IDisposable
         ticked = time;
     }
 
+    /// <summary>The same pictures look different by now than on the screen. The last time is when nothing fades any more.</summary>
+    private bool Fading(double time) => current!.Fades(time) || current.Fades(stage!.Time);
+
     /// <summary>Pauses on the last picture.</summary>
     private void End(Order now)
     {
@@ -427,14 +436,14 @@ public sealed class Player : IPlayer, IDisposable
             Go(now.Open.Length, interrupt: false);
             shown = from;
         }
-        try { if (projector.Picture != stage!.Picture) Show(); }
+        try { if (projector.Slides != stage!.Slides || Fading(now.Open.Length)) Show(); }
         finally { Tell(() => Changed?.Invoke()); }
     }
 
     private void Show()
     {
         drawing = true;
-        stage!.Paint(projector!.Picture!, projector.Turn, projector.Video, projector.Time);
+        stage!.Paint(current!, projector!.Slides, projector.Time);
         stage.Present();
         drawing = false;
         painted = Stopwatch.GetTimestamp();

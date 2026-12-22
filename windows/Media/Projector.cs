@@ -1,52 +1,47 @@
 namespace SimpleVideoEditor.Media;
 
-/// <summary>What is open: parts of videos laid end to end, each at its own pace.</summary>
-internal sealed class Programme
+/// <summary>What is open: parts of videos laid out in time, each at its own pace, and how one gives way to the next.</summary>
+/// <param name="all">The same without the videos.</param>
+/// <param name="files">What is known about every file in it.</param>
+internal sealed class Programme(Arrangement all, IReadOnlyDictionary<string, MediaInfo> files)
 {
-    private readonly double[] starts;
-    private readonly IReadOnlyDictionary<string, MediaInfo> files;
-
-    public IReadOnlyList<Part> Parts { get; }
-    public double Length { get; }
-
-    /// <param name="files">What is known about every file in it.</param>
-    public Programme(IReadOnlyList<Part> parts, IReadOnlyDictionary<string, MediaInfo> files)
-    {
-        (Parts, this.files) = (parts, files);
-        starts = new double[parts.Count];
-        for (var i = 0; i < parts.Count; i++)
-        {
-            starts[i] = Length;
-            Length += parts[i].Duration;
-        }
-    }
+    public Arrangement Arrangement => all;
+    public IReadOnlyList<Part> Parts => all.Parts;
+    public double Length => all.Duration;
 
     public MediaInfo Video(string file) => files[file];
     public MediaInfo Video(int part) => files[Parts[part].File];
-    public double Start(int part) => starts[part];
+    public double Start(int part) => all.Start(part);
 
-    /// <summary>The part that is on screen at a time.</summary>
-    public int PartAt(double time)
-    {
-        var i = Array.BinarySearch(starts, time + 1e-6);
-        return Math.Max(0, i >= 0 ? i : ~i - 1);
-    }
+    /// <summary>The part that is on screen at a time. Where two are, the one that comes.</summary>
+    public int PartAt(double time) => all.PartAt(time);
+
+    /// <summary>The one before this part is still on, too.</summary>
+    public bool Overlaps(int part, double time) => all.Fade == Fade.Crossfade && part > 0 && time < all.End(part - 1) - 1e-6;
+
+    /// <summary>Something comes or goes at this moment, so even the same picture looks different a little later.</summary>
+    public bool Fades(double time) => all.Level(PartAt(time), time) < 1;
 
     /// <summary>The same moment in the part's own file. A picture that begins where the part ends doesn't belong to it any more.</summary>
     public double SourceAt(int part, double time)
     {
         var p = Parts[part];
         var last = p.End - Math.Min(0.4 / Video(part).Frames.Rate, 0.004);
-        return Math.Max(p.Start, Math.Min(last, p.Start + (time - starts[part]) * p.Pace));
+        return Math.Max(p.Start, Math.Min(last, p.Start + (time - Start(part)) * p.Pace));
     }
 
     /// <summary>When a moment of the part's file is on screen. The picture it begins with may have begun before it.</summary>
-    public double TimeAt(int part, double source) => starts[part] + Math.Max(0, source - Parts[part].Start) / Parts[part].Pace;
+    public double TimeAt(int part, double source) => Start(part) + Math.Max(0, source - Parts[part].Start) / Parts[part].Pace;
 }
 
+/// <summary>A picture that is on, for the stage.</summary>
+/// <param name="Part">Which part it belongs to, counted from 0.</param>
+/// <param name="Turn">Clockwise, in degrees, to make it upright.</param>
+internal sealed record Slide(int Part, MediaInfo Video, Decoded Picture, int Turn);
+
 /// <summary>
-/// Finds the picture for every moment of what is open. The next part is opened before it is needed, even if it comes
-/// from the same file, so that it follows without a pause.
+/// Finds the pictures for every moment of what is open: one, or two while a part gives way to the next. That one is
+/// opened before it is needed, even if it comes from the same file, so that it follows without a pause.
 /// </summary>
 /// <param name="plain">Leave the decoding to the processor.</param>
 internal sealed class Projector(Gpu gpu, Programme show, bool plain) : IDisposable
@@ -56,130 +51,221 @@ internal sealed class Projector(Gpu gpu, Programme show, bool plain) : IDisposab
     /// <summary>Further behind than this, jumping is the only way to catch up. In seconds.</summary>
     private const double Lost = 2;
 
-    private int part = -1, wanted;
-    private PictureReader? reader, asked;
-    private Opening? next;
-    private bool ended;
+    private readonly List<Track> tracks = [];       // the parts that are on, in their order
+    private readonly List<Opening> coming = [];     // those that are needed soon
+    private IReadOnlyList<Slide>? slides;
+    private Track? alone;                           // on the way to other pictures, only this one is worth a look
+    private double time;                            // what was asked for last
+    private int wanted;
 
-    public Programme Show => show;
-    public Decoded? Picture { get; private set; }
-    /// <summary>Clockwise, in degrees, to make the picture upright.</summary>
-    public int Turn => reader!.Turn;
-    public MediaInfo Video => show.Video(part);
+    /// <summary>What is on: one picture, or first the one that goes and then the one that comes. Another list as soon as one of them is another one.</summary>
+    public IReadOnlyList<Slide> Slides => slides ??= [.. tracks.Where(t => alone is null || t == alone).Select(t => new Slide(t.Part, t.Video, t.Picture!, t.Reader.Turn))];
     /// <summary>The one it is reading, or trying to.</summary>
     public string File => show.Parts[wanted].File;
-    /// <summary>When the picture appears, in the time of what is open.</summary>
-    public double Time => show.TimeAt(part, Picture!.Time);
 
-    /// <summary>The graphics chip shows wrong pictures of this video. A new projector will do without it.</summary>
-    public bool Wrong => reader?.Wrong == true;
+    /// <summary>
+    /// Since when it looks like this, in the time of what is open. That is when the picture appeared, unless something
+    /// fades, or did so after that.
+    /// </summary>
+    public double Time
+    {
+        get
+        {
+            var track = alone ?? tracks[^1];
+            var begun = show.TimeAt(track.Part, track.Picture!.Time);
+            return alone is null && (show.Fades(time) || show.Fades(begun)) ? time : begun;
+        }
+    }
+
+    /// <summary>The graphics chip shows wrong pictures of this. A new projector will do without it.</summary>
+    public bool Wrong => tracks.Exists(t => t.Reader.Wrong);
 
     /// <summary>To be called once a picture is on the screen, because then there is time to find out whether it was right.</summary>
     /// <param name="wrong">Called on another thread if it wasn't.</param>
     public void Verify(Action wrong)
     {
-        if (reader is not { } used || used == asked) return;
-        asked = used;
-        used.Ask()?.ContinueWith(_ => { if (used.Wrong || gpu.Judge is { Draws: false }) wrong(); }, TaskScheduler.Default);
+        foreach (var track in tracks)
+        {
+            if (track.Asked) continue;
+            track.Asked = true;
+            track.Reader.Ask()?.ContinueWith(_ => { if (track.Reader.Wrong || gpu.Judge is { Draws: false }) wrong(); }, TaskScheduler.Default);
+        }
     }
 
-    /// <summary>Gets the exact picture for a time, however long that takes.</summary>
-    /// <param name="passing">Called for every picture on the way there. It is the current one meanwhile.</param>
+    /// <summary>Gets the exact pictures for a time, however long that takes.</summary>
+    /// <param name="passing">Called for every picture on the way there. It is the current one meanwhile, and alone.</param>
     public void Find(double time, CancellationToken cancel, Action? passing = null)
     {
-        wanted = show.PartAt(time);
-        var source = show.SourceAt(wanted, time);
-        Enter(wanted, source, cancel);
-        Take(reader!.At(source, 0, cancel, passing is null ? null : Pass));
+        this.time = time;
+        if (Needed(time) is var on && !Are(on)) Enter(on, time, cancel);
+        // Two are looked for side by side. On the way there, the one that can be seen better is the one to look at.
+        Track main = tracks[^1];
+        Track? other = tracks.Count > 1 ? tracks[0] : null;
+        if (other is not null && show.Arrangement.Level(main.Part, time) < 0.5) (main, other) = (other, main);
+        var search = other is null ? null : Task.Run(() => other.Reader.At(show.SourceAt(other.Part, time), 0, cancel));
+        try
+        {
+            wanted = main.Part;
+            Take(main, main.Reader.At(show.SourceAt(main.Part, time), 0, cancel, passing is null ? null : Pass));
+            if (other is null) return;
+            wanted = other.Part;
+            Take(other, search!.GetAwaiter().GetResult());
+        }
+        finally
+        {
+            // Whatever happened, nobody may touch that reader before it is done.
+            search?.ContinueWith(s => _ = s.Exception, TaskScheduler.Default).Wait();
+            if (alone is not null) (alone, slides) = (null, null);
+        }
 
         void Pass(Decoded picture)
         {
             // What was cut off before the part must not be seen.
-            if (picture.Time < show.Parts[part].Start) return;
-            (Picture, ended) = (picture, false);
+            if (picture.Time < show.Parts[main.Part].Start) return;
+            (main.Picture, main.Ended, alone, slides) = (picture, false, main, null);
             passing?.Invoke();
         }
     }
 
-    /// <summary>Moves on to the following picture if its time has come. It was decoded before, so this takes no time.</summary>
+    /// <summary>Moves on to the following pictures if their time has come. They were decoded before, so this takes no time.</summary>
     public void Follow(double time, CancellationToken cancel)
     {
-        wanted = show.PartAt(time);
-        if (wanted != part)
+        this.time = time;
+        if (Possible(time) is var on && !Are(on))
         {
-            if (next?.Part != wanted) { Find(time, cancel); return; }
-            Enter(wanted, 0, cancel);
+            for (var part = on.First; part <= on.Last; part++)
+                if (Current(part) is null && Coming(part) is null) { Find(time, cancel); return; }
+            Enter(on, time, cancel);
         }
-        var source = show.SourceAt(part, time);
-        Take(Behind(time) && source - reader!.Now!.Time > Lost ? reader.At(source, Lost / 2, cancel) : reader!.Follow(source));
+        foreach (var track in tracks)
+        {
+            wanted = track.Part;
+            var source = show.SourceAt(track.Part, time);
+            Take(track, Behind(track, time) && source - track.Reader.Now!.Time > Lost ? track.Reader.At(source, Lost / 2, cancel) : track.Reader.Follow(source));
+        }
     }
 
-    private void Take(Decoded? found)
+    private void Take(Track track, Decoded? found)
     {
-        if (found == Picture && found is not null) return;
-        Picture = found ?? throw EditorException.NoVideo(new ClipName(Video.File).Title);
-        ended = false;
+        if (found == track.Picture && found is not null) return;
+        track.Picture = found ?? throw EditorException.NoVideo(new ClipName(track.Video.File).Title);
+        track.Ended = false;
+        slides = null;
     }
 
-    /// <summary>The time of this picture has come. Right after a pause it can be one ahead.</summary>
-    public bool Due(double time) => Picture!.Time <= show.SourceAt(part, time) + 0.002;
+    /// <summary>The time of these pictures has come. Right after a pause they can be one ahead.</summary>
+    public bool Due(double time) => tracks.TrueForAll(t => t.Picture!.Time <= show.SourceAt(t.Part, time) + 0.002);
 
-    /// <summary>The picture after this one is due as well.</summary>
-    public bool Behind(double time)
+    /// <summary>A part that should be on is still being opened.</summary>
+    public bool Lacks(double time) => !Are(Needed(time));
+
+    /// <summary>The picture after one of them is due as well.</summary>
+    public bool Behind(double time) => tracks.Exists(t => Behind(t, time));
+
+    private bool Behind(Track track, double time)
     {
-        if (show.PartAt(time) != part) return true;
-        if (ended) return false;
+        if (track.Ended) return false;
         // Until it is decoded, the video's index says when it comes.
-        var frames = Video.Frames;
-        var after = frames.Index(reader!.Now!.Time) + 1;
-        return (reader.Next?.Time ?? (after < frames.Count ? frames.At(after) : double.MaxValue)) <= show.SourceAt(part, time);
+        var frames = track.Video.Frames;
+        var after = frames.Index(track.Reader.Now!.Time) + 1;
+        return (track.Reader.Next?.Time ?? (after < frames.Count ? frames.At(after) : double.MaxValue)) <= show.SourceAt(track.Part, time);
     }
 
-    /// <summary>Decodes the following picture, and gets the next part ready if it comes soon.</summary>
+    /// <summary>Decodes the following pictures, and gets the next part ready if it comes soon.</summary>
     /// <param name="rate">How fast all of it plays.</param>
     public void Prepare(double time, double rate, CancellationToken cancel)
     {
-        // Paused right at the end of a part, when the first picture of the next one was already here.
-        if (show.PartAt(time) != part) Find(time, cancel);
-        ended = !reader!.Ahead();
-        if (next is not null && (next.Part != part + 1 || next.Wrong))
-        {
-            next.Drop();
-            next = null;
-        }
-        if (next is null && part + 1 < show.Parts.Count && time > show.Start(part + 1) - Soon * rate) next = new(part + 1, show.Parts[part + 1].Start, show, gpu, plain);
+        // Paused right before a part came or went, when what follows was already here.
+        if (!Are(Possible(time))) Find(time, cancel);
+        foreach (var track in tracks) track.Ended = !track.Reader.Ahead();
+        var next = tracks[^1].Part + 1;
+        Forget(o => o.Part != next || o.Wrong);
+        if (coming.Count == 0 && next < show.Parts.Count && time > show.Start(next) - Soon * rate) coming.Add(new(next, show.Parts[next].Start, show, gpu, plain));
     }
 
-    /// <summary>Makes a part the current one.</summary>
-    /// <param name="source">Where in its file the first picture is wanted.</param>
-    private void Enter(int i, double source, CancellationToken cancel)
+    // MARK: Which parts are on
+
+    private Track? Current(int part) => tracks.Find(t => t.Part == part);
+    private Opening? Coming(int part) => coming.Find(o => o.Part == part);
+    /// <summary>These are the current ones, and no others.</summary>
+    private bool Are((int First, int Last) on) => tracks.Count == on.Last - on.First + 1 && tracks[0].Part == on.First;
+
+    /// <summary>The first and the last part that are on at a moment.</summary>
+    private (int First, int Last) Needed(double time)
     {
-        if (i == part) return;
-        if (next?.Part != i)
+        var part = show.PartAt(time);
+        return (show.Overlaps(part, time) ? part - 1 : part, part);
+    }
+
+    /// <summary>The same while playing. As long as the one that comes isn't open, the one that goes stays alone. Otherwise it would have to stand still.</summary>
+    private (int First, int Last) Possible(double time)
+    {
+        var (first, last) = Needed(time);
+        return first < last && Current(first) is not null && Coming(last) is { Ready: false } ? (first, first) : (first, last);
+    }
+
+    /// <summary>Makes these parts the current ones. Their pictures have to be found after that.</summary>
+    /// <param name="time">For those that aren't open yet: where they are needed.</param>
+    private void Enter((int First, int Last) on, double time, CancellationToken cancel)
+    {
+        slides = null;
+        for (var part = on.First; part <= on.Last; part++)
         {
+            if (Current(part) is not null || Coming(part) is not null) continue;
             // In the same video, jumping there is quicker than opening it again.
-            if (reader is not null && show.Parts[i].File == show.Parts[part].File) { part = i; return; }
-            next?.Drop();
-            next = new(i, source, show, gpu, plain);
+            if (tracks.Find(t => Idle(t.Part) && show.Parts[t.Part].File == show.Parts[part].File) is { } idle) { idle.Part = part; continue; }
+            Forget(o => Idle(o.Part));
+            coming.Add(new(part, show.SourceAt(part, time), show, gpu, plain));
         }
-        // If something newer is wanted meanwhile, it goes on opening, because that may well be in the same part.
-        var opened = next.Take(cancel);
-        next = null;
-        Drop(reader);
-        (reader, part) = (opened, i);
+        // If something newer is wanted meanwhile, they go on opening, because that may well be in the same parts. For the
+        // same reason the old ones stay until the new ones are there, but not more and more of them.
+        while (tracks.Count > 2 && tracks.Find(t => Idle(t.Part)) is { } extra) Drop(extra);
+        for (var part = on.First; part <= on.Last; part++)
+        {
+            if (Current(part) is not null) continue;
+            wanted = part;
+            var opening = Coming(part)!;
+            tracks.Add(new(part, show.Video(part), opening.Take(cancel)));
+            coming.Remove(opening);
+        }
+        while (tracks.Find(t => Idle(t.Part)) is { } old) Drop(old);
+        tracks.Sort((a, b) => a.Part - b.Part);
+
+        bool Idle(int part) => part < on.First || part > on.Last;
+    }
+
+    /// <summary>Lets go of parts that aren't needed so soon after all.</summary>
+    private void Forget(Predicate<Opening> which)
+    {
+        foreach (var opening in coming) if (which(opening)) opening.Drop();
+        coming.RemoveAll(which);
     }
 
     /// <summary>Closing a video takes a moment, which nobody has to wait for.</summary>
-    private static void Drop(PictureReader? reader)
+    private void Drop(Track track)
     {
-        if (reader is not null) Task.Run(reader.Dispose);
+        tracks.Remove(track);
+        Task.Run(track.Reader.Dispose);
     }
 
     public void Dispose()
     {
-        next?.Drop();
-        Drop(reader);
-        (next, reader, Picture) = (null, null, null);
+        Forget(_ => true);
+        while (tracks.Count > 0) Drop(tracks[^1]);
+        slides = null;
+    }
+
+    /// <summary>A part that is on.</summary>
+    private sealed class Track(int part, MediaInfo video, PictureReader reader)
+    {
+        /// <summary>It can go on with another part of the same video.</summary>
+        public int Part { get; set; } = part;
+        public MediaInfo Video => video;
+        public PictureReader Reader => reader;
+        public Decoded? Picture { get; set; }
+        public bool Ended { get; set; }
+        /// <summary>Somebody is finding out whether its pictures are right, or knows already.</summary>
+        public bool Asked { get; set; }
     }
 
     /// <summary>A part that is being opened on another thread, together with its first picture.</summary>
@@ -211,6 +297,9 @@ internal sealed class Projector(Gpu gpu, Programme show, bool plain) : IDisposab
             work.WaitAsync(cancel).GetAwaiter().GetResult();
             return work.Result;
         }
+
+        /// <summary>Nobody has to wait for it any more.</summary>
+        public bool Ready => work.IsCompleted;
 
         /// <summary>Meanwhile the graphics chip turned out to get such videos wrong.</summary>
         public bool Wrong => work.IsCompletedSuccessfully && work.Result.Wrong;

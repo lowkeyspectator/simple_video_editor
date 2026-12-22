@@ -9,7 +9,7 @@ using Windows.Win32.Graphics.Dxgi.Common;
 namespace SimpleVideoEditor.Media.Tests;
 
 /// <summary>Plays videos the way the app does, and looks at every picture that goes to the screen, and at when it does.</summary>
-internal static class PlayerTests
+internal static partial class PlayerTests
 {
     public static async Task All(Engine engine)
     {
@@ -40,6 +40,7 @@ internal static class PlayerTests
         await Check.Run("Player: goes on when the chip's decoder gives up", () => Continues(engine));
         await Check.Run("Player: says what is wrong", () => Refuses(engine));
         await Check.Run("Player: never holds up the window", () => Window(engine));
+        await Finishes(engine);
     }
 
     // MARK: Watching
@@ -48,7 +49,11 @@ internal static class PlayerTests
     /// <param name="At">When, as the Stopwatch counts.</param>
     /// <param name="Time">When it is due, in the time of what is open.</param>
     /// <param name="Clock">What could be heard at that moment.</param>
-    private sealed record Sight(long At, double Time, double Clock, MediaInfo? Video, Tape Tape, int Row, double Left, double Width)
+    /// <param name="Video">Where two overlap, the one that comes. So are Left and Width.</param>
+    /// <param name="On">Which parts are on, and when their pictures appear in their own files.</param>
+    /// <param name="Size">Of what was painted.</param>
+    /// <param name="Y">Where in there the row is that was kept.</param>
+    private sealed record Sight(long At, double Time, double Clock, MediaInfo? Video, Tape Tape, int Row, double Left, double Width, (int Part, double Time)[] On, (int Width, int Height) Size, int Y)
     {
         public int Number
         {
@@ -148,12 +153,13 @@ internal static class PlayerTests
         private void Note(Stage stage)
         {
             var at = Stopwatch.GetTimestamp();
-            var video = stage.Picture is null ? null : stage.Video;
+            var video = stage.Slides.LastOrDefault()?.Video;
             var (x, y, width, height) = video is null ? (0, 0, stage.Drawn.Width, stage.Drawn.Height) : Reel.Place(video, stage.Drawn, fill: false);
+            var row = (int)(y + height / 8);
             lock (sights)
             {
                 if (tapes.LastOrDefault() is not { } tape || !tape.Fits(stage)) tapes.Add(tape = new(stage));
-                sights.Add(new(at, stage.Time, Player.Sound.At(at), video, tape, tape.Record(stage, (int)(y + height / 8)), x, width));
+                sights.Add(new(at, stage.Time, Player.Sound.At(at), video, tape, tape.Record(stage, row), x, width, [.. stage.Slides.Select(s => (s.Part, s.Picture.Time))], stage.Drawn, row));
             }
             if (Whole) Newest = new(at, stage.Time, Copy(stage));
         }
@@ -176,6 +182,7 @@ internal static class PlayerTests
         public int Count { get { lock (sights) return sights.Count; } }
 
         public Task Open(MediaInfo video, double at = 0) => Player.OpenAsync([new(video.File, 0, video.Duration)], at, default);
+        public Task Open(Programme show, double at = 0) => Player.OpenAsync(show.Arrangement, at, default);
 
         /// <summary>Waits until it stops by itself.</summary>
         public async Task Finish(double seconds)
@@ -192,11 +199,13 @@ internal static class PlayerTests
 
     private static async Task<MediaInfo> Film(Engine engine, string name) => await engine.OpenAsync(Films.At(name));
 
-    private static async Task<Programme> Programme(Engine engine, params Part[] parts)
+    private static Task<Programme> Programme(Engine engine, params Part[] parts) => Programme(engine, new Arrangement(parts));
+
+    private static async Task<Programme> Programme(Engine engine, Arrangement all)
     {
         var files = new Dictionary<string, MediaInfo>();
-        foreach (var part in parts) files[part.File] = await engine.OpenAsync(part.File);
-        return new(parts, files);
+        foreach (var part in all.Parts) files[part.File] = await engine.OpenAsync(part.File);
+        return new(all, files);
     }
 
     /// <summary>Every picture that should be seen from a moment on: when it is due, and the number in it.</summary>
@@ -354,15 +363,20 @@ internal static class PlayerTests
             }
             Load(engine, video, "as in the app", software => new(software));
         }
+        // Half of the time, one of these gives way to the next.
+        var parts = Enumerable.Range(1, 6).Select(i => new Part(Films.At("x264.mp4"), 2.5 * i, 2.5 * i + 1.5)).ToList();
+        foreach (var fade in new[] { Fade.None, Fade.Black, Fade.Crossfade })
+            Load(engine, await Film(engine, "x264.mp4"), $"as in the app, six parts with {(fade == Fade.None ? "cuts" : fade == Fade.Black ? "fades through black" : "crossfades")}", software => new(software), new(parts, fade));
     }
 
     /// <summary>What it takes to show a video on the whole screen: for this program, and for the PC, because Windows has work with it as well.</summary>
+    /// <param name="all">Parts of that video, instead of all of it.</param>
     /// <returns>For this program while it plays.</returns>
-    private static double Load(Engine engine, MediaInfo video, string how, Func<bool, Gpu> make)
+    private static double Load(Engine engine, MediaInfo video, string how, Func<bool, Gpu> make, Arrangement? all = null)
     {
         const int width = 1920, height = 1080;
         using var cinema = new Cinema(engine, width, height, make);
-        cinema.Open(video, 2).GetAwaiter().GetResult();
+        cinema.Player.OpenAsync(all ?? new([new(video.File, 0, video.Duration)]), 2, default).GetAwaiter().GetResult();
         using var window = new Display(cinema.Player.SwapChain, width, height);
         window.Rest(500);
         var paused = Measure(1000);
@@ -371,7 +385,8 @@ internal static class PlayerTests
         var playing = Measure(2500);
         Check.Note($"on a screen of {Display.Size.Width}x{Display.Size.Height}, {how}: playing takes {playing.Own:0} % of a core and {playing.All:0} % with all that Windows does, for {playing.Drawn:0.0} pictures a second; a pause takes {paused.Own:0} % and {paused.All:0} %, for {paused.Drawn:0.0}");
         Check.That(paused.Drawn == 0, "it draws while it is paused");
-        Check.That(playing.Drawn < video.Frames.Rate + 1, "it draws more often than there are pictures");
+        // While one part gives way to another, their pictures can come at different times.
+        Check.That(playing.Drawn < video.Frames.Rate * (all is { Plain: false } ? 1.6 : 1) + 1, "it draws more often than there are pictures");
         return playing.Own;
 
         (double Own, double All, double Drawn) Measure(int time)

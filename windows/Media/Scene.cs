@@ -13,7 +13,7 @@ internal sealed class Scene(Reel reel, Gpu gpu, (int Width, int Height) size, bo
     // Clips that overlap are read and drawn side by side, even when both come from the same video. Otherwise every
     // picture would have to be looked for and loaded again.
     private readonly Readers readers = new(gpu);
-    private readonly Painter?[] painters = new Painter?[2];
+    private Painter? painter;
 
     /// <summary>What the frame at a moment is made of, the lowest first. The pictures stay valid until the next call.</summary>
     public List<Sight> Read(double time, CancellationToken cancel) => Read(reel.Arrangement.Layers(time, size, Place), cancel);
@@ -40,7 +40,7 @@ internal sealed class Scene(Reel reel, Gpu gpu, (int Width, int Height) size, bo
         for (var i = 0; i < sights.Count; i++)
         {
             var s = sights[i];
-            (painters[s.Side] ??= new(gpu)).Paint(s.Picture, s.Turn, s.Place, canvas, s.Shown, over: i > 0);
+            (painter ??= new(gpu)).Paint(s.Picture, s.Turn, s.Place, canvas, s.Shown, over: i > 0, side: s.Side);
         }
     }
 
@@ -48,7 +48,7 @@ internal sealed class Scene(Reel reel, Gpu gpu, (int Width, int Height) size, bo
 
     public void Dispose()
     {
-        foreach (var painter in painters) painter?.Dispose();
+        painter?.Dispose();
         readers.Dispose();
     }
 }
