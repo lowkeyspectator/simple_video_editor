@@ -37,7 +37,7 @@ All of this happens on your device.
 - **When your device makes a backup,** for example to iCloud. What the app keeps can be part of it. We can't see your backups.
 - **On Windows, through Microsoft's software.** The Windows app is built with Microsoft's Windows App SDK. Its licence says that this software may collect information about you and how you use it, and send that to Microsoft. We don't receive it. [Microsoft's privacy statement](https://privacy.microsoft.com/privacystatement) explains more. In Windows 11, you can turn off optional diagnostic data under **Settings > Privacy & security > Diagnostics & feedback**.
 
-The app itself never connects to the internet. Links in the app open in your browser or in your device's app store.
+The app itself never connects to the internet. Links in the app open in your browser or in your device's app store. If a video you use is only in a cloud folder, such as OneDrive or iCloud Drive, your device downloads it through that service.
 
 ## Information from app stores
 
