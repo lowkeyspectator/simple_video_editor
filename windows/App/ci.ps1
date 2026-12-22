@@ -13,10 +13,31 @@ function Step($what, $do) {
 }
 
 Step 'Build the tour' { dotnet build windows/App/Tour -c Release --nologo -v quiet -clp:'NoSummary;ErrorsOnly' }
-Step 'Build the app' { dotnet build windows/App -c Release -r win-$arch --nologo -v quiet -clp:'NoSummary;ErrorsOnly' -p:PublishAot=false -p:Drive=true }
+# Compiled ahead of time, like the one people get, because some mistakes only show there.
+Step 'Build the app' { dotnet publish windows/App -c Release -r win-$arch -o windows\artifacts\tour --nologo -v quiet -clp:'NoSummary;ErrorsOnly' -p:Drive=true }
 if ($failed) { exit 1 }
 
-$exe = Get-ChildItem windows\artifacts\bin\App -Recurse -Filter simple_video_editor.exe | Select-Object -First 1
+# If the app crashes, Windows keeps what it was doing.
+$dumps = (New-Item -ItemType Directory -Force windows\artifacts\dumps).FullName
+if ($env:GITHUB_ACTIONS) {
+    $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\simple_video_editor.exe'
+    New-Item -Force $key | Out-Null
+    New-ItemProperty $key DumpFolder -Value $dumps -Force | Out-Null
+    New-ItemProperty $key DumpType -Value 1 -PropertyType DWord -Force | Out-Null
+}
+
+$exe = Get-Item windows\artifacts\tour\simple_video_editor.exe
 $tour = Get-ChildItem windows\artifacts\bin\Tour -Recurse -Filter tour.exe | Select-Object -First 1
 Step 'Tour' { & $tour.FullName $exe.FullName windows\App\Tour\videos $out }
+Step 'Often' { & $tour.FullName $exe.FullName windows\App\Tour\videos $out often }
+
+$cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\$arch\cdb.exe"
+Write-Host "The debugger is $(if (Test-Path $cdb) { 'there' } else { 'missing' })."
+foreach ($dump in Get-ChildItem $dumps -Filter simple_video_editor*.dmp | Select-Object -First 2) {
+    Write-Host "`nWhat the app was doing when it crashed, $($dump.Name):"
+    Copy-Item $dump.FullName $out
+    if (!(Test-Path $cdb)) { continue }
+    $symbols = "srv*$env:TEMP\symbols*https://msdl.microsoft.com/download/symbols;$pwd\windows\artifacts\tour"
+    & $cdb -z $dump.FullName -y $symbols -c '.ecxr; kL 60; !analyze -v; ~*kL 16; q' 2>&1 | Select-Object -First 420 | Out-Host
+}
 if ($failed) { exit 1 }

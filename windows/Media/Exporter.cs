@@ -9,8 +9,12 @@ namespace SimpleVideoEditor.Media;
 /// <summary>Writes a finished video.</summary>
 internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake, IProgress<double>? progress, CancellationToken cancel)
 {
+    /// <summary>Tests can bring their own. True means to leave the graphics chip alone.</summary>
+    public Func<bool, Gpu> Make { get; init; } = software => new Gpu(software);
+
     /// <summary>Writes it next to the destination first, and replaces what is there only once it is complete and checked.</summary>
-    public void Run(string destination)
+    /// <returns>Where it is.</returns>
+    public string Run(string destination)
     {
         var folder = Path.GetDirectoryName(Path.GetFullPath(destination))!;
         var draft = Path.Combine(folder, $".simple_video_editor-{Guid.NewGuid():N}.mp4");
@@ -22,12 +26,17 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
             if (settings.IsOriginal)
             {
                 Splicer.Join([.. reel.Pieces.Select(p => new Cut(p.Source.File, p.Start, p.End))], draft, new Hiding(draft, progress), cancel, remake);
-                using var gpu = new Gpu();
-                Check(draft, gpu);
+                foreach (var software in new[] { false, true })
+                {
+                    using var gpu = Make(software);
+                    try { Check(draft, gpu); break; }
+                    // If the graphics chip gives up or finds something wrong, the processor has the last word.
+                    catch (Exception e) when (!software && Worth(e)) { }
+                }
             }
             else Convert(draft);
             File.SetAttributes(draft, FileAttributes.Archive);
-            Keep(draft, destination);
+            return Keep(draft, destination);
         }
         catch (Exception e) when (e is not (OperationCanceledException or EditorException)) { throw Explain(e, folder); }
         finally { Delete(draft); }
@@ -50,19 +59,20 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
             try { File.Delete(old); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    private static void Keep(string draft, string destination)
+    /// <returns>Where it is now.</returns>
+    private static string Keep(string draft, string destination)
     {
         // Virus scanners like to look at new files, which takes them a moment.
         for (var left = 20; left > 0; left--)
         {
-            try { File.Move(draft, destination, overwrite: true); return; }
+            try { File.Move(draft, destination, overwrite: true); return destination; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Thread.Sleep(100); }
         }
         // Somebody opened the old file in the meantime. That is no reason to throw away the new one.
         var name = Path.GetFileNameWithoutExtension(destination);
         var free = Enumerable.Range(2, 1000).Select(n => Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination))!, $"{name} {n}.mp4")).First(f => !File.Exists(f));
         File.Move(draft, free);
-        throw new EditorException($"“{Path.GetFileName(destination)}” is open in another app, so the finished video is called “{Path.GetFileName(free)}” instead.");
+        return free;
     }
 
     private static void Delete(string file)
@@ -102,7 +112,7 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
         var unreadable = false;
         foreach (var (draws, compresses) in new[] { (true, true), (true, false), (false, false) })
         {
-            using var gpu = new Gpu(software: !draws);
+            using var gpu = Make(!draws);
             if (compresses && !(Encoder.OnChip(PInvoke.MFVideoFormat_H264, gpu) || settings.Smaller && Encoder.OnChip(PInvoke.MFVideoFormat_HEVC, gpu))) continue;
             if (draws && (unreadable || !gpu.Real)) continue;
             try { Convert(draft, gpu, compresses); return; }
@@ -110,8 +120,11 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
         }
     }
 
+    // The sound can't be mixed. That has nothing to do with the graphics chip.
+    private bool hopeless;
+
     /// <summary>Whether trying again in another way could help.</summary>
-    private static bool Worth(Exception problem) => problem is not (OperationCanceledException or IOException or UnauthorizedAccessException)
+    private bool Worth(Exception problem) => !hopeless && problem is not (OperationCanceledException or IOException or UnauthorizedAccessException)
         && (uint)problem.HResult is not (0x80070070 or 0x80070027);
 
     /// <param name="chip">Let the graphics chip compress it, too.</param>
@@ -148,7 +161,7 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
                 encoder.Add(blank);
             }
             // The sound stays a little ahead, because the file holds both side by side.
-            while (sound is not null && encoder.SoundTime < encoder.Time + 0.5 && sound.Next() is { } block) encoder.Add(block.Span);
+            while (sound is not null && encoder.SoundTime < encoder.Time + 0.5 && Next() is { } block) encoder.Add(block.Span);
             progress?.Report(Math.Min(1, encoder.Time / reel.Duration) * 0.96);
 
             void Draw(Com<IMFSample> blank)
@@ -165,8 +178,14 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
                 drawn = sights;
             }
         }
-        while (sound?.Next() is { } rest) encoder.Add(rest.Span);
+        while (Next() is { } rest) encoder.Add(rest.Span);
         encoder.Finish();
+
+        ReadOnlyMemory<float>? Next()
+        {
+            try { return sound?.Next(); }
+            catch { hopeless = true; throw; }
+        }
     }
 
     /// <summary>Mixes the sound on a thread of its own, a few seconds ahead.</summary>
@@ -184,7 +203,7 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
                 try
                 {
                     var files = reel.Pieces.Select(p => p.Source).DistinctBy(s => s.File).ToDictionary(s => s.File);
-                    foreach (var block in Mixdown.Render(reel, file => files.TryGetValue(file, out var video) ? new SoundReader(video.Playable, video.SoundLead) : Songs.Open(file), stop.Token)) ready.Add(block, stop.Token);
+                    foreach (var block in Mixdown.Render(reel, file => files.TryGetValue(file, out var video) ? new SoundReader(video) : Songs.Open(file), stop.Token)) ready.Add(block, stop.Token);
                 }
                 finally { ready.CompleteAdding(); }
             }, stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
@@ -227,7 +246,7 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
         var k = 128.0 / Math.Max(made.Width, made.Height);
         var size = (Width: Math.Max(2, (int)(made.Width * k)), Height: Math.Max(2, (int)(made.Height * k)));
         using var glance = new Glance(gpu, size.Width, size.Height);
-        using var pictures = new PictureReader(made, gpu);
+        using var pictures = new PictureReader(made, gpu, sure: true);
         using var scene = new Scene(reel, gpu, size, settings.IsOriginal || settings.Fill);
         // Some encoders round sizes and leave a strip at the edge.
         if (!settings.IsOriginal && pictures.At(0, 0, cancel)?.Format.Shown.Size is { } shown && (shown.Width, shown.Height) != reel.Size(settings)) throw new Broken("the wrong size", $"{shown}");

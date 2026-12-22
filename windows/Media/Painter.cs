@@ -109,7 +109,7 @@ internal sealed unsafe class Painter : IDisposable
         gpu.Enter();
         try
         {
-            if (loaded != picture) Load(picture);
+            Load(picture);
             // Edges fall on whole points, and even ones, because video has one colour for every two points.
             var step = canvas.Whole ? 1 : 2;
             int left = Even(place.X), top = Even(place.Y), right = Math.Max(left + step, Even(place.X + place.Width)), bottom = Math.Max(top + step, Even(place.Y + place.Height));
@@ -119,6 +119,7 @@ internal sealed unsafe class Painter : IDisposable
             (left, top, right, bottom) = (Math.Max(left, 0), Math.Max(top, 0), Math.Min(right, canvas.Width), Math.Min(bottom, canvas.Height));
             var black = !over && (shown < 1 || left > 0 || top > 0 || right < canvas.Width || bottom < canvas.Height);
             for (var i = 0; i < canvas.Views.Length; i++) Draw(canvas, i, kind, black, (float)shown, left, top, right - left, bottom - top);
+            gpu.Smear?.Invoke(gpu, canvas);
 
             int Even(double v) => (int)Math.Round(v / step) * step;
         }
@@ -198,14 +199,21 @@ internal sealed unsafe class Painter : IDisposable
 
     // MARK: Bringing the picture to the shaders
 
-    private void Load(Decoded picture)
+    /// <summary>Paint does this as well, unless it was done before.</summary>
+    public void Load(Decoded picture)
     {
-        loaded = null;
-        using var texture = Mf.Texture(picture.Sample, out var slice);
-        if (texture is null) Copy(picture);
-        else Copy(texture, slice);
-        weave = Woven(picture);
-        loaded = picture;
+        if (loaded == picture) return;
+        gpu.Enter();
+        try
+        {
+            loaded = null;
+            using var texture = Mf.Texture(picture.Sample, out var slice);
+            if (texture is null) Copy(picture);
+            else Copy(texture, slice);
+            weave = Woven(picture);
+            loaded = picture;
+        }
+        finally { gpu.Leave(); }
     }
 
     /// <summary>Whether it was recorded as two halves, a moment apart.</summary>

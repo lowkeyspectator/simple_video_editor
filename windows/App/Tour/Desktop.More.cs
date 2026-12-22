@@ -154,6 +154,12 @@ internal static unsafe partial class Desktop
     {
         if (!touching && !InitializeTouchInjection(10, 3)) throw new System.ComponentModel.Win32Exception();
         touching = true;
+        foreach (var path in paths)
+        {
+            nint Below() => GetAncestor(WindowFromPoint(new() { X = (int)path[0].X, Y = (int)path[0].Y }), 2);
+            if (!Ours(Below())) Uncover();
+            if (!Ours(Below())) throw new($"Another window is at {path[0].X:0}, {path[0].Y:0}, so it wasn't touched: {Describe(Below())}");
+        }
         var steps = paths[0].Length;
         for (var i = 0; i <= steps; i++)
         {
@@ -282,9 +288,10 @@ internal static unsafe partial class Desktop
     /// <summary>All of a window, also what is beyond the edge of the screen. Windows draws it once more for this.</summary>
     public static Bitmap Print(nint window)
     {
-        var r = stackalloc int[4];
+        int* r = stackalloc int[4], inside = stackalloc int[4];
         GetWindowRect(window, r);
-        var visible = Bounds(window);
+        // Without the frame, which is only half there in such a picture.
+        GetWindowRect(FindWindowExW(window, 0, "Microsoft.UI.Content.DesktopChildSiteBridge", null) is not 0 and var part ? part : window, inside);
         using var all = new Bitmap(r[2] - r[0], r[3] - r[1], PixelFormat.Format32bppRgb);
         using (var g = Graphics.FromImage(all))
         {
@@ -292,7 +299,7 @@ internal static unsafe partial class Desktop
             PrintWindow(window, dc, 2);
             g.ReleaseHdc(dc);
         }
-        return all.Clone(new Rectangle(visible.X - r[0], visible.Y - r[1], visible.Width, visible.Height), PixelFormat.Format24bppRgb);
+        return all.Clone(new Rectangle(inside[0] - r[0], inside[1] - r[1], inside[2] - inside[0], inside[3] - inside[1]), PixelFormat.Format24bppRgb);
     }
 
     // MARK: Files and windows

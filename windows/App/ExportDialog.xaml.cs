@@ -51,8 +51,8 @@ public sealed partial class ExportDialog : ContentDialog
                 break;
             case ExportStage.Done d:
                 Title = "Your highlights are ready";
-                Result.Text = $"{Path.GetFileName(d.File)}  ·  {FileSize.Text(d.Bytes)}";
-                Look.Announce(this, "Your highlights are ready");
+                Result.Text = $"{Path.GetFileName(d.File)}  ·  {FileSize.Text(d.Bytes)}{(d.Note is null ? "" : $"\n{d.Note}")}";
+                Look.Announce(this, d.Note is null ? "Your highlights are ready" : $"Your highlights are ready. {d.Note}");
                 Motion.Bounce(Check);
                 break;
         }

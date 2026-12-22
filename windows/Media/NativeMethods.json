@@ -16,7 +16,9 @@
       "IMFAttributes.GetAllocatedString",
       "IMFVideoSampleAllocatorEx.AllocateSample",
       "ID3D11Device.CheckFormatSupport",
-      "ID3D11Device.GetDeviceRemovedReason"
+      "ID3D11Device.GetDeviceRemovedReason",
+      "ID3D11DeviceContext.GetData",
+      "IDXGIAdapter.CheckInterfaceSupport"
     ]
   }
 }

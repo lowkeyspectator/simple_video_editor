@@ -71,9 +71,11 @@ internal static class Exports
             var watch = Stopwatch.StartNew();
             await engine.ExportAsync(await Plan(engine, [.. clips], tidy: false), ExportSettings.Original, file);
             double length = Movie.Read(file).Duration, wanted = clips.Sum(c => c.End - c.Start);
-            Check.Note($"{clips.Count} clips, {length:0.000} s instead of {wanted:0.000}, in {watch.Elapsed.TotalSeconds:0.0} s");
+            var took = watch.Elapsed.TotalSeconds;
+            var seen = new Seen(file);
+            var shown = seen.Lasting(length).Select(p => p.Number).ToList();
+            Check.Note($"{clips.Count} clips, {length:0.000} s instead of {wanted:0.000}, in {took:0.0} s, {shown.Count} pictures ({seen.Pictures.Count - shown.Count} hidden)");
             Check.Near(length, numbers.Count / 30.0, 0.001, "length");
-            var shown = new Seen(file).Pictures.Select(p => p.Number).ToList();
             Check.That(shown.SequenceEqual(numbers), $"it shows {Facts.Ranges(shown)} instead of {Facts.Ranges(numbers)}");
             File.Delete(file);
 
@@ -115,9 +117,10 @@ internal static class Exports
             FileStream? busy = null;
             var reel = await Plan(engine, [new("x264.mp4", 3.5, 5)]);
             // Somebody opens the old video while the new one is being made.
-            try { await engine.ExportAsync(reel, Small, target, new Direct(v => { if (v > 0.5) busy ??= File.OpenRead(target); })); Check.That(false, "replaced it anyway"); }
-            catch (EditorException e) { Check.Note(e.Message); }
+            string made;
+            try { made = await engine.ExportAsync(reel, Small, target, new Direct(v => { if (v > 0.5) busy ??= File.OpenRead(target); })); }
             finally { busy?.Dispose(); }
+            Check.That(made == Path.Combine(folder, "Game 2.mp4"), $"says that the new one is {made}");
             Check.That(File.ReadAllText(target) == "the old one", "the old file is gone");
             Check.That(Directory.GetFiles(folder).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal).SequenceEqual(["Game 2.mp4", "Game.mp4"]), "the folder holds " + string.Join(", ", Directory.GetFiles(folder)));
             Check.Near(Movie.Read(Path.Combine(folder, "Game 2.mp4")).Duration, 1.5, 0.05, "length");
@@ -132,7 +135,7 @@ internal static class Exports
             var file = Path.Combine(Folder, name + ".mp4");
             var reported = new List<double>();
             var watch = Stopwatch.StartNew();
-            await engine.ExportAsync(reel, settings, file, new Direct(reported.Add));
+            Check.That(await engine.ExportAsync(reel, settings, file, new Direct(reported.Add)) == file, "has another name");
             var took = watch.Elapsed.TotalSeconds;
             Verify(reel, settings, file, took);
             Check.That(reported.Count > (took > 1 ? 3 : 0) && reported.Zip(reported.Skip(1)).All(p => p.Second >= p.First) && reported[^1] <= 1, "the progress jumps about: " + string.Join(" ", reported.Take(20).Select(r => r.ToString("0.00"))));
@@ -224,8 +227,7 @@ internal static class Exports
             foreach (var (p, time) in reel.Pictures((count, seconds))) expected.Add((expected.Count * (double)seconds / count, Films.NumberAt(p.Source, p.Source.Frames.Index(time))));
             Check.That((seen.Width, seen.Height) == reel.Size(settings), $"it is {seen.Width}x{seen.Height} instead of {reel.Size(settings)}, and its index says {movie.Video!.Stored}");
         }
-        // Joining can leave a few pictures in the file that are gone in a blink, or only begin when it is over.
-        var shown = seen.Pictures.Where((p, i) => (i + 1 == seen.Pictures.Count ? movie.Duration : seen.Pictures[i + 1].Time) - p.Time > 0.0005).ToList();
+        var shown = seen.Lasting(movie.Duration);
         Check.Note($"{reel.Duration:0.00} s in {took:0.00} s, {shown.Count} pictures ({seen.Pictures.Count - shown.Count} hidden), {new FileInfo(file).Length / 1000} kB, {movie.Video!.Codec}, beeps {string.Join(" ", seen.Beeps.Select(b => $"{b.At:0.000}/{b.Pitch:0}Hz/{b.Level:0.00}"))}");
         Check.That(Boxes.IndexFirst(file), "the index isn't in front");
         // Pictures with ten bits per colour can't be made again everywhere.

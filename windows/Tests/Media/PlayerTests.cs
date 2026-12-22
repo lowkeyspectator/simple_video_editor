@@ -14,6 +14,7 @@ internal static class PlayerTests
     public static async Task All(Engine engine)
     {
         await Check.Run("Player: what it costs", () => Costs(engine));
+        await Check.Run("Player: the chip tells how long it takes", Measures);
         await Check.Run("Player: how the screen refreshes", Refreshes);
         await Check.Run("Player: opens videos", () => Opens(engine));
         await Check.Run("Player: finds exact pictures", () => Jumps(engine));
@@ -33,7 +34,10 @@ internal static class PlayerTests
         await Check.Run("Player: leaves nothing behind", () => Leaves(engine));
         await Check.Run("Player: fits any size", () => Fits(engine));
         await Check.Run("Player: changes the volume", () => Volumes(engine));
+        await Check.Run("Player: leaves it to Windows to enlarge what is too much for the chip", () => Yields(engine));
         await Check.Run("Player: survives losing the graphics chip", () => Loses(engine));
+        foreach (var mistake in Mistake.All) await Check.Run($"Player: doesn't go on showing {mistake.Name}", () => Recovers(engine, mistake));
+        await Check.Run("Player: goes on when the chip's decoder gives up", () => Continues(engine));
         await Check.Run("Player: says what is wrong", () => Refuses(engine));
         await Check.Run("Player: never holds up the window", () => Window(engine));
     }
@@ -119,6 +123,10 @@ internal static class PlayerTests
         }
     }
 
+    /// <param name="At">When it went to the screen, as the Stopwatch counts.</param>
+    /// <param name="Time">When it is due, in the time of what is open.</param>
+    private sealed record Still(long At, double Time, Picture Picture);
+
     /// <summary>A player, and a note of everything that it puts on the screen.</summary>
     private sealed class Cinema : IDisposable
     {
@@ -127,7 +135,8 @@ internal static class PlayerTests
         public Player Player { get; }
         /// <summary>Keep the whole of the last picture, too.</summary>
         public bool Whole { get; set; }
-        public Picture? Picture { get; private set; }
+        public Still? Newest { get; private set; }
+        public Picture? Picture => Newest?.Picture;
 
         public Cinema(IMedia media, int width = 640, int height = 360, Func<bool, Gpu>? make = null)
         {
@@ -146,7 +155,7 @@ internal static class PlayerTests
                 if (tapes.LastOrDefault() is not { } tape || !tape.Fits(stage)) tapes.Add(tape = new(stage));
                 sights.Add(new(at, stage.Time, Player.Sound.At(at), video, tape, tape.Record(stage, (int)(y + height / 8)), x, width));
             }
-            if (Whole) Picture = Copy(stage);
+            if (Whole) Newest = new(at, stage.Time, Copy(stage));
         }
 
         private static unsafe Picture Copy(Stage stage)
@@ -286,7 +295,7 @@ internal static class PlayerTests
         using var gpu = new Gpu();
         var about = gpu.About();
         Check.Note($"{gpu.Name} (maker {about.VendorId:x}, kind {about.DeviceId:x}) counts as {(gpu.Real ? "a" : "no")} graphics chip");
-        // Its name is the same in every language. In the app, this decides who enlarges the pictures.
+        // Its name is the same in every language. In the app, this decides who enlarges the first pictures.
         Check.That(gpu.Real != (gpu.Name == "Microsoft Basic Render Driver"), "Windows' stand-in isn't recognised");
         foreach (var name in new[] { "x264.mp4", "big.mp4" })
         {
@@ -316,16 +325,23 @@ internal static class PlayerTests
             }
             Check.Note($"to decode it with as many threads as Windows likes {Decode(video.File, 0)}, 1 {Decode(video.File, 1)}, 2 {Decode(video.File, 2)}, 4 {Decode(video.File, 4)}");
 
-            // With a graphics chip the player enlarges the pictures itself. Without one it leaves that to Windows.
-            foreach (var real in video.Width < 1920 ? new[] { true, false } : [false]) Load(engine, video, real);
+            // With a graphics chip the player tries to enlarge the pictures itself. Without one it leaves that to Windows at once.
+            if (video.Width < 1920)
+            {
+                var much = Load(engine, video, "enlarging every picture itself", software => new(software) { Real = true, Patience = 1e9 });
+                var little = Load(engine, video, "if Windows' stand-in is taken for a graphics chip", software => new(software) { Real = true });
+                Check.That(little < much / 2, "it goes on enlarging pictures although that is too much");
+            }
+            Load(engine, video, "as in the app", software => new(software));
         }
     }
 
     /// <summary>What it takes to show a video on the whole screen: for this program, and for the PC, because Windows has work with it as well.</summary>
-    private static void Load(Engine engine, MediaInfo video, bool real)
+    /// <returns>For this program while it plays.</returns>
+    private static double Load(Engine engine, MediaInfo video, string how, Func<bool, Gpu> make)
     {
         const int width = 1920, height = 1080;
-        using var cinema = new Cinema(engine, width, height, software => real ? new Gpu(software) { Real = true } : new Gpu(software));
+        using var cinema = new Cinema(engine, width, height, make);
         cinema.Open(video, 2).GetAwaiter().GetResult();
         using var window = new Display(cinema.Player.SwapChain, width, height);
         window.Rest(500);
@@ -333,9 +349,10 @@ internal static class PlayerTests
         cinema.Player.Play(1);
         window.Rest(300);
         var playing = Measure(2500);
-        Check.Note($"on a screen of {Display.Size.Width}x{Display.Size.Height}{(real ? " as with a graphics chip" : "")}: playing takes {playing.Own:0} % of a core and {playing.All:0} % with all that Windows does, for {playing.Drawn:0.0} pictures a second; a pause takes {paused.Own:0} % and {paused.All:0} %, for {paused.Drawn:0.0}");
+        Check.Note($"on a screen of {Display.Size.Width}x{Display.Size.Height}, {how}: playing takes {playing.Own:0} % of a core and {playing.All:0} % with all that Windows does, for {playing.Drawn:0.0} pictures a second; a pause takes {paused.Own:0} % and {paused.All:0} %, for {paused.Drawn:0.0}");
         Check.That(paused.Drawn == 0, "it draws while it is paused");
         Check.That(playing.Drawn < video.Frames.Rate + 1, "it draws more often than there are pictures");
+        return playing.Own;
 
         (double Own, double All, double Drawn) Measure(int time)
         {
@@ -935,10 +952,10 @@ internal static class PlayerTests
     private static async Task Fits(Engine engine)
     {
         var video = await Film(engine, "count30.mp4");
-        // The way it is with a graphics chip, and without.
+        // The way it is with a graphics chip that is quick enough, and without one.
         foreach (var real in new[] { true, false })
         {
-            using var cinema = new Cinema(engine, make: software => new(software) { Real = real });
+            using var cinema = new Cinema(engine, make: software => new(software) { Real = real, Patience = 1e9 });
             await cinema.Open(video, 1);
             cinema.Player.Play(1);
             // Somebody drags the window's corner.
@@ -1024,6 +1041,132 @@ internal static class PlayerTests
         Check.Near(player.Sound.Volume, 1, 1e-9, "volume of several parts");
     }
 
+    /// <summary>What the chip says has to fit what can be seen from outside.</summary>
+    private static void Measures()
+    {
+        using var gpu = new Gpu();
+        using var painter = new Painter(gpu);
+        using var meter = new Meter(gpu);
+        using var reader = new PictureReader(Films.Open(Films.At("x264.mp4")), gpu);
+        var picture = reader.At(2)!;
+        foreach (var (width, height) in new[] { (640, 360), (1280, 720), (1920, 1080), (2560, 1440) })
+        {
+            using var canvas = new Canvas(gpu, width, height, whole: true);
+            var bytes = new byte[width * height * 4];
+            var times = new List<(double Said, double Seen)>();
+            var silent = 0;
+            for (var i = 0; i < 8; i++)
+            {
+                var start = Stopwatch.GetTimestamp();
+                Check.That(meter.Begin(), "it still waits for the last answer");
+                painter.Paint(picture, 0, (0, 0, width, height), canvas);
+                meter.End();
+                Check.That(!meter.Begin(), "it doesn't wait for the answer");
+                // Reading it waits until everything is painted.
+                canvas.Read(bytes, width * 4);
+                var seen = Ms(Stopwatch.GetTimestamp() - start);
+                double? said = null;
+                for (var tries = 0; tries < 100 && (said = meter.Read()) is null; tries++) Thread.Sleep(1);
+                if (said is { } time) times.Add((time * 1000, seen)); else silent++;
+            }
+            Check.Note($"{width}x{height}: {string.Join(", ", times.Select(t => $"{t.Said:0.00} of {t.Seen:0.0}"))} ms{(silent > 0 ? $", and {silent} without an answer" : "")}");
+            Check.That(times.Count > 5, "it hardly ever tells");
+            Check.That(times.All(t => t.Said > 0 && t.Said < t.Seen * 1.05), "it says more than there was");
+        }
+    }
+
+    /// <summary>
+    /// A chip that is too slow to enlarge pictures leaves that to Windows after a few of them. Windows' stand-in is that
+    /// slow if it is taken for a chip.
+    /// </summary>
+    private static async Task Yields(Engine engine)
+    {
+        // At 30 pictures a second and 1280x720, some of GitHub's machines are quick enough, and it is right to let them.
+        foreach (var (name, width, height) in new[] { ("x264.mp4", 1920, 1080), ("x264.mp4", 2560, 1440), ("fast60.mp4", 1280, 720) })
+        {
+            var video = await Film(engine, name);
+            using var cinema = new Cinema(engine, width, height, software => new(software) { Real = true });
+            await cinema.Open(video, 2);
+            cinema.Player.Play(1);
+            await Task.Delay(2500);
+            cinema.Player.Pause();
+            await Task.Delay(100);
+            // Until the first one is there, everything is black.
+            var sights = cinema.Sights.Where(s => s.Video is not null).ToList();
+            var last = sights.FindLastIndex(Large);
+            Check.Note($"{name} on {width}x{height}: Windows takes over after {last + 1} of {sights.Count} pictures, {(last < 0 ? 0 : Ms(sights[last].At - sights[0].At)):0} ms after the first one");
+            Check.That(last is >= 0 and < 20 && last < sights.Count / 2 && sights.Take(last + 1).All(Large), "it doesn't leave it to Windows, or not once and for all");
+            Judge(sights, Wanted(await Programme(engine, new Part(video.File, 0, video.Duration)), 2), 1, 0.4, late: 100);
+            // It remembers that for the next one.
+            var before = cinema.Count;
+            await cinema.Open(video, 5);
+            Check.That(!cinema.Sights.Skip(before).Any(Large), "it starts all over again");
+            // For a small window it is quick enough all the same.
+            if (video.Frames.Rate < 40)
+            {
+                cinema.Player.Fit(700, 394, 1);
+                await Task.Delay(100);
+                Check.That(Large(cinema.Last), "it never enlarges a picture again");
+            }
+
+            bool Large(Sight s) => s.Video is not null && s.Width > video.Width * 1.01;
+        }
+    }
+
+    /// <summary>A graphics chip that shows wrong pictures without a word. They have to be right a moment later, and the sound must go on.</summary>
+    private static async Task Recovers(Engine engine, Mistake mistake)
+    {
+        Chips.Need();
+        var video = await Film(engine, mistake.Film);
+        using var truth = new Truth(video);
+        foreach (var plays in new[] { false, true })
+        {
+            using var notes = new Notes();
+            var judge = Chips.Watch(mistake);
+            using var cinema = new Cinema(engine, make: software => Chips.Make(software, judge, mistake)) { Whole = true };
+            await cinema.Open(video, 3);
+            var start = Stopwatch.GetTimestamp();
+            var seen = new List<Still> { cinema.Newest! };
+            if (plays) cinema.Player.Play(1);
+            while (Ms(Stopwatch.GetTimestamp() - start) < 2500)
+            {
+                if (cinema.Newest! != seen[^1]) seen.Add(cinema.Newest!);
+                await Task.Delay(5);
+            }
+            var time = cinema.Player.Time;
+            cinema.Player.Close();
+            var off = seen.Select(s => Glance.Difference(s.Picture.Pixels, truth.At(s.Time, s.Picture.Width, s.Picture.Height))).ToList();
+            var last = off.FindLastIndex(o => o > 1.5);
+            var took = last + 1 < seen.Count ? Ms(seen[last + 1].At - seen[0].At) : double.PositiveInfinity;
+            Check.Note($"{(plays ? "while it plays" : "paused")}: {last + 1} of {seen.Count} pictures were wrong, for {took:0} ms; {string.Join(" / ", notes.All)}");
+            Check.That(last >= 0, "the mistake can't be seen, so this proves nothing");
+            Check.That(took < 1500, "it goes on showing wrong pictures");
+            Check.That(notes.All.Count == 1, $"{notes.All.Count} notes");
+            Check.Near(time, plays ? 5.5 : 3, plays ? 0.4 : 1e-6, "time");
+            if (plays) Check.That(seen.Count > (video.Frames.Rate > 20 ? 30 : 12), $"only {seen.Count} pictures were seen");
+        }
+    }
+
+    private static async Task Continues(Engine engine)
+    {
+        Chips.Need();
+        using var notes = new Notes();
+        var video = await Film(engine, Mistake.Stopping.Film);
+        var judge = Chips.Watch(Mistake.Stopping);
+        using var cinema = new Cinema(engine, make: software => Chips.Make(software, judge, Mistake.Stopping));
+        var failures = 0;
+        cinema.Player.Failed += _ => Interlocked.Increment(ref failures);
+        await cinema.Open(video, 2);
+        cinema.Player.Play(1);
+        await Task.Delay(1500);
+        Check.That(cinema.Player.Playing && failures == 0 && notes.All.Count == 0, $"it stopped, with {failures} failures and {notes.All.Count} notes");
+        cinema.Player.Pause();
+        await Task.Delay(100);
+        var sights = cinema.Sights;
+        Check.Note($"the pictures stood still for {sights.Zip(sights.Skip(1)).Max(p => Ms(p.Second.At - p.First.At)):0} ms");
+        Judge(sights, Wanted(await Programme(engine, new Part(video.File, 0, video.Duration)), 2), 1, 0.4, late: 200);
+    }
+
     private static async Task Loses(Engine engine)
     {
         var video = await Film(engine, "count30.mp4");
@@ -1060,7 +1203,7 @@ internal static class PlayerTests
     {
         public Task<MediaInfo> OpenAsync(string file, CancellationToken cancel) => Task.FromResult(files[file]);
         public Task<IReadOnlyList<double>> MomentsAsync(string file, CancellationToken cancel) => throw new NotSupportedException();
-        public Task ExportAsync(Reel reel, ExportSettings settings, string destination, IProgress<double>? progress, CancellationToken cancel) => throw new NotSupportedException();
+        public Task<string> ExportAsync(Reel reel, ExportSettings settings, string destination, IProgress<double>? progress, CancellationToken cancel) => throw new NotSupportedException();
         public bool MakesSmaller => false;
     }
 

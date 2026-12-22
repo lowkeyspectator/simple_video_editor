@@ -135,7 +135,8 @@ internal sealed class Stills(Gpus gpus) : IDisposable
             {
                 reader?.Dispose();
                 reader = null;
-                reader = new(video, gpu);
+                // These pictures are kept, so a wrong one would stay.
+                reader = new(video, gpu, sure: true);
                 open = video;
             }
             var time = Math.Clamp(request.Time, 0, video.Duration);

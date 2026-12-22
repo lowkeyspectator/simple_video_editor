@@ -5,7 +5,7 @@ internal static class Listener
 {
     public static List<double> Moments(MediaInfo video, CancellationToken cancel)
     {
-        using var sound = new SoundReader(video.Playable, video.SoundLead);
+        using var sound = new SoundReader(video);
         var loudness = new Loudness(sound.Rate, sound.Channels);
         var quiet = new float[sound.Rate / 10 * sound.Channels];
         long heard = 0;     // samples of each channel so far

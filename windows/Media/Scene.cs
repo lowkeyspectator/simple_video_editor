@@ -65,7 +65,8 @@ internal sealed class Readers(Gpu gpu) : IDisposable
     public PictureReader For(MediaInfo video, int side = 0)
     {
         var i = open.FindIndex(o => ReferenceEquals(o.Video, video) && o.Side == side);
-        (MediaInfo Video, int Side, PictureReader Reader) found = i >= 0 ? open[i] : (video, side, new(video, gpu));
+        // Nobody looks at every picture of an export, so the chip has to be known to get this kind right.
+        (MediaInfo Video, int Side, PictureReader Reader) found = i >= 0 ? open[i] : (video, side, new(video, gpu, sure: true));
         if (i >= 0) open.RemoveAt(i);
         open.Add(found);
         if (open.Count > 3) { open[0].Reader.Dispose(); open.RemoveAt(0); }

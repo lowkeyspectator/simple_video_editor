@@ -56,9 +56,6 @@
                 </Button>
             </ListView.Footer>
         </ListView>
-        <Canvas Grid.Row="1" IsHitTestVisible="False">
-            <Rectangle x:Name="Line" Canvas.Left="14" Height="3" Fill="{ThemeResource ActionBrush}" RadiusX="1.5" RadiusY="1.5" Visibility="Collapsed" />
-        </Canvas>
 
         <Grid Grid.Row="2" Padding="12" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" ColumnSpacing="8">
             <Grid.ColumnDefinitions>

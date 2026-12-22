@@ -10,7 +10,7 @@ internal static class Reads
     {
         ["count30.mp4"] = (640, 360, 600, 20, true), ["count30nob.mp4"] = (640, 360, 180, 6, true), ["macreel.mp4"] = (640, 360, 135, 4.5, true),
         ["x264.mp4"] = (640, 360, 600, 20, true), ["fragmented.mp4"] = (640, 360, 600, 20.0667, true), ["x264.mkv"] = (640, 360, 600, 20, true), ["x264.mov"] = (640, 360, 600, 20, true), ["camera.mov"] = (640, 360, 600, 20, true),
-        ["trimmed.mp4"] = (640, 360, 495, 16.5, true), ["late.mp4"] = (640, 360, 600, 20, true), ["silent.mp4"] = (640, 360, 600, 20, false),
+        ["trimmed.mp4"] = (640, 360, 495, 16.5, true), ["late.mp4"] = (640, 360, 600, 20, true), ["early.mp4"] = (640, 360, 600, 20, true), ["silent.mp4"] = (640, 360, 600, 20, false),
         ["long.mp4"] = (640, 360, 600, 20, true), ["opengop.mp4"] = (640, 360, 600, 20, true), ["hevc.mp4"] = (640, 360, 600, 20, true), ["hevc-open.mp4"] = (640, 360, 600, 20, true),
         ["hdr.mp4"] = (640, 360, 600, 20, true), ["rotated.mp4"] = (360, 640, 600, 20, true), ["tall.mp4"] = (360, 640, 600, 20, true), ["uneven.mp4"] = (640, 360, 514, 20, true),
         ["fast60.mp4"] = (640, 360, 601, 10.0167, true), ["big.mp4"] = (1920, 1080, 601, 10.0167, true), ["ntsc.mp4"] = (640, 360, 600, 20.02, false), ["mono44.mp4"] = (640, 360, 600, 20, true),
@@ -21,6 +21,8 @@ internal static class Reads
     {
         foreach (var name in Films.All.Select(f => Path.GetFileName(f)!)) await Check.Run($"Reads {name}", () => Read(engine, name));
         foreach (var name in new[] { "apple-h264.mp4", "apple-hevc.mp4", "apple-original.mp4", "android-h264.mp4", "android-hevc-open-gop.mp4" }) await Check.Run($"Jumps in {name}", () => Jump(engine, name));
+        await Check.Run("Goes back from close to the end, again and again", Back);
+        await Check.Run("Goes back when one packet of sound is left, again and again", BackInSound);
         await Check.Run("Gives small pictures quickly", () => Thumbnails(engine));
         await Check.Run("Stops working on pictures nobody waits for", () => Cancel(engine));
         await Check.Run("Finds the loud moments", () => Moments(engine));
@@ -86,7 +88,7 @@ internal static class Reads
         }
         if (!video.HasSound) return;
 
-        using var ears = new SoundReader(video.Playable, video.SoundLead);
+        using var ears = new SoundReader(video);
         ears.Seek(0);
         var blocks = new List<(double At, float[] Samples)>();
         while (ears.Read() is var (at, samples)) blocks.Add((at, samples.ToArray()));
@@ -117,6 +119,50 @@ internal static class Reads
         int[] places = [.. Enumerable.Range(0, 40).Select(_ => chance.Next(video.Frames.Count)), .. keys.Take(8).SelectMany(k => Enumerable.Range(video.Frames.Index(k) - 4, 6)).Where(i => i >= 0 && i < video.Frames.Count)];
         chance.Shuffle(places);
         return places;
+    }
+
+    /// <summary>Windows can hang when it has to go back just as it has decoded the last pictures ahead. This often came upon it before we opened the file anew instead.</summary>
+    private static async Task Back()
+    {
+        const int rounds = 60;
+        var watch = Stopwatch.StartNew();
+        var names = new[] { "x264.mp4", "x264.mp4", "count30.mp4", "x264.mkv" };
+        // On threads of their own, because one that hangs never comes back.
+        await Task.WhenAll(names.Select((name, seed) => Task.Factory.StartNew(() =>
+        {
+            var video = Films.Open(Films.At(name));
+            var chance = new Random(seed);
+            using var gpu = new Gpu(software: true);
+            using var reader = new PictureReader(video, gpu);
+            for (var i = 0; i < rounds; i++)
+                foreach (var n in new[] { video.Frames.Count - chance.Next(15, 35), chance.Next(video.Frames.Count - 100) })
+                    if (reader.At(video.Frames.At(n)) is not { } picture || Math.Abs(picture.Time - video.Frames.At(n)) > 0.002) throw new InvalidOperationException($"{name}: another picture instead of {n}");
+        }, TaskCreationOptions.LongRunning)));
+        Check.Note($"{names.Length * rounds} times there and back in {watch.Elapsed.TotalSeconds:0.0} s, on {names.Length} threads: {string.Join(", ", names)}");
+    }
+
+    /// <summary>The same with sound, where it happens with a single packet left. One of these ends long before its pictures do, and one doesn't say when it ends.</summary>
+    private static async Task BackInSound()
+    {
+        const int rounds = 120;
+        var watch = Stopwatch.StartNew();
+        var names = new[] { "x264.mp4", "early.mp4", "mono44.mp4", "x264.mkv" };
+        await Task.WhenAll(names.Select((name, seed) => Task.Factory.StartNew(() =>
+        {
+            var chance = new Random(seed);
+            using var ears = new SoundReader(Films.Open(Films.At(name)));
+            var times = new List<double>();
+            while (ears.Read() is var (at, _)) times.Add(at);
+            for (var i = 0; i < rounds; i++)
+            {
+                ears.Seek(times[^10]);
+                while (ears.Read() is var (at, _) && at < times[^2] - 0.001) { }
+                var to = times[chance.Next(times.Count - 20)];
+                ears.Seek(to);
+                if (!(ears.Read() is var (found, _) && found <= to + 0.001)) throw new InvalidOperationException($"{name}: nothing at {to:0.000}");
+            }
+        }, TaskCreationOptions.LongRunning)));
+        Check.Note($"{names.Length * rounds} times there and back in {watch.Elapsed.TotalSeconds:0.0} s, on {names.Length} threads: {string.Join(", ", names)}");
     }
 
     /// <summary>These hold no numbers. But a jump has to find the same picture as reading in order.</summary>

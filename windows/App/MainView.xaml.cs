@@ -29,6 +29,7 @@ public sealed partial class MainView : UserControl
         Root.AddHandler(PointerPressedEvent, new PointerEventHandler(Pressed), handledEventsToo: true);
         foreach (var end in (RoutedEvent[])[PointerReleasedEvent, PointerCanceledEvent, PointerCaptureLostEvent])
             Root.AddHandler(end, new PointerEventHandler((_, _) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, KeepFocus)), handledEventsToo: true);
+        Clips.Hovers += Hint;
         editor.PropertyChanged += Changed;
         Library.Filled += () => filled.TrySetResult();
         Look.Desktop.TextScaleFactorChanged += (_, _) => DispatcherQueue.TryEnqueue(Fit);
@@ -171,23 +172,23 @@ public sealed partial class MainView : UserControl
         e.AcceptedOperation = DataPackageOperation.Copy;
         e.DragUIOverride.IsCaptionVisible = false;
         e.Handled = true;
-        // Over the list of clips, a line there shows the exact place instead.
-        DropHint.Visibility = Look.Unless(Browsing && Clips.Aim(e));
+        Hint(e);
     }
 
-    private void FilesGone(object sender, DragEventArgs e)
+    /// <summary>Over the list of clips, a gap there shows the exact place instead.</summary>
+    private void Hint(DragEventArgs e)
     {
-        DropHint.Visibility = Visibility.Collapsed;
-        Clips.Aim(null);
+        if (e.DataView.Contains(StandardDataFormats.StorageItems)) DropHint.Visibility = Look.Unless(Browsing && Clips.Aim(e) is not null);
     }
+
+    private void FilesGone(object sender, DragEventArgs e) => DropHint.Visibility = Visibility.Collapsed;
 
     private async void FilesDropped(object sender, DragEventArgs e)
     {
         DropHint.Visibility = Visibility.Collapsed;
         if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
         e.Handled = true;
-        int? place = Browsing && Clips.Aim(e) ? Clips.Aimed : null;
-        Clips.Aim(null);
+        var place = Browsing ? Clips.Aim(e) : null;
         var wait = e.GetDeferral();
         var items = await e.DataView.GetStorageItemsAsync();
         wait.Complete();

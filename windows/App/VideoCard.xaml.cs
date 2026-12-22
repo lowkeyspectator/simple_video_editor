@@ -36,7 +36,7 @@ public sealed partial class VideoCard : Button
     {
         loading?.Cancel();
         if (next is null) { video = null; Art.Show(null); return; }
-        if (next.File != video?.File) length = null;
+        if (next.File != video?.File) length = Catalogue.Length(next);
         video = next;
         Describe();
         var cancel = (loading = new()).Token;

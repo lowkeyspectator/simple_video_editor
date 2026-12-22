@@ -175,17 +175,23 @@ internal sealed partial class Session : IDisposable
     public long Memory { get { process.Refresh(); return process.WorkingSet64; } }
     public bool Running { get { process.Refresh(); return !process.HasExited; } }
 
-    public void AskToClose() => process.CloseMainWindow();
+    private bool asked;
+    public void AskToClose() { asked = true; process.CloseMainWindow(); }
 
     public void Close()
     {
-        if (Running) process.CloseMainWindow();
+        if (Running) AskToClose();
         Check(process.WaitForExit(12000), "the app closes");
     }
 
     public void Dispose()
     {
-        if (Running) { process.CloseMainWindow(); if (!process.WaitForExit(6000)) process.Kill(); }
+        var early = !Running && !asked;
+        if (Running) AskToClose();
+        if (!process.WaitForExit(6000)) process.Kill();
+        // A crash leaves a number that says what kind it was.
+        else if (process.ExitCode != 0) Check(false, $"the app crashed, it ended with 0x{process.ExitCode:X8}");
+        else if (early) Console.WriteLine("        The app had ended before it was asked to.");
         process.Dispose();
     }
 }

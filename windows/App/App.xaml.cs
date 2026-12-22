@@ -51,12 +51,16 @@ public sealed partial class App : Application
 
     protected override void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
     {
+        Reached("WinUI");
         Settings = new(Path.Combine(Local, "settings.json"));
+        Engine.Noticed += Note;
         Engine = new();
         Player = new(Engine);
         Editor = new(new Store(Home), Settings, Engine, Player);
         GrowIcons();
+        Reached("editor");
         Window = new();
+        Reached("window");
         Editor.Start();
         Window.Appear();
 
@@ -91,6 +95,16 @@ public sealed partial class App : Application
 
     // XAML says that something went wrong inside it, but not what. The last few exceptions before it do.
     private static readonly Queue<Exception> behind = new();
+
+    private static readonly System.Text.StringBuilder reached = new();
+
+    /// <summary>Notes how long after its start the app got here. It only counts in a build for the tour.</summary>
+    [System.Diagnostics.Conditional("DRIVE")]
+    public static void Reached(string what, bool last = false)
+    {
+        reached.Append($"{what} {(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds:0}, ");
+        if (last) File.AppendAllText(Path.Combine(Home, "start.txt"), $"{reached}\n");
+    }
 
     /// <summary>Keeps the details of something unexpected, for a bug report.</summary>
     public static void Note(Exception e)

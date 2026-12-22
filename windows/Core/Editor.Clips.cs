@@ -4,7 +4,8 @@ public abstract record ExportStage
 {
     public sealed record Options(ExportChoice Choice) : ExportStage;
     public sealed record Running(string File) : ExportStage;
-    public sealed record Done(string File, long Bytes) : ExportStage;
+    /// <param name="Note">Why it has another name than the one that was chosen. Null when it doesn't.</param>
+    public sealed record Done(string File, long Bytes, string? Note = null) : ExportStage;
 }
 
 // Choosing clips, changing them, and turning them into one video.
@@ -381,8 +382,8 @@ public sealed partial class Editor
         Export = new ExportStage.Running(destination);
         try
         {
-            await media.ExportAsync(reel, choice.Settings, destination, new Progress<double>(p => { if (!cancel.IsCancellationRequested) Progress = Math.Max(Progress, p); }), cancel);
-            Export = new ExportStage.Done(destination, Store.Size(destination) ?? 0);
+            var file = await media.ExportAsync(reel, choice.Settings, destination, new Progress<double>(p => { if (!cancel.IsCancellationRequested) Progress = Math.Max(Progress, p); }), cancel);
+            Export = new ExportStage.Done(file, Store.Size(file) ?? 0, Same(file, destination) ? null : $"“{Path.GetFileName(destination)}” is open in another app, so the new video has another name.");
         }
         catch (Exception e)
         {

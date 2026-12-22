@@ -37,8 +37,8 @@ internal static class Films
         if (name is "fast60.mp4" or "big.mp4") return [0, 0.4874, 0.9884, 1.4854, 1.9868, 2.4827, 2.9892, 3.4801, 3.9894, 4.4897, 4.9867, 5.4871, 5.9840, 6.4880, 6.9814, 7.4903, 7.9909, 8.4880, 8.9884, 9.4854];
         // The note that its sound begins earlier was lost when it was cut into fragments.
         if (name == "fragmented.mp4") return Enumerable.Range(0, 20).Select(i => i + 0.0667);
-        var first = name is "trimmed.mp4" or "late.mp4" ? 0.5 : 0;
-        return Enumerable.Range(0, 1000).Select(i => first + i).TakeWhile(t => t < video.Duration - 0.02);
+        double first = name is "trimmed.mp4" or "late.mp4" ? 0.5 : 0, end = name == "early.mp4" ? 13.9 : video.Duration;
+        return Enumerable.Range(0, 1000).Select(i => first + i).TakeWhile(t => t < end - 0.02);
     }
 
     /// <summary>Where a video was put together from others, so that a bit of a beep can be left from what was cut off.</summary>
