@@ -14,7 +14,7 @@ This policy covers Simple Video Editor (simple_video_editor) for iPhone, iPad, M
 - Your highlights list: video names, start and end times, speed, volume, fades and the name of the music.
 - Your settings, such as the chosen folder and how far one jump goes.
 - Small files that make the app faster, such as preview pictures.
-- On Windows, temporary copies of videos that Windows can't play correctly by itself, and a list of errors that can contain file names.
+- On Windows, temporary copies of videos that Windows can't play correctly by itself, and a list of errors. The list can contain file and folder names, which may include your Windows user name, and the name and driver version of your graphics chip.
 
 We never receive any of this.
 
