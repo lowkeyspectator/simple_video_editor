@@ -229,6 +229,14 @@ func write(_ film: Film, _ tracks: [String: Track], _ heard: [ClosedRange<Double
         return (heard.contains { $0.lowerBound < to && from < $0.upperBound } ? 0 : 1, p / beat % beats)
     }
 
+    // Where they are stored. The last ones are stored once more behind everything else, because Windows stops playing at
+    // the place where a film's last piece is.
+    var places = (pictures: played.map { seconds[$0] }, sound: pieces.map { sounds[$0.quiet][$0.beat] })
+    places.pictures[played.count - 1] = data.count
+    video.samples[played.last! * fps..<(played.last! + 1) * fps].forEach { data += $0 }
+    places.sound[pieces.count - 1] = data.count
+    packets[(pieces.last!.quiet * beats + pieces.last!.beat) * beat..<(pieces.last!.quiet * beats + pieces.last!.beat + 1) * beat].forEach { data += $0 }
+
     let date = Int(film.date.timeIntervalSince1970) + 2_082_844_800       // MP4 counts from 1904.
     let turned = bytes(0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x4000_0000)
 
@@ -250,11 +258,11 @@ func write(_ film: Film, _ tracks: [String: Track], _ heard: [ClosedRange<Double
             track(1, "vide", fps * 1000, film.seconds * fps * 1000, (film.width, film.height), box("vmhd", bytes(1), bytes(0, 0, 0, 0, size: 2)),
                 box("stsd", bytes(0, 1), video.entry), table("stts", 1, [sizes.count, 1000]),
                 table("stss", film.seconds, (0..<film.seconds).map { $0 * fps + 1 }), table("stsc", 1, [1, fps, 1]),
-                box("stsz", bytes(0, 0, sizes.count), sizes.flatMap { bytes($0) }), table("stco", played.count, played.map { start + seconds[$0] })),
+                box("stsz", bytes(0, 0, sizes.count), sizes.flatMap { bytes($0) }), table("stco", played.count, places.pictures.map { start + $0 })),
             track(2, "soun", hertz, count * packet, (0, 0), box("smhd", bytes(0, 0)),
                 box("stsd", bytes(0, 1), sound.entry), table("stts", 1, [count, packet]),
                 rest == 0 ? table("stsc", 1, [1, beat, 1]) : table("stsc", 2, [1, beat, 1, pieces.count, rest, 1]),
-                box("stsz", bytes(0, 0, count), heardSizes.flatMap { bytes($0) }), table("stco", pieces.count, pieces.map { start + sounds[$0.quiet][$0.beat] })))
+                box("stsz", bytes(0, 0, count), heardSizes.flatMap { bytes($0) }), table("stco", pieces.count, places.sound.map { start + $0 })))
     }
     let kind = box("ftyp", Array("isom".utf8), bytes(0x200), Array("isomiso2avc1mp41".utf8)), start = kind.count + index(0).count + 8
     try Data(kind + index(start) + box("mdat", data)).write(to: file)

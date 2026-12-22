@@ -30,10 +30,10 @@ static const DWORD Video = (DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, Audio = (
 static const int Fps = 30, Round = 24 * Fps;
 static const wchar_t* name = L"";
 static const char* doing = "";
-static std::atomic<unsigned> alive;
+static std::atomic<LONGLONG> place;
 
-static void stop(const char* why, HRESULT h = S_OK) { printf("%ls: %s while %s (0x%08lx)\n", name, why, doing, (unsigned long)h); fflush(stdout); TerminateProcess(GetCurrentProcess(), 2); }
-static void need(HRESULT h) { alive++; if (FAILED(h)) stop("FAILED", h); }
+static void stop(const char* why, HRESULT h = S_OK) { printf("%ls: %s while %s, around %.3f s (0x%08lx)\n", name, why, doing, place / 1e7, (unsigned long)h); fflush(stdout); TerminateProcess(GetCurrentProcess(), 2); }
+static void need(HRESULT h) { if (FAILED(h)) stop("FAILED", h); }
 /// Something isn't as it should be. The first few are described.
 static int wrong = 0;
 template <class... T> static void odd(const char* what, T... values) { if (++wrong > 6) return; printf("%ls: ", name); printf(what, values...); printf("\n"); }
@@ -57,6 +57,7 @@ static size_t whole(const wchar_t* path, DWORD stream, double length) {
         need(r->ReadSample(stream, 0, &index, &flags, &time, &sample));
         if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
         if (!sample) continue;
+        place = time;
         if (std::abs(time / 1e7 - expected) > 0.001) odd("number %zu comes at %.4f s, not at %.4f s", count, time / 1e7, expected);
         need(sample->GetSampleDuration(&lasts));
         if (stream == Video) {
@@ -80,6 +81,7 @@ static bool next(IMFSourceReader* r, Look& look) {
         need(r->ReadSample(Video, 0, &index, &flags, &time, &sample));
         if (flags & MF_SOURCE_READERF_ENDOFSTREAM) return false;
         if (!sample) continue;
+        place = time;
         ComPtr<IMFMediaType> type; UINT32 w = 0, h = 0;
         need(r->GetCurrentMediaType(Video, &type)); need(MFGetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, &w, &h));
         ComPtr<IMFMediaBuffer> buffer; ComPtr<IMF2DBuffer> flat; BYTE* p; LONG stride;
@@ -140,7 +142,7 @@ static std::vector<int> play(const wchar_t* path, const std::vector<double>& sea
     need(MFCreateAttributes(&wishes, 2)); need(wishes->SetUnknown(MF_MEDIA_ENGINE_CALLBACK, notify.Get())); need(wishes->SetUINT32(MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM));
     need(factory->CreateInstance(MF_MEDIA_ENGINE_FORCEMUTE, wishes.Get(), &engine));
     BSTR url = SysAllocString(path); need(engine->SetSource(url)); SysFreeString(url);
-    auto until = [&](auto done) { while (!done()) { if (notify->failed) stop("FAILED", (HRESULT)notify->failed.load()); Sleep(4); } alive++; };
+    auto until = [&](auto done) { while (!done()) { if (notify->failed) stop("FAILED", (HRESULT)notify->failed.load()); Sleep(4); } };
     until([&] { return notify->ready.load(); });
     std::vector<int> seen;
     for (double seam : seams) {
@@ -161,7 +163,8 @@ int wmain(int count, wchar_t** files) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     need(MFStartup(MF_VERSION));
-    std::thread([] { unsigned last = 0; for (int quiet = 0; quiet < 60; Sleep(500)) { unsigned now = alive; quiet = now == last ? quiet + 1 : 0; last = now; } stop("HANGS"); }).detach();
+    // Windows can wait forever, or go round in circles.
+    std::thread([] { const char* last = ""; for (int calm = 0; calm < 100; Sleep(500)) { const char* now = doing; calm = now == last ? calm + 1 : 0; last = now; } stop("TAKES TOO LONG"); }).detach();
     int all = 0;
     for (int i = 1; i < count; i++, all += wrong, wrong = 0) {
         wchar_t path[MAX_PATH]; GetFullPathNameW(files[i], MAX_PATH, path, nullptr); name = wcsrchr(path, L'\\') + 1;
