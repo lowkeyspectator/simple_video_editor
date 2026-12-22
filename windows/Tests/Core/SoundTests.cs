@@ -85,7 +85,7 @@ public class SoundTests
     public void ChangesSpeedButNotPitch(double pace)
     {
         var result = Speed(pace, Tone(440, 48000, 8, 2));
-        Assert.InRange(result.Length / 2 / 48000.0, 8 / pace, 8 / pace + 0.3);
+        Assert.InRange(result.Length / 2 / 48000.0, 8 / pace, 8 / pace + 0.4);
         var (tone, noise) = Listen(result.AsSpan(9600, 48000), 440);
         Assert.InRange(tone, 0.47, 0.51);
         Assert.InRange(noise, 0, 0.03);

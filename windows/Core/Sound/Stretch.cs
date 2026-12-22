@@ -10,11 +10,12 @@ namespace SimpleVideoEditor.Sound;
 public sealed class Stretch
 {
     private const int Piece = 2048, Hop = Piece / 2;    // 43 ms at 48 kHz, half overlapped
-    private const int Reach = 640;                      // how far a piece may move, either way
+    private const int Farthest = 640;                   // how far a piece may move, either way
     private const int Coarse = 4;                       // the first search looks at every fourth sample
 
     private readonly double pace;
     private readonly int channels;
+    private readonly int reach;
     private readonly float[] window = new float[Piece];
     // The original that is still needed, and its mono mix for matching.
     private float[] input = [];
@@ -22,17 +23,21 @@ public sealed class Stretch
     private int filled;             // frames
     private long dropped;           // frames already let go
     private readonly float[] tail;  // second half of the last piece, waiting for the next one
-    private double next;            // where the next piece would come from if nothing moved
+    private double next;            // where the next piece would start if nothing moved
     private long previous = -1;     // where the last piece really came from
     private readonly List<float> output = [];
     private int taken;
-    private readonly double[] power = new double[2 * Reach + Hop + 1];
+    private readonly double[] power = new double[2 * Farthest + Hop + 1];
 
     public Stretch(double pace, int channels)
     {
         this.pace = pace;
         this.channels = channels;
         tail = new float[Hop * channels];
+        // Slow motion makes every step to the side longer, and sound has to stay with its picture.
+        reach = (int)Math.Clamp(Farthest * pace, Farthest / 2, Farthest);
+        // Pieces play at normal speed, so only one moment of each can be exactly on time. That is its middle.
+        next = Hop * (pace - 1);
         // Two of these, half a piece apart, always add up to one.
         for (var i = 0; i < Piece; i++) window[i] = 0.5f - 0.5f * MathF.Cos(2 * MathF.PI * (i + 0.5f) / Piece);
     }
@@ -61,7 +66,7 @@ public sealed class Stretch
     }
 
     /// <summary>Call after the last sound, so its end comes out too.</summary>
-    public void Finish() => Push(new float[(2 * Piece + 2 * Reach) * channels]);
+    public void Finish() => Push(new float[(2 * Piece + 2 * Farthest) * channels]);
 
     /// <summary>Copies out what is ready and returns how many frames that was.</summary>
     public int Pull(Span<float> target)
@@ -77,30 +82,31 @@ public sealed class Stretch
     {
         while (true)
         {
-            var ideal = (long)Math.Round(next);
+            // The beginning is never skipped.
+            var ideal = previous < 0 ? 0 : Math.Max(0, (long)Math.Round(next));
             // Everything the search and the piece itself could touch has to be there.
-            if (ideal + Reach + Coarse + Piece > dropped + filled || previous + Hop + Hop > dropped + filled) break;
+            if (ideal + reach + Coarse + Piece > dropped + filled || previous + Hop + Hop > dropped + filled) break;
             var at = previous < 0 ? ideal : Match(ideal, previous + Hop);
             Emit((int)(at - dropped));
             previous = at;
             next += Hop * pace;
-            Drop(Math.Min((long)Math.Round(next) - Reach, previous + Hop));
+            Drop(Math.Min((long)Math.Round(next) - reach, previous + Hop));
         }
     }
 
     /// <summary>Finds the start, near the ideal one, whose sound is most like what naturally came next.</summary>
     private long Match(long ideal, long natural)
     {
-        var from = Math.Max(ideal - Reach, dropped);
-        var loudest = pace > 1 ? Listen(from, (int)(ideal + Reach - from)) : 0;
+        var from = Math.Max(ideal - reach, dropped);
+        var loudest = pace > 1 ? Listen(from, (int)(ideal + reach - from)) : 0;
         // Staying put wins a tie, so silence doesn't wander.
         var best = ideal;
         var score = Score(ideal, Coarse);
-        for (var at = from; at <= ideal + Reach; at += Coarse)
+        for (var at = from; at <= ideal + reach; at += Coarse)
             if (Score(at, Coarse) is var s && s > score) (best, score) = (at, s);
         var middle = best;
         score = Score(middle, 1);
-        for (var at = Math.Max(from, middle - Coarse + 1); at < Math.Min(middle + Coarse, ideal + Reach + 1); at++)
+        for (var at = Math.Max(from, middle - Coarse + 1); at < Math.Min(middle + Coarse, ideal + reach + 1); at++)
             if (Score(at, 1) is var s && s > score) (best, score) = (at, s);
         return best;
 
@@ -115,12 +121,12 @@ public sealed class Stretch
     /// Sped-up sound can't keep all of the original. Of two places that fit about equally well, the one with the
     /// loudest part in its middle wins, so a short sound such as a bat hitting a ball isn't lost between two pieces.
     /// </summary>
-    private double Listen(long from, int reach)
+    private double Listen(long from, int places)
     {
-        var sound = mono.AsSpan((int)(from - dropped) + Hop / 2, reach + Hop);
+        var sound = mono.AsSpan((int)(from - dropped) + Hop / 2, places + Hop);
         for (var i = 0; i < sound.Length; i++) power[i + 1] = power[i] + sound[i] * (double)sound[i];
         double most = 0;
-        for (var i = 0; i <= reach; i++) most = Math.Max(most, Middle(i));
+        for (var i = 0; i <= places; i++) most = Math.Max(most, Middle(i));
         return most;
     }
 

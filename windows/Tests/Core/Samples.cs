@@ -62,15 +62,14 @@ internal static class Samples
     {
         var folder = Directory.CreateTempSubdirectory("patches-").FullName;
         var format = Probe(like.Path, "v:0", "stream=pix_fmt");
-        var looks = patches.SelectMany(p => p.Pictures).Select(p => p.File).Distinct().ToDictionary(f => f, Pictures);
+        var counts = patches.SelectMany(p => p.Pictures).Select(p => p.File).Distinct().ToDictionary(f => f, f => new Counter(Movie.Read(f).Video!));
         return [.. patches.Select((patch, n) =>
         {
-            // Neighbouring pictures of one file, counted as ffmpeg does.
+            // Neighbouring pictures of one file.
             var runs = new List<(string File, int From, int To)>();
             foreach (var (file, time) in patch.Pictures)
             {
-                var i = looks[file].FindLastIndex(p => p.Time <= time + 0.0004);
-                Assert.True(i >= 0);
+                var i = counts[file].At(time);
                 if (runs.Count > 0 && runs[^1].File == file && runs[^1].To + 1 == i) runs[^1] = runs[^1] with { To = i }; else runs.Add((file, i, i));
             }
             var chosen = string.Concat(runs.Select((r, k) => $"[{k}:v:0]select='between(n,{r.From},{r.To})',setpts=N/30/TB[p{k}];"));
@@ -78,12 +77,29 @@ internal static class Samples
             string[] codec = like.Video!.Codec.StartsWith("avc", StringComparison.Ordinal)
                 ? ["-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-bf", "2", "-g", "600"]
                 : ["-c:v", "libx265", "-preset", "superfast", "-x265-params", "log-level=none:keyint=600", "-crf", "14", "-tag:v", "hvc1"];
-            Run("ffmpeg", ["-v", "error", "-nostdin", "-y", .. runs.SelectMany(r => (string[])["-noautorotate", "-i", r.File]),
+            Run("ffmpeg", ["-v", "error", "-nostdin", "-y", .. runs.SelectMany(r => (string[])["-noautorotate", "-ignore_editlist", "1", "-i", r.File]),
                 "-filter_complex", $"{chosen}{string.Concat(runs.Select((_, k) => $"[p{k}]"))}concat=n={runs.Count}:v=1:a=0,settb=1/30,setpts=N[o]", "-map", "[o]", "-fps_mode", "passthrough", "-enc_time_base", "1:30", "-pix_fmt", format, .. codec, made]);
             progress?.Report((n + 1.0) / patches.Count);
             return made;
         })];
     }
+
+    /// <summary>Counts all pictures in a file in the order they are shown, as ffmpeg does when it ignores the file's edit list.</summary>
+    private sealed class Counter(Track track)
+    {
+        private readonly long[] shown = [.. Enumerable.Range(0, track.Count).Select(track.ShownAt).Order()];
+
+        public int At(double time)
+        {
+            var part = track.Timeline.Last(p => p.At <= time + 0.0004);
+            var i = Array.FindLastIndex(shown, s => s <= part.Media + (time - part.At + 0.0004) * track.Timescale);
+            Assert.True(i >= 0);
+            return i;
+        }
+    }
+
+    /// <summary>When the sound that ffmpeg gives us begins, on the video's own timeline.</summary>
+    public static double SoundStart(string file) => double.Parse(Probe(file, "a:0", "stream=start_time"), CultureInfo.InvariantCulture);
 
     /// <summary>When each beep starts, counted in samples from the beginning of the sound.</summary>
     public static List<double> Beeps(string file) => [.. Remembered(file, "beeps", () => Listen(file))];

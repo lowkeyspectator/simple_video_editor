@@ -154,18 +154,18 @@ public abstract class Joining(ITestOutputHelper log)
     {
         double at = 0;
         var expected = new List<(double Time, int Number)>();
-        var beats = new List<double>();
-        var joints = new List<double> { 0 };
+        // Sound is cut in packets, so up to 11 ms of a beep on the other side of a cut may be left.
+        List<double> beats = [], maybe = [0];
         // Clips always begin and end where a picture does, because the editor sees to that.
         var clocks = cuts.Select(c => c.File).Distinct().ToDictionary(f => f, f => MediaInfo.From(Movie.Read(f))!.Frames);
         cuts = [.. cuts.Select(c => new Cut(c.File, clocks[c.File].Snap(c.Start), clocks[c.File].Snap(c.End)))];
         foreach (var (file, start, end) in cuts)
         {
             if (pictures is null) expected.AddRange(Expected(file, start, end, at));
-            // The recording's own timeline: ffmpeg gives its sound without the part the file says to skip.
             if (beeps is null && Movie.Read(file).Sound is not null)
-                beats.AddRange(Samples.Beeps(file).Select(b => b + SoundStart(file)).Where(b => b >= start + 0.01 && b < end - 0.04).Select(b => at + b - start));
-            joints.Add(at += end - start);
+                foreach (var beep in Samples.Beeps(file).Select(b => b + Samples.SoundStart(file)).Where(b => b > start && b < end))
+                    (beep > start + 0.01 && beep < end - 0.04 ? beats : maybe).Add(at + beep - start);
+            maybe.Add(at += end - start);
         }
         var output = Samples.Output((remake is null ? "joined-" : "made-") + name);
         var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -181,22 +181,17 @@ public abstract class Joining(ITestOutputHelper log)
         Assert.Equal(pictures.Select(p => p.Number), seen.Select(p => p.Number));
         for (var i = 0; i < seen.Count; i++) Assert.InRange(seen[i].Time - pictures[i].Time, -0.0006, 0.002);
         // At most two at each cut, and none at either end.
-        if (remake is not null) Assert.InRange(all.Count - seen.Count, 0, 2 * (joints.Count - 2) + hidden);
+        if (remake is not null) Assert.InRange(all.Count - seen.Count, 0, 2 * (cuts.Count - 1) + hidden);
         // What we read back must agree with what was asked for, too.
         var movie = Movie.Read(output);
         Assert.Equal(at, movie.Duration, 0.002);
         Assert.Equal(seen.Count, movie.Video!.ShownTimes().All.Length);
 
         if (beeps is { Length: 0 }) return;
-        beats = beeps is null ? beats : [.. beeps];
-        // Sound is cut in packets, so up to 11 ms of a beep on the other side of a cut can be left.
-        heard.RemoveAll(h => joints.Exists(j => Math.Abs(h - j) < 0.017) && !beats.Exists(b => Math.Abs(h - b) < 0.0165));
+        if (beeps is not null) beats = [.. beeps];
+        maybe.AddRange(pictures.Zip(pictures.Skip(1)).Where(p => p.Second.Number != p.First.Number + 1).Select(p => p.Second.Time));
+        heard.RemoveAll(h => maybe.Exists(m => Math.Abs(h - m) < 0.0165) && !beats.Exists(b => Math.Abs(h - b) < 0.0165));
         Assert.Equal(beats.Count, heard.Count);
         for (var i = 0; i < beats.Count; i++) Assert.InRange(heard[i] - beats[i], -0.0165, 0.0165);
     }
-
-    /// <summary>When the sound ffmpeg gives us begins on the video's own timeline.</summary>
-    private static double SoundStart(string file) => double.Parse(
-        Samples.Text(Samples.Run("ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=start_time", "-of", "csv=p=0", file)).Trim().TrimEnd(','), CultureInfo.InvariantCulture)
-        is var start && start > 0.05 ? start : 0;
 }
