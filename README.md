@@ -10,6 +10,10 @@ A small, native video editor for Mac, iPhone and iPad with one job: pick the bes
 - **Exact trimming.** Scroll frame by frame, zoom the strip, drag the yellow edges.
 - **Safe footage.** The app keeps its own copy of the footage each clip uses, so the original videos can be deleted.
 
+## Download
+
+Get the Mac app from the [releases page](https://github.com/lowkeyspectator/simple_video_editor/releases). It needs an Apple silicon Mac with macOS 15 or later. The iPhone and iPad app has to be built from the code for now; see [Build](#build).
+
 ## Using it
 
 1. On a Mac, choose the folder that holds your videos. On iPhone and iPad, press **+** and add videos from Photos or Files. Then pick one.
