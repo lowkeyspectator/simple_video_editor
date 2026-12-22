@@ -22,7 +22,8 @@ internal static partial class PlayerTests
         foreach (var (name, rate) in new[] { ("count30.mp4", 1.0), ("count30.mp4", 0.5), ("count30.mp4", 2.0), ("fast60.mp4", 1.0), ("ntsc.mp4", 1.0), ("uneven.mp4", 1.0) })
             await Check.Run($"Player: plays {name} at {rate}x", () => Plays(engine, name, rate));
         await Check.Run("Player: plays from textures", () => Plays(engine, "count30.mp4", 1, software => new(software, share: true)));
-        await Check.Run("Player: keeps the rhythm of the screen", () => Evens(engine));
+        await Check.Run("Player: keeps the rhythm of any screen", () => Evens(engine));
+        await Check.Run("Player: keeps the rhythm of this screen", () => Fitting(engine));
         await Check.Run("Player: plays what is too much for this machine", () => Struggles(engine));
         await Check.Run("Player: plays parts as one", () => Parts(engine));
         await Check.Run("Player: pauses on the picture on screen", () => Pauses(engine));
@@ -691,6 +692,46 @@ internal static partial class PlayerTests
 
             double Up(int picture) => (video.Frames.At(picture + 1) - video.Frames.At(picture)) / pace / step;
         }
+    }
+
+    /// <summary>The same with the real screen and the real sound. Played a little faster, 30 pictures a second become half as many as it has refreshes.</summary>
+    private static async Task Fitting(Engine engine)
+    {
+        var video = await Film(engine, "count30.mp4");
+        var beat = new Beat();
+        beat.Look();
+        double length = beat.Length, rate = Stopwatch.Frequency / length / 60;
+        using var cinema = new Cinema(engine);
+        await cinema.Open(video);
+        var counts = new List<string>();
+        int all = 0, wrong = 0;
+        // Each time the pictures are due at another moment between two refreshes.
+        for (var i = 0; i < 6; i++)
+        {
+            await cinema.Player.SeekAsync(1 + 2.2 * i);
+            var before = cinema.Count;
+            cinema.Player.Play(rate);
+            await Task.Delay(2000);
+            cinema.Player.Pause();
+            await Task.Delay(60);
+            var seen = cinema.Sights.Skip(before).ToList();
+            List<long> times;
+            lock (refreshes) times = [.. refreshes];
+            int count = 0, uneven = 0;
+            foreach (var (a, b) in seen.Skip(5).Zip(seen.Skip(6)))
+            {
+                // Nobody can keep a rhythm where the screen loses it.
+                var near = times.Where(t => t > a.At - 1.5 * length && t < b.At + 0.5 * length).ToList();
+                if (near.Zip(near.Skip(1)).Any(p => p.Second - p.First > 1.4 * length)) continue;
+                count++;
+                if (Math.Abs((b.At - a.At) / length - 2) > 0.5) uneven++;
+            }
+            counts.Add($"{uneven} of {count}");
+            (all, wrong) = (all + count, wrong + uneven);
+        }
+        Check.Note($"at {rate:0.000}x a picture is up for two refreshes, but not {string.Join(", ", counts)}");
+        Check.That(all > 60, $"only {all} pictures could be judged");
+        Check.That(wrong <= 0.25 * all, $"{wrong} of {all} pictures are up too long or too short");
     }
 
     private static async Task Struggles(Engine engine)
