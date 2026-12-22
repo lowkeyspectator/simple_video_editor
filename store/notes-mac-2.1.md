@@ -12,7 +12,7 @@ Pick the best moments out of long videos and join them into one highlights video
 
 ## New in 2.1
 
-- **"Original" exports now play correctly on Windows [and Android].** Files made with 2.0 don't change, so export those videos again if they're meant for Windows.
+- **"Original" exports now play correctly on Windows [and Android].** Files made with an earlier version don't change, so export those videos again if they're meant for Windows [or Android].
 - **Music.** Click **Add music** under your clips. The song plays under the whole video, repeats if it's shorter, and fades out at the end.
 - **Fades between clips:** a crossfade, or a fade through black.
 - **The sound shows along the trim strip**, so you can see where it's quiet.
@@ -20,7 +20,7 @@ Pick the best moments out of long videos and join them into one highlights video
 
 ## Install
 
-1. Download `simple_video_editor-2.1-mac.zip` below, open it, and move **simple_video_editor** to your Applications folder. If you have version 2.0, replace it. Your highlights stay.
+1. Download `simple_video_editor-2.1-mac.zip` below, open it, and move **simple_video_editor** to your Applications folder. If you have an earlier version, replace it. Your highlights stay.
 2. Open the app. macOS asks once if you want to open something downloaded from the internet. Click **Open**.
 3. The app lists the videos in your Downloads folder, so macOS asks for permission. You can choose another folder from the **…** menu.
 
@@ -41,7 +41,7 @@ Your videos stay on your Mac. The app doesn't connect to the internet or collect
 
 - **"Original" can't hold music, fades, or clips with their own speed or volume.** Choose 1080p or another quality for those.
 - **"Original" is new inside.** [It was tested with footage from Apple's encoders, but not yet with footage from many different cameras and phones.] If a video looks wrong, choose 1080p and tell us which camera it came from.
-- **The Windows tests ran on virtual machines**, not on an ordinary PC.
+- **Not tested yet:** exports on real Windows PCs and real Android phones (only on virtual machines and an emulator), and 10-bit exports on Android.
 - **HDR footage loses its HDR colours** in every quality except "Original", so it can look different.
 
 More details are in the [review](https://github.com/lowkeyspectator/simple_video_editor/blob/mac-v2.1/docs/REVIEW.md). Please report anything else under [Issues](https://github.com/lowkeyspectator/simple_video_editor/issues).

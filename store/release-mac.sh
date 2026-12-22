@@ -18,6 +18,23 @@ OUT=$2
 mkdir -p "$OUT/src" "$OUT/unpacked"
 OUT=$(cd "$OUT" && pwd)
 
+# Starts the finished app once, on empty folders of its own. This copy isn't marked as downloaded: with the mark,
+# macOS would ask on the screen whether to open it, and hold it back until someone answers.
+start_once() {
+    local try=$OUT/try pid= memory=0
+    mkdir -p "$try/home" "$try/videos"
+    ditto -x -k "$ZIP" "$try"
+    open -n -g --env SIMPLE_VIDEO_EDITOR_HOME="$try/home" "$try/$NAME.app" --args -folder "$try/videos"
+    for _ in {1..30}; do
+        sleep 1
+        pid=$(pgrep -f "$try/$NAME.app/Contents/MacOS") && memory=$(ps -o rss= -p "$pid") && [ "$memory" -gt 40000 ] && break
+    done
+    [ -n "$pid" ] && [ "$memory" -gt 40000 ] || stop "The finished app doesn't start."
+    sleep 3
+    kill "$pid" 2> /dev/null || stop "The finished app closed by itself after a few seconds."
+    echo "started   it opened and kept running ($((memory / 1024)) MB)"
+}
+
 # Build what is in the commit, never what is in the working folder.
 git -C "$REPO" archive "$COMMIT" apple | tar -x -C "$OUT/src"
 quietly build xcodebuild archive -quiet -project "$OUT/src/apple/SimpleVideoEditor.xcodeproj" -scheme SimpleVideoEditor \
@@ -62,10 +79,11 @@ verdict=$(spctl --assess --type execute -vv "$OUT/unpacked/$NAME.app" 2>&1) || s
 [[ "$verdict" == *"Notarized Developer ID"* ]] || stop "macOS doesn't see Apple's approval: $verdict"
 echo "checked   Apple found no problems, and macOS accepts it as a download"
 echo "size      $(stat -f %z "$ZIP") bytes"
+start_once
 shasum -a 256 "$ZIP"
 cat << END
 
-Nothing has been published. Try the app in $OUT/unpacked first. Then push the commit and publish it with:
+Nothing has been published. Push the commit, then publish it with:
 
   gh release create mac-v$V "$ZIP" --target $COMMIT --title "$NAME $V for Mac" --notes-file notes-mac-$V.md
 END
