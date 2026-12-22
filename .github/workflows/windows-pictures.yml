@@ -33,6 +33,7 @@ jobs:
       - name: Try the films with Windows' own player
         shell: pwsh
         run: |
+          python windows/Pictures/variants.py "windows/Pictures/films/Fireworks over the bay.mp4" windows/Pictures/films
           $check = (Resolve-Path check.exe).Path
           $films = Get-ChildItem windows\Pictures\films\*.mp4 | ForEach-Object -Parallel { @{ Says = & $using:check $_.FullName; Code = $LASTEXITCODE } } -ThrottleLimit 4
           $films.Says
