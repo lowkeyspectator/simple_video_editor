@@ -126,3 +126,24 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: "app-${{ runner.arch }}", path: windows/artifacts/out, if-no-files-found: ignore }
+  package:
+    name: Package (${{ matrix.os }})
+    needs: changed
+    # Only the newest push is worth packaging.
+    concurrency: { group: "package-${{ matrix.os }}", cancel-in-progress: true }
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, windows-11-vs2026-arm] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Media Foundation, which Windows Server leaves out
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: Install-WindowsFeature Server-Media-Foundation | Format-List Success
+      - shell: pwsh
+        run: windows/package.ps1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: "simple_video_editor-${{ runner.arch }}", path: windows/artifacts/package, if-no-files-found: ignore }
