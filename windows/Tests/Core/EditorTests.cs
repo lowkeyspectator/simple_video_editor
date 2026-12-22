@@ -487,6 +487,20 @@ public class EditorTests
     });
 
     [Fact]
+    public void AFolderNeverLooksEmptyWhileItIsRead() => Ui.Run(async () =>
+    {
+        using var bench = new Bench();
+        var editor = bench.Editor;
+        bench.Media.Make(bench.Footage, "Game.mkv");
+        var empty = false;
+        editor.PropertyChanged += (_, _) => empty |= !editor.Scanning && editor.Videos.Count == 0;
+        editor.Start();
+        await Ui.Until(() => !editor.Scanning);
+        Assert.Single(editor.Videos);
+        Assert.False(empty);
+    });
+
+    [Fact]
     public void NoticesFootageThatGoesAndComesBack() => Run(async (bench, editor) =>
     {
         var file = await Open(bench);

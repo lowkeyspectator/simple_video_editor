@@ -189,9 +189,10 @@ public sealed partial class Editor : Observable, IDisposable
         var list = await reading;
         if (token != scan) return;
         listed = place;
+        // In this order, or a full folder would look empty for a moment.
+        if (!list.SequenceEqual(Videos)) Videos = list;
         Scanning = false;
         Watch(place);
-        if (!list.SequenceEqual(Videos)) Videos = list;
         // A drive may have come back, or gone.
         if (Shots.Count > 0) Locate();
     }
