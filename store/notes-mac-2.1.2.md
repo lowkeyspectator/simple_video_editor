@@ -53,4 +53,4 @@ Your videos stay on your Mac. The app doesn't connect to the internet or collect
 
 More details are in the [review](https://github.com/lowkeyspectator/simple_video_editor/blob/mac-v2.1.2/docs/REVIEW.md). Please report anything else under [Issues](https://github.com/lowkeyspectator/simple_video_editor/issues).
 
-There are also versions for [Android](https://github.com/lowkeyspectator/simple_video_editor/releases/tag/android-v1.0.1) and [Windows](https://github.com/lowkeyspectator/simple_video_editor/releases/tag/windows-v1.0).
+There are also versions for [Android](https://github.com/lowkeyspectator/simple_video_editor/releases/tag/android-v1.0.2) and [Windows](https://github.com/lowkeyspectator/simple_video_editor/releases/tag/windows-v1.0).
