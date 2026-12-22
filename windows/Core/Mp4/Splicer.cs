@@ -3,11 +3,21 @@ namespace SimpleVideoEditor.Mp4;
 /// <summary>A range of a video file, in seconds of that file.</summary>
 public readonly record struct Cut(string File, double Start, double End);
 
+/// <summary>Pictures to make again, in the order they are shown: each is what the file shows at that second.</summary>
+public sealed record Patch(IReadOnlyList<(string File, double Time)> Pictures);
+
 /// <summary>
-/// Joins ranges of MP4 and MOV files without decoding them, so nothing is lost. Decoding can only begin at certain
-/// pictures, so a range that starts between two of them is copied from the one before it. The pictures nobody should
-/// see stay in the file but last a millionth of a second each. An edit list is the usual way to hide them, but
-/// Windows ignores some edit lists and shows the wrong pictures with others.
+/// Makes a video for each patch, with exactly its pictures and nothing else, in the codec, size and colours of the
+/// recording it goes with. Null when that isn't possible here.
+/// </summary>
+public delegate IReadOnlyList<string>? Remake(Movie like, IReadOnlyList<Patch> patches, IProgress<double>? progress, CancellationToken cancel);
+
+/// <summary>
+/// Joins ranges of MP4 and MOV files by copying them, so nothing is lost. Decoding can only begin at certain pictures,
+/// so where a range starts between two of them, the pictures up to the next one are made again. Without the means to do
+/// that they are copied too, from the one before the range. The pictures nobody should see then stay in the file but
+/// last a millionth of a second each. An edit list is the usual way to hide them, but Windows ignores some edit lists
+/// and shows the wrong pictures with others.
 /// </summary>
 public static class Splicer
 {
@@ -44,7 +54,8 @@ public static class Splicer
     }
 
     /// <summary>Writes the ranges one after another into a new MP4 file. Throws if they can't be joined untouched.</summary>
-    public static void Join(IReadOnlyList<Cut> cuts, string output, IProgress<double>? progress = null, CancellationToken cancel = default)
+    /// <param name="remake">Makes the few pictures next to each cut again. Without it, players may flicker there.</param>
+    public static void Join(IReadOnlyList<Cut> cuts, string output, IProgress<double>? progress = null, CancellationToken cancel = default, Remake? remake = null)
     {
         if (cuts.Count == 0) throw EditorException.Empty();
         var movies = cuts.Select(c => c.File).Distinct().ToDictionary(f => f, Movie.Read);
@@ -58,8 +69,26 @@ public static class Splicer
             if (joined.Count > 0 && joined[^1] is var last && last.File == cut.File && Math.Abs(last.End - cut.Start) < 0.0005) joined[^1] = last with { End = cut.End };
             else joined.Add(cut);
 
-        var plan = new Plan(joined, movies, heard?.Sound);
+        using var plan = new Plan(joined, movies, heard?.Sound);
+        var made = 0.0;
+        if (remake is not null && plan.Patches() is { Count: > 0 } patches)
+        {
+            // Making pictures takes much longer than copying them.
+            made = 0.85;
+            plan.Fill(remake(movies[cuts[0].File], patches, Portion.Of(progress, 0, made), cancel));
+        }
+        plan.Finish();
         cancel.ThrowIfCancellationRequested();
-        new Output(plan).Write(output, progress, cancel);
+        new Output(plan).Write(output, Portion.Of(progress, made, 1 - made), cancel);
     }
+}
+
+/// <summary>Reports the progress of one part of a longer job.</summary>
+public sealed class Portion : IProgress<double>
+{
+    private readonly IProgress<double> whole;
+    private readonly double from, size;
+    private Portion(IProgress<double> whole, double from, double size) => (this.whole, this.from, this.size) = (whole, from, size);
+    public static IProgress<double>? Of(IProgress<double>? whole, double from, double size) => whole is null ? null : new Portion(whole, from, size);
+    public void Report(double value) => whole.Report(from + size * value);
 }

@@ -160,24 +160,35 @@ internal static class Picture
     }
 
     /// <summary>Whether two recordings can share a file without one of them getting the other's colours.</summary>
-    internal static bool LooksLike(byte[] a, byte[] b)
-    {
-        return Look(a) == Look(b);
+    internal static bool LooksLike(byte[] a, byte[] b) => Look(a) == Look(b);
 
-        static (int Depth, bool Hdr) Look(byte[] e)
+    private static (int Depth, bool Hdr) Look(byte[] e)
+    {
+        int depth = 8, transfer = 0;
+        foreach (var (type, start, _) in Box.In(e, 86, e.Length))
         {
-            int depth = 8, transfer = 0;
-            foreach (var (type, start, _) in Box.In(e, 86, e.Length))
-            {
-                if (type == "avcC") depth = e[start + 1] is 110 or 122 or 244 ? 10 : 8;
-                else if (type == "hvcC") depth = 8 + (e[start + 17] & 7);
-                else if (type == "vpcC") depth = e[start + 6] >> 4;
-                else if (type == "av1C") depth = (e[start + 2] & 0x40) != 0 ? 10 : 8;
-                else if (type == "colr" && Encoding.Latin1.GetString(e, start, 4) is "nclx" or "nclc") transfer = Box.U16(e, start + 6);
-            }
-            return (depth, transfer is 16 or 18);
+            if (type == "avcC") depth = e[start + 1] is 110 or 122 or 244 ? 10 : 8;
+            else if (type == "hvcC") depth = 8 + (e[start + 17] & 7);
+            else if (type == "vpcC") depth = e[start + 6] >> 4;
+            else if (type == "av1C") depth = (e[start + 2] & 0x40) != 0 ? 10 : 8;
+            else if (type == "colr" && Encoding.Latin1.GetString(e, start, 4) is "nclx" or "nclc") transfer = Box.U16(e, start + 6);
         }
+        return (depth, transfer is 16 or 18);
     }
+
+    /// <summary>How the pieces of a picture are packed, for the two codecs whose start-up data can go in front of pictures.</summary>
+    internal static (string Box, int Prefix)? Packing(byte[] entry)
+    {
+        foreach (var (type, start, _) in Box.In(entry, 86, entry.Length))
+        {
+            if (type == "avcC") return (type, (entry[start + 4] & 3) + 1);
+            if (type == "hvcC") return (type, (entry[start + 21] & 3) + 1);
+        }
+        return null;
+    }
+
+    /// <summary>Whether pictures made here can go in between a recording's own.</summary>
+    internal static bool Mixes(byte[] made, byte[] own) => Packing(made) is { } a && a == Packing(own) && Look(made).Depth == Look(own).Depth;
 
     internal enum Role
     {
@@ -213,14 +224,10 @@ internal static class Picture
     /// <summary>A stored picture is a row of pieces, each led by its length. Gives where each piece's own first two bytes are, and what they say.</summary>
     private static IEnumerable<(int At, int Header, bool Hevc, int Layers)> Pieces(byte[] entry, SafeFileHandle file, long at, int size)
     {
-        int prefix = 0, layers = 0;
-        var hevc = false;
-        foreach (var (type, start, _) in Box.In(entry, 86, entry.Length))
-        {
-            if (type == "avcC") prefix = (entry[start + 4] & 3) + 1;
-            else if (type == "hvcC") (hevc, prefix, layers) = (true, (entry[start + 21] & 3) + 1, (entry[start + 21] >> 3) & 7);
-        }
-        if (prefix == 0) yield break;
+        if (Packing(entry) is not (var box, var prefix)) yield break;
+        var hevc = box == "hvcC";
+        var layers = 0;
+        foreach (var (type, start, _) in Box.In(entry, 86, entry.Length)) if (type == "hvcC") layers = (entry[start + 21] >> 3) & 7;
         var head = new byte[prefix + 2];
         for (long p = 0; p + head.Length <= size;)
         {

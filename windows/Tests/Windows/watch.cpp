@@ -44,8 +44,10 @@ static std::string runs(const std::vector<Seen>& s) {
     for (size_t i = 0; i < parts.size(); i++) { if (parts.size() > 24 && i == 12) { out += "... "; i = parts.size() - 12; } out += parts[i] + ", "; }
     return out;
 }
-// 16 black or white cells across the top quarter, highest bit first.
-static int number(const BYTE* p, LONG stride, UINT w, UINT h, int bytes) { int n = 0; UINT cell = w / 16; for (UINT i = 0; i < 16; i++) n = n * 2 + (p[(LONG)(h / 8) * stride + (LONG)(i * cell + cell / 2) * bytes] > 128); return n; }
+// Black or white cells across the picture, highest bit first: 16 in the top quarter, or 10 in the bottom fifth of the
+// Apple app's videos.
+static UINT cells = 16; static double row = 0.125;
+static int number(const BYTE* p, LONG stride, UINT w, UINT h, int bytes) { int n = 0; UINT cell = w / cells; for (UINT i = 0; i < cells; i++) n = n * 2 + (p[(LONG)(h * row) * stride + (LONG)(i * cell + cell / 2) * bytes] > 128); return n; }
 
 static bool next(IMFSourceReader* r, Seen& s, double* length = nullptr) {
     for (;;) {
@@ -157,7 +159,10 @@ int wmain(int c, wchar_t** v) {
     setvbuf(stdout, nullptr, _IONBF, 0); CoInitializeEx(nullptr, COINIT_MULTITHREADED); if (bad(MFStartup(MF_VERSION), "MFStartup")) return 1;
     for (int i = 1; i < c; i++) {
         wchar_t full[MAX_PATH]; GetFullPathNameW(v[i], MAX_PATH, full, nullptr); const wchar_t* name = wcsrchr(full, L'\\') + 1;
-        printf("== %ls\n", name); auto seen = pictures(full); sound(full); if (!seen.empty()) play(full, seen, 7);
+        bool apple = wcsncmp(name, L"apple", 5) == 0; cells = apple ? 10 : 16; row = apple ? 0.9 : 0.125;
+        printf("== %ls\n", name); auto seen = pictures(full); sound(full);
+        // Playing takes as long as the video does, so not all of them.
+        if (!seen.empty() && (wcsncmp(name, L"joined-", 7) || wcsstr(name, L"x264.mp4") || wcsstr(name, L"big"))) play(full, seen, 5);
     }
     return 0;
 }

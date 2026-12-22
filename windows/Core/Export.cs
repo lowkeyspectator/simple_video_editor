@@ -125,7 +125,7 @@ public sealed class ExportChoice : Observable
                     ? $"Original isn't available because “{title}” has {why}."
                     : $"Original isn't available because “{title}” has {why}, and {more} more {(more == 1 ? "clip doesn't" : "clips don't")} match either.");
             }
-            if (Height == 0) lines.Add("Fastest, and keeps your exact picture and sound. Some phones and apps may not play it.");
+            if (Height == 0) lines.Add("Fastest. Copies your picture and sound as they are, and only makes a few pictures next to each cut again. Some phones and apps may not play it.");
             else if (Fps > Usual) lines.Add($"Your footage is {Usual} fps, so {Fps} fps repeats frames and won't look smoother.");
             if (Height != 0 && Smaller && CanBeSmaller) lines.Add("Uses HEVC, which older devices and some apps can't play.");
             return string.Join(" ", lines);

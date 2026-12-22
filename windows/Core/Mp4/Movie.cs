@@ -391,6 +391,8 @@ public sealed class Track
             first = Math.Min(first, shown);
             if (shown > final) (final, last) = (shown, shown + Times[i + 1] - Times[i]);
         }
+        // The picture shown last isn't always the one decoded last, and then the time after it belongs to another.
+        if (final < Times[^1]) last = Times[^1];
         var parts = new List<Edit>();
         double at = 0;
         foreach (var (length, media) in edits)

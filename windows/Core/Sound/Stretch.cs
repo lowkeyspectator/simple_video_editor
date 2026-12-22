@@ -26,6 +26,7 @@ public sealed class Stretch
     private long previous = -1;     // where the last piece really came from
     private readonly List<float> output = [];
     private int taken;
+    private readonly double[] power = new double[2 * Reach + Hop + 1];
 
     public Stretch(double pace, int channels)
     {
@@ -91,33 +92,57 @@ public sealed class Stretch
     private long Match(long ideal, long natural)
     {
         var from = Math.Max(ideal - Reach, dropped);
-        var goal = mono.AsSpan((int)(natural - dropped), Hop);
-        long best = ideal;
-        var score = float.NegativeInfinity;
+        var loudest = pace > 1 ? Listen(from, (int)(ideal + Reach - from)) : 0;
+        // Staying put wins a tie, so silence doesn't wander.
+        var best = ideal;
+        var score = Score(ideal, Coarse);
         for (var at = from; at <= ideal + Reach; at += Coarse)
-            if (Likeness(goal, mono.AsSpan((int)(at - dropped), Hop), Coarse) is var s && s > score) (best, score) = (at, s);
-        score = float.NegativeInfinity;
+            if (Score(at, Coarse) is var s && s > score) (best, score) = (at, s);
         var middle = best;
-        for (var at = Math.Max(from, middle - Coarse + 1); at < middle + Coarse; at++)
-            if (Likeness(goal, mono.AsSpan((int)(at - dropped), Hop), 1) is var s && s > score) (best, score) = (at, s);
+        score = Score(middle, 1);
+        for (var at = Math.Max(from, middle - Coarse + 1); at < Math.Min(middle + Coarse, ideal + Reach + 1); at++)
+            if (Score(at, 1) is var s && s > score) (best, score) = (at, s);
         return best;
+
+        double Score(long at, int step)
+        {
+            double fit = Likeness(mono.AsSpan((int)(natural - dropped), Hop), mono.AsSpan((int)(at - dropped), Hop), step);
+            return loudest == 0 ? fit : fit + 0.25 * Middle((int)(at - from)) / loudest;
+        }
     }
 
-    /// <summary>Correlation, scaled by loudness so a louder stretch doesn't win just for being loud.</summary>
+    /// <summary>
+    /// Sped-up sound can't keep all of the original. Of two places that fit about equally well, the one with the
+    /// loudest part in its middle wins, so a short sound such as a bat hitting a ball isn't lost between two pieces.
+    /// </summary>
+    private double Listen(long from, int reach)
+    {
+        var sound = mono.AsSpan((int)(from - dropped) + Hop / 2, reach + Hop);
+        for (var i = 0; i < sound.Length; i++) power[i + 1] = power[i] + sound[i] * (double)sound[i];
+        double most = 0;
+        for (var i = 0; i <= reach; i++) most = Math.Max(most, Middle(i));
+        return most;
+    }
+
+    /// <summary>The power in the middle half of the piece that starts i frames into the search.</summary>
+    private double Middle(int i) => power[i + Hop] - power[i];
+
+    /// <summary>1 for the same sound at any volume, 0 for sounds that have nothing in common.</summary>
     private static float Likeness(ReadOnlySpan<float> a, ReadOnlySpan<float> b, int step)
     {
-        float dot = 0, power = 1e-9f;
+        float dot = 0, own = 1e-9f, other = 1e-9f;
         if (step == 1)
         {
             var va = MemoryMarshal.Cast<float, Vector<float>>(a);
             var vb = MemoryMarshal.Cast<float, Vector<float>>(b);
-            Vector<float> d = default, p = default;
-            for (var i = 0; i < va.Length; i++) { d += va[i] * vb[i]; p += vb[i] * vb[i]; }
+            Vector<float> d = default, p = default, q = default;
+            for (var i = 0; i < va.Length; i++) { d += va[i] * vb[i]; p += va[i] * va[i]; q += vb[i] * vb[i]; }
             dot = Vector.Sum(d);
-            power += Vector.Sum(p);
+            own += Vector.Sum(p);
+            other += Vector.Sum(q);
         }
-        else for (var i = 0; i < a.Length; i += step) { dot += a[i] * b[i]; power += b[i] * b[i]; }
-        return dot / MathF.Sqrt(power);
+        else for (var i = 0; i < a.Length; i += step) { dot += a[i] * b[i]; own += a[i] * a[i]; other += b[i] * b[i]; }
+        return dot / (MathF.Sqrt(own) * MathF.Sqrt(other));
     }
 
     private void Emit(int at)

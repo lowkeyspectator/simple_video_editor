@@ -32,6 +32,8 @@ from -i count30.mp4 -vf scale=out_color_matrix=bt2020:out_range=tv,format=yuv420
 from -i count30.mp4 -vf scale=360:640,setsar=1 $h264 $aac tall.mp4 &
 from -i count30.mp4 -vf "select='mod(n,7)-3',setpts=PTS" -fps_mode vfr $h264 $aac uneven.mp4 &
 from -i count30.mp4 -vf setpts=PTS/2 -r 60 -af atempo=2 $h264 $aac fast60.mp4 &
+# What people really edit: full HD at 60 frames a second with five seconds between key pictures, as online videos have.
+from -i count30.mp4 -vf "setpts=PTS/2,scale=1920:1080:flags=neighbor,noise=alls=6:allf=t" -r 60 -af atempo=2 -c:v libx264 -preset veryfast -crf 24 -g 300 -keyint_min 300 -sc_threshold 0 -bf 3 $aac big.mp4 &
 from -i count30.mp4 -vf "setpts=PTS*1.001" -r 30000/1001 -an $h264 ntsc.mp4 &
 from -i count30.mp4 $h264 -c:a aac -b:a 64k -ar 44100 -ac 1 mono44.mp4 &
 from -i count30.mp4 $h264 -c:a ac3 -ac 6 -b:a 256k surround.mp4 &

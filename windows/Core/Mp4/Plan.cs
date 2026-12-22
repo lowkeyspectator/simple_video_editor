@@ -14,7 +14,7 @@ internal struct Packet
     public long Shown;
     public long Decoded;
     public bool Key;
-    public int Entry;
+    public int Kind;
 
     public readonly int Size => Length + (Lead?.Length ?? 0);
 }
@@ -27,49 +27,85 @@ internal sealed class Lane
     public required uint Timescale;
     /// <summary>In the order they are stored and decoded.</summary>
     public readonly List<Packet> Packets = [];
+    /// <summary>The sample entries in the new file.</summary>
     public readonly List<byte[]> Entries = [];
+    /// <summary>The sample entries packets came with, and the one in the new file that stands for each.</summary>
+    public readonly List<(byte[] Own, int Entry)> Kinds = [];
     public long End;
 
-    public int EntryFor(byte[] entry)
+    public int EntryOf(in Packet p) => Kinds[p.Kind].Entry;
+
+    /// <summary>
+    /// Recordings from different cameras each need their own start-up data. They still share one sample entry, because
+    /// Android's own player skips a video with several of them. The data goes in front of the pictures instead.
+    /// </summary>
+    public int KindOf(byte[] entry)
     {
-        var i = Entries.FindIndex(e => e.AsSpan().SequenceEqual(entry));
+        var i = Kinds.FindIndex(k => k.Own.AsSpan().SequenceEqual(entry));
         if (i >= 0) return i;
-        Entries.Add(entry);
-        return Entries.Count - 1;
+        var shared = Picture.Packing(entry) is { } packing ? Entries.FindIndex(e => Picture.Packing(e) == packing) : -1;
+        if (shared < 0) { shared = Entries.Count; Entries.Add(entry); }
+        Kinds.Add((entry, shared));
+        return Kinds.Count - 1;
     }
 }
 
 /// <summary>Decides which pictures and sounds go into the new file, and when each of them plays.</summary>
-internal sealed class Plan
+internal sealed class Plan : IDisposable
 {
     public Lane Video { get; }
     public Lane? Sound { get; }
     /// <summary>Runs of packets from one lane, in the order they are written.</summary>
     public List<(Lane Lane, int First, int Count)> Chunks { get; } = [];
 
+    private readonly List<Take> takes = [];
+    private readonly List<Gap> gaps = [];
     // Positions in Video.Packets, in the order the pictures are shown.
     private readonly List<int> display = [];
     private readonly Dictionary<Track, (long[] Shown, int[] Index)> order = [];
+    private readonly Dictionary<string, SafeFileHandle> files = [];
     private readonly byte[]? quiet;
     private readonly long usual;        // length of a packet of sound
+
+    /// <summary>Pictures of one recording that follow each other. Positions count them in the order they are shown.</summary>
+    private sealed class Take
+    {
+        public required Movie Movie;
+        public required int First, Last;
+        /// <summary>When the picture at a position appears in the new video. The one after Last stands for the end.</summary>
+        public required Func<int, long> At;
+        /// <summary>The second of the recording at which it is on screen.</summary>
+        public required Func<int, double> Second;
+        /// <summary>The ones to copy. None when From is beyond To; the others are made again.</summary>
+        public int From, To;
+        /// <summary>What comes right before the copied ones.</summary>
+        public Gap? Before;
+    }
+
+    /// <summary>Pictures that are made again: the end of one clip and the start of the next.</summary>
+    private sealed class Gap
+    {
+        public readonly List<(Take Take, int Position)> Pictures = [];
+        public Movie? Made;
+    }
 
     public Plan(IReadOnlyList<Cut> cuts, Dictionary<string, Movie> movies, Track? heard)
     {
         var tracks = cuts.Select(c => movies[c.File].Video!).Distinct().ToList();
         Video = new() { Like = tracks[0], Timescale = Unit(tracks, cuts.Sum(c => c.End - c.Start)) };
+        Video.KindOf(Picture.Standard(tracks[0].Entries[0]));
         if (heard is not null)
         {
             Sound = new() { Like = heard, Timescale = (uint)Math.Max(8000, heard.Sound.SampleRate) };
-            Sound.Entries.Add(Audio.Standard(heard.Entries[0])!);
+            Sound.KindOf(Audio.Standard(heard.Entries[0])!);
             quiet = Audio.Silence(heard.Entries[0]);
             usual = Math.Max(1, (long)Math.Round(Audio.PacketLength(heard) * Sound.Timescale));
         }
         foreach (var cut in cuts) Add(movies[cut.File], cut.Start, cut.End);
-        if (Video.Packets.Count == 0) throw new EditorException("The clips are too short to make a video.");
-        SetTimes();
-        RepeatStartUp();
-        Interleave();
+        if (takes.Count == 0) throw new EditorException("The clips are too short to make a video.");
     }
+
+    public void Dispose() { foreach (var f in files.Values) f.Dispose(); }
 
     /// <summary>
     /// A unit of time that fits every recording's pictures exactly where that is possible, and is short enough that a
@@ -91,29 +127,35 @@ internal sealed class Plan
     private void Add(Movie movie, double start, double end)
     {
         var t = movie.Video!;
+        var shown = Ordered(t).Shown;
         var at = Video.End;                 // where this clip begins in the new video
         double from = start, to = start;    // the exact range, moved to where pictures begin
         var began = false;
-        using var file = File.OpenHandle(movie.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         // A video made by joining can have several parts of its own, and a clip can run across them.
         foreach (var part in t.Timeline)
         {
             double a = Math.Max(start, part.At), b = Math.Min(end, part.At + part.Length);
             if (b - a < 0.0005) continue;
-            var range = Find(t, part, a, b);
+            var (first, last, begin, finish) = Find(t, part, a, b);
             // Where the recording has no picture yet, its first one is shown from the start.
-            if (!began) from = a - start < 0.0005 ? range.From : start;
-            to = range.To;
-            AddPictures(movie, file, part, range, s => at + (long)Math.Round((s - from) * Video.Timescale), began ? null : at);
+            if (!began) from = a - start < 0.0005 ? begin : start;
+            to = finish;
+            var origin = from;
+            long Place(double second) => at + (long)Math.Round((second - origin) * Video.Timescale);
+            double Second(int p) => part.At + (shown[p] - part.Media) / (double)t.Timescale;
+            long opening = began ? Place(begin) : at, closing = Place(finish);
+            takes.Add(new()
+            {
+                Movie = movie, First = first, Last = last, From = first, To = last,
+                At = p => p <= first ? opening : p > last ? closing : Place(Second(p)),
+                Second = p => Math.Max(part.At, Second(p)),
+            });
             began = true;
         }
         if (!began) return;
         Video.End = at + (long)Math.Round((to - from) * Video.Timescale);
         if (Sound is not null) AddSound(movie, from, at);
     }
-
-    /// <summary>The pictures from First up to Last in the order they are shown, and the exact seconds they cover.</summary>
-    private readonly record struct Shots(int First, int Last, double From, double To);
 
     private (long[] Shown, int[] Index) Ordered(Track t)
     {
@@ -125,7 +167,8 @@ internal sealed class Plan
         return order[t] = (shown, index);
     }
 
-    private Shots Find(Track t, Edit part, double from, double to)
+    /// <summary>The pictures from First to Last in the order they are shown, and the exact seconds they cover.</summary>
+    private (int First, int Last, double From, double To) Find(Track t, Edit part, double from, double to)
     {
         var shown = Ordered(t).Shown;
         double scale = t.Timescale, frame = (t.Times[^1] - t.Times[0]) / (double)t.Count;
@@ -138,44 +181,158 @@ internal sealed class Plan
         var q = Math.Max(p + 1, After(shown, (long)Math.Ceiling(until - near) - 1));
         var begin = Math.Abs(shown[p] - want) <= near ? shown[p] : want;
         var finish = q < shown.Length && Math.Abs(shown[q] - until) <= near ? shown[q] : until;
-        return new(p, q - 1, part.At + (begin - part.Media) / scale, part.At + (finish - part.Media) / scale);
+        return (p, q - 1, part.At + (begin - part.Media) / scale, part.At + (finish - part.Media) / scale);
     }
 
-    /// <summary>Copies the pictures needed to show a range.</summary>
-    /// <param name="place">Turns a second of the recording into a moment in the new video.</param>
-    /// <param name="at">When the first picture appears, if not at its own time.</param>
-    private void AddPictures(Movie movie, SafeFileHandle file, Edit part, Shots range, Func<double, long> place, long? at)
+    /// <summary>
+    /// What has to be copied to show some of a recording's pictures, in the order it is stored. Side is below zero for
+    /// pictures from before the range that others lean on, and above zero for those from after it.
+    /// </summary>
+    private IEnumerable<(int Sample, int Side)> Needed(Take take, int from, int to)
     {
-        var t = movie.Video!;
+        var t = take.Movie.Video!;
         var (shown, index) = Ordered(t);
-        long earliest = shown[range.First], latest = shown[range.Last];
+        long earliest = shown[from], latest = shown[to];
         int low = int.MaxValue, high = 0;
-        for (var i = range.First; i <= range.Last; i++) { low = Math.Min(low, index[i]); high = Math.Max(high, index[i]); }
+        for (var i = from; i <= to; i++) { low = Math.Min(low, index[i]); high = Math.Max(high, index[i]); }
         // Decoding has to start at a picture that stands on its own.
         while (low > 0 && !(t.IsKey(low) && t.ShownAt(low) <= earliest)) low--;
-        byte[] Entry(int i) => t.Entries[Math.Min(t.EntryOf?[i] ?? 0, t.Entries.Count - 1)];
-        Picture.Role Role(int i) => Picture.RoleOf(Entry(i), file, t.Offsets[i], t.Sizes[i]);
-
-        double Second(long media) => part.At + (media - part.Media) / (double)t.Timescale;
-        long opening = at ?? place(Second(earliest)), closing = place(range.To);
-        var added = new List<(long Shown, int Packet)>();
         for (var i = low; i <= high; i++)
         {
             var own = t.ShownAt(i);
             // Pictures shown before the starting one lean on footage that isn't copied.
             if (i > low && own < t.ShownAt(low)) continue;
-            bool before = own < earliest, after = own > latest, hidden = before || after;
-            // A long run-up makes players stutter at the cut, so whatever no other picture needs is left out of it.
-            if (hidden && i > low && Role(i) == Picture.Role.Spare) continue;
-            if (t.Offsets[i] + t.Sizes[i] > movie.Bytes) throw new EditorException($"“{new ClipName(movie.Path).Title}” is incomplete, so this part of it can't be copied.");
-            added.Add((own, Video.Packets.Count));
-            var join = i == low && Video.Packets.Count > 0;
+            var side = own < earliest ? -1 : own > latest ? 1 : 0;
+            // Whatever no other picture needs is left out.
+            if (side != 0 && i > low && Picture.RoleOf(Entry(t, i), Open(take.Movie), t.Offsets[i], t.Sizes[i]) == Picture.Role.Spare) continue;
+            yield return (i, side);
+        }
+    }
+
+    private static byte[] Entry(Track t, int sample) => t.Entries[Math.Min(t.EntryOf?[sample] ?? 0, t.Entries.Count - 1)];
+
+    private SafeFileHandle Open(Movie movie) => files.TryGetValue(movie.Path, out var file) ? file
+        : files[movie.Path] = File.OpenHandle(movie.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+
+    // MARK: Pictures next to a cut
+
+    /// <summary>
+    /// Players show hidden pictures for a moment when there are many of them, which looks like a flicker at the cut.
+    /// This gives the pictures to make again so that hardly any have to be hidden. Without them the plan still works.
+    /// </summary>
+    public IReadOnlyList<Patch> Patches()
+    {
+        // Two are gone too fast to notice. But the very first and last picture stay on screen while a video is stopped.
+        const int few = 2;
+        if (Picture.Packing(Video.Like.Entries[0]) is null || Video.Like.PixelAspect != 1) return [];
+        var hidden = takes.ConvertAll(t => Hidden(t, t.First, t.Last));
+        bool Cut(int i) => i == 0 ? hidden[0].Before > 0 : i == takes.Count ? hidden[^1].After > 0 : hidden[i - 1].After + hidden[i].Before > few;
+
+        var gap = new Gap();
+        for (var i = 0; i < takes.Count; i++)
+        {
+            var t = takes[i];
+            bool start = Cut(i), end = Cut(i + 1);
+            if (start) t.From = NextKey(t);
+            if (end && t.From <= t.To) t.To = CleanEnd(t);
+            // Going back and forth for a few pictures isn't worth it.
+            if ((start || end) && t.To - t.From < 4) (t.From, t.To) = (t.Last + 1, t.Last);
+
+            for (var p = t.First; p < Math.Min(t.From, t.Last + 1); p++) gap.Pictures.Add((t, p));
+            if (t.From > t.To) continue;
+            if (gap.Pictures.Count > 0) { gaps.Add(t.Before = gap); gap = new(); }
+            for (var p = t.To + 1; p <= t.Last; p++) gap.Pictures.Add((t, p));
+        }
+        if (gap.Pictures.Count > 0) gaps.Add(gap);
+        return gaps.ConvertAll(g => new Patch(g.Pictures.ConvertAll(p => (p.Take.Movie.Path, p.Take.Second(p.Position)))));
+    }
+
+    private (int Before, int After) Hidden(Take t, int from, int to)
+    {
+        int before = 0, after = 0;
+        foreach (var (_, side) in Needed(t, from, to)) { if (side < 0) before++; else if (side > 0) after++; }
+        return (before, after);
+    }
+
+    private int NextKey(Take t)
+    {
+        var (_, index) = Ordered(t.Movie.Video!);
+        var p = t.First;
+        while (p <= t.Last && !t.Movie.Video!.IsKey(index[p])) p++;
+        return p;
+    }
+
+    /// <summary>The last picture up to which none is needed from after it.</summary>
+    private int CleanEnd(Take t)
+    {
+        for (var to = t.Last; to >= t.From && t.Last - to < 64; to--)
+            if (Hidden(t, t.From, to).After == 0) return to;
+        return t.Last;
+    }
+
+    /// <summary>Takes the videos made for the patches. If any isn't right, pictures are hidden after all.</summary>
+    public void Fill(IReadOnlyList<string>? videos)
+    {
+        if (gaps.Count == 0) return;
+        for (var i = 0; i < gaps.Count && i < (videos?.Count ?? 0); i++)
+            if (Movie.TryRead(videos![i]) is { Video: { } v } made && v.Count == gaps[i].Pictures.Count && v.IsKey(0) && v.Stored == Video.Like.Stored && Picture.Mixes(v.Entries[0], Video.Like.Entries[0]))
+                gaps[i].Made = made;
+        if (gaps.TrueForAll(g => g.Made is not null)) return;
+        gaps.Clear();
+        foreach (var t in takes) (t.From, t.To, t.Before) = (t.First, t.Last, null);
+    }
+
+    /// <summary>Settles everything. The plan is ready to be written after this.</summary>
+    public void Finish()
+    {
+        foreach (var t in takes)
+        {
+            if (t.Before is not null) AddMade(t.Before);
+            if (t.From <= t.To) AddCopied(t);
+        }
+        // The last one can come after everything that is copied.
+        if (gaps.Count > 0 && !takes.Exists(t => t.Before == gaps[^1])) AddMade(gaps[^1]);
+        SetTimes();
+        RepeatStartUp();
+        Interleave();
+    }
+
+    private void AddMade(Gap gap)
+    {
+        var t = gap.Made!.Video!;
+        var index = Ordered(t).Index;
+        var place = new int[t.Count];
+        for (var p = 0; p < index.Length; p++) place[index[p]] = p;
+        display.AddRange(index.Select(i => Video.Packets.Count + i).ToList());
+        var moments = gap.Pictures.ConvertAll(p => p.Take.At(p.Position));
+        for (var i = 0; i < t.Count; i++)
             Video.Packets.Add(new()
             {
-                File = movie.Path, From = t.Offsets[i], Length = t.Sizes[i], Key = t.IsKey(i), Entry = Video.EntryFor(Picture.Standard(Entry(i))),
-                Changes = join && Role(i) == Picture.Role.Open ? Picture.Freshen(Entry(i), file, t.Offsets[i], t.Sizes[i]) : null,
-                Shown = before || own == earliest ? opening : after ? closing : place(Second(own)),
-                Decoded = hidden ? Late : place(Second(t.Times[i])),
+                File = gap.Made.Path, From = t.Offsets[i], Length = t.Sizes[i], Key = t.IsKey(i), Kind = Video.KindOf(Picture.Standard(Entry(t, i))),
+                Shown = moments[place[i]], Decoded = moments[i],
+            });
+    }
+
+    private void AddCopied(Take take)
+    {
+        var (movie, t) = (take.Movie, take.Movie.Video!);
+        var shown = Ordered(t).Shown;
+        var added = new List<(long Shown, int Packet)>();
+        // Decode times keep their distance from the first picture's own time.
+        var origin = (Shown: shown[take.From], Moment: take.At(take.From));
+        long Moment(long media) => origin.Moment + (long)Math.Round((media - origin.Shown) * (double)Video.Timescale / t.Timescale);
+        foreach (var (i, side) in Needed(take, take.From, take.To))
+        {
+            if (t.Offsets[i] + t.Sizes[i] > movie.Bytes) throw new EditorException($"“{new ClipName(movie.Path).Title}” is incomplete, so this part of it can't be copied.");
+            var entry = Entry(t, i);
+            var join = added.Count == 0 && Video.Packets.Count > 0;
+            added.Add((t.ShownAt(i), Video.Packets.Count));
+            Video.Packets.Add(new()
+            {
+                File = movie.Path, From = t.Offsets[i], Length = t.Sizes[i], Key = t.IsKey(i), Kind = Video.KindOf(Picture.Standard(entry)),
+                Changes = join && Picture.RoleOf(entry, Open(movie), t.Offsets[i], t.Sizes[i]) == Picture.Role.Open ? Picture.Freshen(entry, Open(movie), t.Offsets[i], t.Sizes[i]) : null,
+                Shown = take.At(side < 0 ? take.From : side > 0 ? take.To + 1 : After(shown, t.ShownAt(i)) - 1),
+                Decoded = side == 0 ? Moment(t.Times[i]) : Late,
             });
         }
         added.Sort();
@@ -213,14 +370,14 @@ internal sealed class Plan
     }
 
     /// <summary>
-    /// Recordings from different cameras each need their own start-up data. Some players read it only at the start of
-    /// the file, so then it is repeated wherever decoding can begin.
+    /// With more than one kind of start-up data, it goes wherever decoding can begin. Some players only look there, and
+    /// others only at the start of the file.
     /// </summary>
     private void RepeatStartUp()
     {
-        if (Video.Entries.Count < 2) return;
-        var data = Video.Entries.ConvertAll(Picture.StartUp);
-        foreach (ref var p in CollectionsMarshal.AsSpan(Video.Packets)) if (p.Key) p.Lead = data[p.Entry];
+        if (Video.Kinds.Count < 2) return;
+        var data = Video.Kinds.ConvertAll(k => Picture.StartUp(k.Own));
+        foreach (ref var p in CollectionsMarshal.AsSpan(Video.Packets)) if (p.Key) p.Lead = data[p.Kind];
     }
 
     // MARK: Sound
@@ -289,7 +446,7 @@ internal sealed class Plan
             {
                 // The packets of one run share a sample entry.
                 var next = from + 1;
-                while (next < lane.Packets.Count && lane.Packets[next].Decoded < limit && lane.Packets[next].Entry == lane.Packets[from].Entry) next++;
+                while (next < lane.Packets.Count && lane.Packets[next].Decoded < limit && lane.EntryOf(lane.Packets[next]) == lane.EntryOf(lane.Packets[from])) next++;
                 Chunks.Add((lane, from, next - from));
                 from = next;
             }

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using SimpleVideoEditor.Mp4;
 
 namespace SimpleVideoEditor.Tests;
 
@@ -25,7 +26,9 @@ internal static class Samples
     }
 
     /// <summary>Every picture in the order it is shown: when it appears, and the number drawn in it.</summary>
-    public static List<(double Time, int Number)> Pictures(string file)
+    public static List<(double Time, int Number)> Pictures(string file) => Remembered(file, "pictures", () => Look(file));
+
+    private static List<(double Time, int Number)> Look(string file)
     {
         var cells = Task.Run(() => Run("ffmpeg", "-v", "error", "-i", file, "-map", "0:v:0", "-vf", "crop=iw:4:0:ih/8-2,scale=16:1:flags=area,format=gray", "-fps_mode", "passthrough", "-enc_time_base", "-1", "-f", "rawvideo", "-"));
         var times = Text(Run("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "frame=best_effort_timestamp_time", "-of", "csv=p=0", file))
@@ -36,14 +39,56 @@ internal static class Samples
     }
 
     /// <summary>The pictures people see. Those hidden by joining last a millionth of a second.</summary>
-    public static List<(double Time, int Number)> Seen(string file)
+    public static List<(double Time, int Number)> Seen(string file) => Remembered(file, "seen", () =>
     {
         var all = Pictures(file);
-        return [.. all.Where((p, i) => i + 1 == all.Count || all[i + 1].Time - p.Time > 0.0005)];
+        var end = double.TryParse(Probe(file, "v:0", "stream=duration"), CultureInfo.InvariantCulture, out var d) ? d : double.MaxValue;
+        return (List<(double Time, int Number)>)[.. all.Where((p, i) => (i + 1 < all.Count ? all[i + 1].Time : end) - p.Time > 0.0005)];
+    });
+
+    // The recordings are looked at again and again. Videos made by a test are new each time.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<object>> known = new();
+    private static T Remembered<T>(string file, string what, Func<T> look) where T : notnull =>
+        Folder is not null && file.StartsWith(Path.GetFullPath(Folder), StringComparison.Ordinal) ? (T)known.GetOrAdd(what + file, _ => new(() => look())).Value : look();
+
+    private static string Probe(string file, string stream, string entry) =>
+        Text(Run("ffprobe", "-v", "error", "-select_streams", stream, "-show_entries", entry, "-of", "csv=p=0", file)).Trim().TrimEnd(',');
+
+    /// <summary>The frame rate other programs will believe it has.</summary>
+    public static string Rate(string file) => Probe(file, "v:0", "stream=r_frame_rate,avg_frame_rate").Replace(",", " or ", StringComparison.Ordinal) + " fps";
+
+    /// <summary>Stands in for Windows: makes pictures next to a cut again.</summary>
+    public static IReadOnlyList<string>? Remake(Movie like, IReadOnlyList<Patch> patches, IProgress<double>? progress, CancellationToken cancel)
+    {
+        var folder = Directory.CreateTempSubdirectory("patches-").FullName;
+        var format = Probe(like.Path, "v:0", "stream=pix_fmt");
+        var looks = patches.SelectMany(p => p.Pictures).Select(p => p.File).Distinct().ToDictionary(f => f, Pictures);
+        return [.. patches.Select((patch, n) =>
+        {
+            // Neighbouring pictures of one file, counted as ffmpeg does.
+            var runs = new List<(string File, int From, int To)>();
+            foreach (var (file, time) in patch.Pictures)
+            {
+                var i = looks[file].FindLastIndex(p => p.Time <= time + 0.0004);
+                Assert.True(i >= 0);
+                if (runs.Count > 0 && runs[^1].File == file && runs[^1].To + 1 == i) runs[^1] = runs[^1] with { To = i }; else runs.Add((file, i, i));
+            }
+            var chosen = string.Concat(runs.Select((r, k) => $"[{k}:v:0]select='between(n,{r.From},{r.To})',setpts=N/30/TB[p{k}];"));
+            var made = Path.Combine(folder, $"{n}.mp4");
+            string[] codec = like.Video!.Codec.StartsWith("avc", StringComparison.Ordinal)
+                ? ["-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-bf", "2", "-g", "600"]
+                : ["-c:v", "libx265", "-preset", "superfast", "-x265-params", "log-level=none:keyint=600", "-crf", "14", "-tag:v", "hvc1"];
+            Run("ffmpeg", ["-v", "error", "-nostdin", "-y", .. runs.SelectMany(r => (string[])["-noautorotate", "-i", r.File]),
+                "-filter_complex", $"{chosen}{string.Concat(runs.Select((_, k) => $"[p{k}]"))}concat=n={runs.Count}:v=1:a=0,settb=1/30,setpts=N[o]", "-map", "[o]", "-fps_mode", "passthrough", "-enc_time_base", "1:30", "-pix_fmt", format, .. codec, made]);
+            progress?.Report((n + 1.0) / patches.Count);
+            return made;
+        })];
     }
 
     /// <summary>When each beep starts, counted in samples from the beginning of the sound.</summary>
-    public static List<double> Beeps(string file)
+    public static List<double> Beeps(string file) => [.. Remembered(file, "beeps", () => Listen(file))];
+
+    private static List<double> Listen(string file)
     {
         var data = MemoryMarshal.Cast<byte, short>(Run("ffmpeg", "-v", "error", "-i", file, "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "s16le", "-"));
         var beeps = new List<double>();

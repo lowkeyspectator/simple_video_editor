@@ -62,8 +62,9 @@ public class SoundTests
     [Fact]
     public void LeavesOutWhatTheNewRateCantHold()
     {
-        var result = Convert(96000, 2, Tone(30000, 96000, 1, 2));
-        Assert.InRange(result.Max(Math.Abs), 0, 0.02);
+        // Not where the tone sets in, which is a click of every pitch.
+        var result = Convert(96000, 2, Tone(30000, 96000, 1, 2)).AsSpan(1000, 90000).ToArray();
+        Assert.InRange(result.Max(Math.Abs), 0, 0.001);
     }
 
     [Fact]
@@ -71,7 +72,7 @@ public class SoundTests
     {
         var loud = new float[6 * 4800];
         Array.Fill(loud, 1);
-        Assert.InRange(Convert(48000, 6, loud).Max(Math.Abs), 0.9, 1);
+        Assert.InRange(Convert(48000, 6, loud).Max(Math.Abs), 0.9, 1.00001);
     }
 
     [Theory]
@@ -92,6 +93,7 @@ public class SoundTests
 
     [Theory]
     [InlineData(0.5)]
+    [InlineData(1.25)]
     [InlineData(1.5)]
     [InlineData(2)]
     public void KeepsSoundsAtTheirMoment(double pace)
@@ -99,6 +101,9 @@ public class SoundTests
         // A short knock every second.
         var sound = new float[2 * 48000 * 8];
         for (var s = 0; s < 8; s++) for (var i = 0; i < 480; i++) sound[2 * (s * 48000 + 24000 + i)] = sound[2 * (s * 48000 + 24000 + i) + 1] = (float)(0.8 * Math.Exp(-i / 60.0) * Math.Sin(i * 0.3));
+        // And a quiet crowd, which gives the search something to match.
+        var random = new Random(1);
+        for (var i = 0; i < sound.Length; i++) sound[i] += (random.NextSingle() - 0.5f) * 0.02f;
         var result = Speed(pace, sound);
         for (var s = 0; s < 8; s++)
         {

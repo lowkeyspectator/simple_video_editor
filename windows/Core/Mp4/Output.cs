@@ -162,7 +162,7 @@ internal sealed class Output(Plan plan)
         var runs = new List<(int First, int Count, int Entry)>();
         for (var i = 0; i < mine.Count; i++)
         {
-            var run = (First: i + 1, mine[i].Count, packets[mine[i].First].Entry);
+            var run = (First: i + 1, mine[i].Count, Entry: lane.EntryOf(packets[mine[i].First]));
             if (runs.Count == 0 || runs[^1].Count != run.Count || runs[^1].Entry != run.Entry) runs.Add(run);
         }
         w.U32(runs.Count);
