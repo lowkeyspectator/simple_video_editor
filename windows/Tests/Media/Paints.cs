@@ -134,7 +134,8 @@ internal static class Paints
         using var painter = new Painter(gpu);
         var picture = reader.At(3.5)!;
         Check.Note($"{picture.Format}, turned by {reader.Turn}");
-        foreach (var (width, height) in new[] { (640, 360), (854, 480), (320, 180) })
+        double? first = null;
+        foreach (var (width, height) in new[] { (640, 360), (854, 480), (320, 180), (128, 72) })
         {
             using Canvas screen = new(gpu, width, height, whole: true), film = new(gpu, width, height, whole: false);
             painter.Paint(picture, reader.Turn, (0, 0, width, height), screen);
@@ -145,7 +146,9 @@ internal static class Paints
             double Half(int half) => Enumerable.Range(0, width * height).Where(i => i % width * 2 / width == half).Average(i => (double)stored[i]);
             var colour = stored.Skip(width * height).Average(v => (double)v);
             Check.Note($"{width} x {height}: {Glance.Average(seen)} on the screen, stored as {Half(0):0} on the left, {Half(1):0} on the right, colour {colour:0}");
-            Check.Near((Half(0) + Half(1)) / 2, 16 + 219 / 255.0 * seen.Where((_, i) => i % 4 == 1).Average(v => (double)v), 3, "brightness");
+            var green = seen.Where((_, i) => i % 4 == 1).Average(v => (double)v);
+            Check.Near((Half(0) + Half(1)) / 2, 16 + 219 / 255.0 * green, 3, "brightness");
+            Check.Near(green, first ??= green, 6, "brightness at another size");
         }
     }
 

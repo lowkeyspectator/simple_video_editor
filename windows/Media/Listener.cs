@@ -12,6 +12,8 @@ internal static class Listener
         while (sound.Read() is var (at, samples))
         {
             cancel.ThrowIfCancellationRequested();
+            // What comes before the beginning doesn't belong to the video.
+            samples = samples[((int)Math.Clamp(-at * sound.Rate, 0, samples.Length / sound.Channels) * sound.Channels)..];
             // Sound can begin late or have holes. What comes after must not move forward because of them.
             for (var missing = (long)(at * sound.Rate) - heard; missing > quiet.Length / sound.Channels; missing -= quiet.Length / sound.Channels)
             {

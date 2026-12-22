@@ -9,7 +9,7 @@ internal static class Reads
     private static readonly Dictionary<string, (int Width, int Height, int Pictures, double Length, bool Sound)> Known = new()
     {
         ["count30.mp4"] = (640, 360, 600, 20, true), ["count30nob.mp4"] = (640, 360, 180, 6, true), ["macreel.mp4"] = (640, 360, 135, 4.5, true),
-        ["x264.mp4"] = (640, 360, 600, 20, true), ["fragmented.mp4"] = (640, 360, 600, 20.0667, true), ["x264.mkv"] = (640, 360, 600, 20, true), ["x264.mov"] = (640, 360, 600, 20, true),
+        ["x264.mp4"] = (640, 360, 600, 20, true), ["fragmented.mp4"] = (640, 360, 600, 20.0667, true), ["x264.mkv"] = (640, 360, 600, 20, true), ["x264.mov"] = (640, 360, 600, 20, true), ["camera.mov"] = (640, 360, 600, 20, true),
         ["trimmed.mp4"] = (640, 360, 495, 16.5, true), ["late.mp4"] = (640, 360, 600, 20, true), ["silent.mp4"] = (640, 360, 600, 20, false),
         ["long.mp4"] = (640, 360, 600, 20, true), ["opengop.mp4"] = (640, 360, 600, 20, true), ["hevc.mp4"] = (640, 360, 600, 20, true), ["hevc-open.mp4"] = (640, 360, 600, 20, true),
         ["hdr.mp4"] = (640, 360, 600, 20, true), ["rotated.mp4"] = (360, 640, 600, 20, true), ["tall.mp4"] = (360, 640, 600, 20, true), ["uneven.mp4"] = (640, 360, 514, 20, true),
@@ -24,6 +24,7 @@ internal static class Reads
         await Check.Run("Gives small pictures quickly", () => Thumbnails(engine));
         await Check.Run("Stops working on pictures nobody waits for", () => Cancel(engine));
         await Check.Run("Finds the loud moments", () => Moments(engine));
+        await Check.Run("Draws the sound", () => Strip(engine));
         await Check.Run("Says why a file can't be opened", () => Refuse(engine));
         await Check.Run("Opens files with odd names", () => Names(engine));
     }
@@ -192,6 +193,25 @@ internal static class Reads
         catch (OperationCanceledException) { }
     }
 
+    private static async Task Strip(Engine engine)
+    {
+        foreach (var name in new[] { "x264.mp4", "late.mp4", "trimmed.mp4", "macreel.mp4" })
+        {
+            var video = await engine.OpenAsync(Films.At(name));
+            var watch = Stopwatch.StartNew();
+            var levels = (await engine.LevelsAsync(video.File, 0, 2))!;
+            Check.Note($"16 seconds of {name} in {watch.ElapsedMilliseconds} ms");
+            var line = levels.SelectMany(l => l).ToArray();
+            var loud = Enumerable.Range(1, line.Length - 1).Where(i => line[i] > 0.1 && line[Math.Max(0, i - 20)..i].All(l => l <= 0.1)).Select(i => i / (double)Levels.Rate).ToList();
+            var wanted = Films.BeepsOf(video).Where(b => b is > 0.01 and < 15.9).ToList();
+            Check.That(loud.Count == wanted.Count && loud.Zip(wanted).All(p => Math.Abs(p.First - p.Second) < 0.012), $"{name}: beeps at {string.Join(" ", loud.Select(l => $"{l:0.000}"))} instead of {string.Join(" ", wanted.Select(w => $"{w:0.000}"))}");
+            // The second part alone has to be the same.
+            var again = (await engine.LevelsAsync(video.File, 1, 1))!;
+            Check.That(again[0].Zip(levels[1]).Count(p => Math.Abs(p.First - p.Second) > 0.02) < 8, $"{name}: the second part is different when it is read alone");
+        }
+        Check.That(await engine.LevelsAsync(Films.At("silent.mp4"), 0, 2) is null, "levels of a video without sound");
+    }
+
     private static async Task Refuse(Engine engine)
     {
         var folder = Directory.CreateTempSubdirectory("sve-refuse-").FullName;
@@ -204,7 +224,11 @@ internal static class Reads
         })
         {
             try { await engine.OpenAsync(file); Check.That(false, $"opened {Path.GetFileName(file)}"); }
-            catch (EditorException e) { Check.Note($"{Path.GetFileName(file)}: {e.Message}"); }
+            catch (EditorException e)
+            {
+                Check.Note($"{Path.GetFileName(file)}: {e.Message}");
+                if (file.EndsWith("half.mp4")) Check.That(e.Message.Contains("no index"), "it doesn't say that the end is missing");
+            }
         }
         using (File.Open(Make("busy.mp4", good), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             try { await engine.OpenAsync(Path.Combine(folder, "busy.mp4")); Check.That(false, "opened a file that is in use"); }

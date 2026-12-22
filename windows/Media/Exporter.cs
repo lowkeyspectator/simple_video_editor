@@ -90,7 +90,8 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
     {
         0x80070070 or 0x80070027 => new("There isn't enough free space on the disk.", problem),
         0x80070020 or 0x80070021 => new("The file you want to replace is open in another app. Close it there, or choose another name.", problem),
-        0x80070005 => new($"Files can't be saved in “{Path.GetFileName(folder)}”. Choose another folder.", problem),
+        // Windows can guard some folders. Then it says that they don't exist.
+        0x80070005 or 0x80070002 or 0x80070003 => new($"Files can't be saved in “{Path.GetFileName(folder)}”. Choose another folder.", problem),
         _ => new(problem is IOException or UnauthorizedAccessException ? problem.Message : $"Windows couldn't make the video (0x{problem.HResult:X8}).", problem),
     };
 

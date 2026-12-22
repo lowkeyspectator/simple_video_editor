@@ -75,7 +75,8 @@ internal sealed unsafe class Opener(string cache)
     public static MediaInfo Measure(MediaInfo info, Movie movie)
     {
         var lead = Lead(info.Playable, Mf.Video, movie.Video!) ?? 0;
-        return info with { Lead = lead, SoundLead = movie.Sound is { } sound ? Lead(info.Playable, Mf.Sound, sound) ?? lead : lead };
+        // Uncompressed sound has no packets of its own that could be compared.
+        return info with { Lead = lead, SoundLead = movie.Sound is { Loose: false } sound ? Lead(info.Playable, Mf.Sound, sound) ?? lead : lead };
     }
 
     /// <summary>How much later than its index says Windows plays a track.</summary>
@@ -232,6 +233,10 @@ internal sealed unsafe class Opener(string cache)
         var name = new ClipName(file).Title;
         if (Lacking(file) is { } codec) return new MissingCodecException(name, codec.Name, codec.Store);
         if (problem is IOException or UnauthorizedAccessException) return new($"“{name}” can't be read. {problem.Message}", problem);
+        // The file's own index often tells what is wrong with it, for example that its end is missing.
+        try { if (Movie.Knows(file)) Movie.Read(file); }
+        catch (InvalidDataException e) { return new($"“{name}” can't be opened. {e.Message}", e); }
+        catch (Exception) { }
         return problem as EditorException ?? new(EditorException.NoVideo(name).Message, problem);
     }
 
