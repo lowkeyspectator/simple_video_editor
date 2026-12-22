@@ -28,7 +28,7 @@ It picks the best moments out of long videos and joins them into one highlights 
 
 ## "Original" exports on Windows
 
-**Changed on 22 December 2026, and not yet checked on Windows.** `Joiner.swift` now writes these files without a picture edit list or hidden frames, and moves the first picture of H.264 exports to 0. What follows is about version 2.0.
+**Fixed after version 2.0, on 22 December 2026.** `Joiner.swift` now writes these files without a picture edit list or hidden frames, and moves the first picture of H.264 exports to 0. Four test files (H.264 from two encoders, 8-bit HEVC, 10-bit HDR HEVC and an H.264 export) played on Windows 11 (Arm) with every picture right and on time. The two H.264 files did too on Windows Server 2025 (x64), which can't play HEVC. Both were virtual machines without a graphics chip; no real PC has been tried. What follows is about version 2.0.
 
 An "Original" export shows the wrong picture on Windows when a clip starts between two keyframes.
 
