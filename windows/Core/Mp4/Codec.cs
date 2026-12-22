@@ -217,6 +217,17 @@ internal static class Picture
         return Role.Unknown;
     }
 
+    /// <summary>
+    /// How many bytes the mark takes that some encoders put before every picture. By the rules nothing may come before
+    /// it, but it isn't needed.
+    /// </summary>
+    internal static int Mark(byte[] entry, SafeFileHandle file, long at, int size)
+    {
+        var first = Pieces(entry, file, at, size).Take(2).ToList();
+        if (first.Count < 2 || (first[0].Hevc ? first[0].Header >> 9 & 63 : first[0].Header >> 8 & 31) != (first[0].Hevc ? 35 : 9)) return 0;
+        return first[1].At - Packing(entry)!.Value.Prefix;
+    }
+
     /// <summary>The changes that make decoders forget everything before a picture that is only an open start.</summary>
     internal static (int At, byte Value)[] Freshen(byte[] entry, SafeFileHandle file, long at, int size) =>
         [.. Pieces(entry, file, at, size).Where(p => p.Hevc && ((p.Header >> 9) & 63) == 21).Select(p => (p.At, (byte)((p.Header >> 8 & 0x81) | 18 << 1)))];
