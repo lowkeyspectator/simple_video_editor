@@ -35,6 +35,15 @@ An "Original" export can show the wrong picture on Windows when a clip starts be
 - **Until it is fixed:** choose 1080p, 720p or another re-encoded quality for videos that will be watched on Windows. A 1080p test export had no hidden frames, though its sound still has short skips of under 0.1 s at the cuts. These have not been tried on Windows.
 - **Next:** the Windows version is getting a joiner that works without edit lists. If its files also play correctly on Apple devices, the same method can be used here.
 
+## Known issue: "Original" exports of mixed footage on Android
+
+An "Original" export that joins clips from different cameras or encoders may show no picture in Android players that use the system's own MP4 reader.
+
+- **Cause:** that reader skips a video track whose sample description box (`stsd`) has more than one entry. This comes from reading Android's source code; it has not been seen on a device.
+- **Seen here:** joining H.264 clips from two differently set-up encoders gave two entries. Clips from one encoder gave one, and so did an H.264 1080p export of the mixed clips.
+- **Until it is fixed:** choose a re-encoded quality when the clips come from different cameras.
+- **Next:** the new joiner should keep a single entry.
+
 ## Missing features
 
 1. **First:** iPhone, iPad, Android and Windows apps; upright, square and 4:5 export; H.264 export; slow motion and volume for each clip; finding loud moments; sharing and saving to Photos; redo; library search.
