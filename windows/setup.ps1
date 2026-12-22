@@ -1,5 +1,5 @@
 # Makes the installer, one file for every kind of PC, from the zips that package.ps1 made on both. Needs Inno Setup 6.
-# Run it from the repository's folder with the folder the zips are in.
+# Run it from the repository's folder, with the folder that holds the zips.
 param($Zips)
 $ErrorActionPreference = 'Stop'
 $both = 'windows\artifacts\both'

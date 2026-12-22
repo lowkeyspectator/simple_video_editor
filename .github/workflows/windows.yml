@@ -215,6 +215,7 @@ jobs:
   install:
     name: Install (${{ matrix.os }})
     needs: installer
+    if: ${{ !cancelled() && needs.installer.result == 'success' }}
     strategy:
       fail-fast: false
       matrix: { os: [windows-latest, windows-11-vs2026-arm] }
@@ -237,6 +238,7 @@ jobs:
   greeting:
     name: How Windows greets a download (${{ matrix.os }})
     needs: installer
+    if: ${{ !cancelled() && needs.installer.result == 'success' }}
     continue-on-error: true
     strategy:
       fail-fast: false
