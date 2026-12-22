@@ -1,0 +1,824 @@
+package local.simplevideoeditor
+
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.net.Uri
+import android.os.Looper
+import android.view.accessibility.AccessibilityManager
+import androidx.annotation.StringRes
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.edit
+import androidx.core.net.toFile
+import androidx.core.net.toUri
+import androidx.core.os.bundleOf
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.PlaybackException
+import java.io.File
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/** What is on screen. */
+@Serializable
+sealed interface Screen {
+    @Serializable data object Library : Screen
+    @Serializable data class Watch(val uri: String) : Screen
+    @Serializable data class Trim(val id: String) : Screen
+    @Serializable data object Reel : Screen
+}
+
+class Action(@StringRes val label: Int, val run: () -> Unit)
+/** Shown for a few seconds, without getting in the way. */
+class Message(val text: String, val actions: List<Action> = emptyList())
+class Importing(val number: Int, val count: Int, val progress: Float)
+enum class Order { NEWEST, OLDEST, NAME }
+
+/** Everything the app does. The screens show this and call it; they decide nothing themselves. */
+class Editor(
+    private val app: Application,
+    saved: SavedStateHandle,
+    home: File = File(app.filesDir, "Highlights"),
+    private val settings: SharedPreferences = app.getSharedPreferences("settings", Context.MODE_PRIVATE),
+) : AndroidViewModel(app) {
+    private val store = Store(home)
+    private val history = History()
+    // Finishes writing even when the screen is closed right after a change.
+    private val disk = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    val frames = Frames(app)
+
+    private val player = lazy { Deck(app, ::stopped) }
+    /** Made when the first video opens, or as soon as there is nothing better to do. */
+    val deck by player
+
+    var ready by mutableStateOf(false)
+        private set
+    var videos by mutableStateOf(emptyList<Video>())
+        private set
+    /** Videos that can't be read any more, because they were deleted or moved. */
+    var gone by mutableStateOf(emptySet<String>())
+        private set
+    var shots by mutableStateOf(emptyList<Shot>())
+        private set
+    /** Where each clip's footage is. Clips whose footage is gone aren't in here. */
+    var found by mutableStateOf<Map<String, Footage>?>(null)
+        private set
+    /** Clips whose footage is still being copied. */
+    var securing by mutableStateOf(emptySet<String>())
+        private set
+    var screen by mutableStateOf<Screen>(Screen.Library)
+        private set
+    var selection by mutableStateOf<Span?>(null)
+        private set
+    /** The seconds that the filmstrip shows while it is [close] up. */
+    var view by mutableStateOf(Span(0.0, 30.0))
+        private set
+    private var zoomed by mutableStateOf(false)
+    /** The filmstrip shows the whole video until there is a clip to look at, or the person zooms in. */
+    val close by derivedStateOf { screen != Screen.Reel && (selection != null || zoomed) }
+    var message by mutableStateOf<Message?>(null)
+        private set
+    /** Something went wrong, in words for the person. */
+    var trouble by mutableStateOf<String?>(null)
+        private set
+    var canUndo by mutableStateOf(false)
+        private set
+    var canRedo by mutableStateOf(false)
+        private set
+    /** The clip that was just added, for as long as the message about it shows. */
+    var added by mutableStateOf<String?>(null)
+        private set
+    var importing by mutableStateOf<Importing?>(null)
+        private set
+    /** How loud each quarter of a second of the open video is, once known. */
+    var levels by mutableStateOf<FloatArray?>(null)
+        private set
+    var moments by mutableStateOf(emptyList<Double>())
+        private set
+    /** How far listening to the video is, while the person waits for it. */
+    var listening by mutableStateOf<Float?>(null)
+        private set
+    /** Whether the export sheet is open, and what it can offer once that is known. */
+    var exporting by mutableStateOf(false)
+        private set
+    var options by mutableStateOf<Options?>(null)
+        private set
+
+    /** How far the skip buttons move, in seconds. */
+    var jump by mutableDoubleStateOf(Marks.jumps.firstOrNull { it == settings.getFloat("jump", 1f).toDouble() } ?: 1.0)
+        private set
+    /** How fast videos play while looking for something. Clips and the reel always play as they will be exported. */
+    var rate by mutableFloatStateOf(1f)
+        private set
+    /** How much one press on "Add last seconds" takes. */
+    var quick by mutableDoubleStateOf(Marks.quickLengths.firstOrNull { it == settings.getFloat("quick", 8f).toDouble() } ?: 8.0)
+        private set
+    var order by mutableStateOf(Order.entries[settings.getInt("order", 0).coerceIn(0, 2)])
+        private set
+
+    val total by derivedStateOf { shots.sumOf { it.duration } }
+    val watching get() = (screen as? Screen.Watch)?.let { s -> videos.firstOrNull { it.uri == s.uri } }
+    val editing get() = (screen as? Screen.Trim)?.let { s -> shots.firstOrNull { it.id == s.id } }
+    /** How many clips came from each video. */
+    val used by derivedStateOf { shots.groupingBy { it.path }.eachCount() }
+
+    private class Place(val screen: Screen, val at: Double, val range: Span?)
+    private val trail = mutableStateListOf<Place>()
+    /** Whether going back leads to the library. */
+    val leaving get() = screen != Screen.Library && !choosing && trail.isEmpty()
+    private var offset by mutableDoubleStateOf(0.0)     // source time minus the time in the open file
+    private var untouched = false       // the selection is the one a short video opens with
+    private var bringing: Job? = null
+    private var opening: Job? = null
+    private var finding: Job? = null
+    private var hearing: Job? = null
+    private var talking: Job? = null
+    private var tidying: Job? = null
+    private var wanted: Int? = null     // which way to go once the loud moments are known
+    private var heard = 0f              // how much of the open video the app has listened to
+    private val copying = HashMap<String, Job>()
+    private val oneAtATime = Mutex()
+    private val made = HashMap<String, ArrayList<SafeCopy>>()       // every copy so far, so undo can find them again
+    private val hopeless = HashSet<String>()                        // clips whose footage can't be copied
+    private val facts = ConcurrentHashMap<Uri, Facts>()
+
+    init {
+        val place = saved.get<android.os.Bundle>("place")
+        saved.setSavedStateProvider("place") {
+            val now = selection.takeUnless { untouched }
+            bundleOf("screen" to Json.encodeToString<Screen>(screen), "at" to if (screen == Screen.Library) 0.0 else deck.moment,
+                "from" to (now?.start ?: -1.0), "to" to (now?.end ?: -1.0))
+        }
+        viewModelScope.launch {
+            val (opened, list) = withContext(Dispatchers.IO) { store.open() to store.videos() }
+            for (s in opened.shots) s.copy?.let { made.getOrPut(s.id, ::ArrayList) += it }
+            shots = opened.shots
+            videos = list
+            opened.setAside?.let { trouble = text(R.string.list_unreadable, it) }
+            ready = true
+            tidying = launch(Dispatchers.IO) { store.tidy(opened.used); letGo(list, opened.shots) }
+            find()
+            if (place != null) runCatching { Json.decodeFromString<Screen>(place.getString("screen")!!) }.getOrNull()?.let {
+                if (it != Screen.Library) show(it, place.getDouble("at"), Span(place.getDouble("from"), place.getDouble("to")).takeIf { r -> r.start >= 0 })
+            }
+            Looper.myQueue().addIdleHandler { deck; false }
+        }
+    }
+
+    override fun onCleared() { if (player.isInitialized()) deck.release(); frames.rest() }
+
+    private fun text(@StringRes id: Int, vararg args: Any) = app.getString(id, *args)
+    private fun count(id: Int, n: Int, vararg args: Any) = app.resources.getQuantityString(id, n, *args)
+
+    // Telling
+
+    fun say(text: String, vararg actions: Action, seconds: Double = 2.5) {
+        talking?.cancel()
+        message = Message(text, actions.toList())
+        talking = viewModelScope.launch {
+            // People who need more time to read or reach a button can ask Android for it.
+            val time = app.getSystemService(AccessibilityManager::class.java).getRecommendedTimeoutMillis((seconds * 1000).toInt(),
+                AccessibilityManager.FLAG_CONTENT_TEXT or if (actions.isEmpty()) 0 else AccessibilityManager.FLAG_CONTENT_CONTROLS)
+            delay(time.toLong())
+            hush()
+        }
+    }
+
+    fun hush() { talking?.cancel(); message = null; added = null }
+    fun problem(text: String?) { trouble = text }
+
+    // The library
+
+    fun listed(search: String): List<Video> {
+        val words = search.trim()
+        val some = if (words.isEmpty()) videos else videos.filter { it.title.contains(words, ignoreCase = true) || it.name.contains(words, ignoreCase = true) }
+        return when (order) {
+            Order.NEWEST -> some.sortedByDescending { it.added }
+            Order.OLDEST -> some.sortedBy { it.added }
+            Order.NAME -> some.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+        }
+    }
+
+    /** A full-length video is more likely the one to work on than a recent short clip. */
+    val featured by derivedStateOf {
+        val newest = videos.sortedByDescending { it.added }
+        newest.take(12).firstOrNull { !it.short } ?: newest.firstOrNull()
+    }
+
+    /** Adds videos. Those that were only lent to the app are copied into it. */
+    fun bring(uris: List<Uri>, open: Boolean = false) {
+        if (uris.isEmpty()) return
+        val before = bringing
+        bringing = viewModelScope.launch {
+            before?.join()
+            val failed = ArrayList<String>()
+            var last: Video? = null
+            try {
+                for ((i, uri) in uris.withIndex()) {
+                    importing = Importing(i + 1, uris.size, 0f)
+                    try {
+                        val v = withContext(Dispatchers.IO) { take(uri, System.currentTimeMillis() - i) { importing = Importing(i + 1, uris.size, it) } }
+                        videos = listOf(v) + videos.filter { it.uri != v.uri }
+                        keepVideos()
+                        last = v
+                    } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                        failed += withContext(Dispatchers.IO) { Media.name(app, uri) } + (e as? Trouble)?.message?.let { "\n$it" }.orEmpty()
+                    }
+                }
+            } finally { importing = null }
+            if (failed.isNotEmpty()) trouble = text(R.string.not_added, failed.joinToString("\n\n"))
+            else if (open && uris.size == 1) last?.let(::watch)
+        }
+    }
+
+    fun stopBringing() { bringing?.cancel() }
+
+    private suspend fun take(uri: Uri, now: Long, progress: (Float) -> Unit): Video {
+        val kept = runCatching { app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }.isSuccess
+        val name = Media.name(app, uri)
+        val size = Media.size(app, uri)
+        // The same video again only moves to the front.
+        videos.firstOrNull { it.uri == uri.toString() || it.name == name && it.size == size }?.takeIf { Media.size(app, it.uri.toUri()) == it.size }
+            ?.let { return it.copy(added = now) }
+        val recorded = Media.recorded(app, uri)
+        val place = if (kept) uri else carryIn(uri, name, progress)
+        try {
+            val f = Media.facts(app, place).also { facts[place] = it }
+            val n = VideoName(name, recorded?.let { LocalDateTime.ofInstant(Instant.ofEpochMilli(it), ZoneId.systemDefault()) })
+            // Picked together, they keep the order they were picked in.
+            return Video(place.toString(), name, n.title, n.clipLabel, Media.size(app, place) ?: 0, now, recorded,
+                f.duration, f.width, f.height, f.fps, owned = !kept)
+        } catch (e: Exception) {
+            if (!kept) place.toFile().delete()
+            throw e
+        }
+    }
+
+    private suspend fun carryIn(uri: Uri, name: String, progress: (Float) -> Unit): Uri {
+        store.brought.mkdirs()
+        val size = Media.size(app, uri) ?: 0
+        if (store.brought.usableSpace < size + 200_000_000) throw Trouble(text(R.string.no_room))
+        val clean = name.replace(Regex("[/\\\\\\p{Cntrl}]"), "_").takeLast(120).trimStart('.').ifEmpty { "Video.mp4" }
+        val file = generateSequence(1) { it + 1 }.map { File(store.brought, if (it == 1) clean else "$it $clean") }.first { !it.exists() }
+        val side = File(store.brought, ".tmp-${file.name}")
+        try {
+            (app.contentResolver.openInputStream(uri) ?: throw Trouble(text(R.string.no_video))).use { from ->
+                side.outputStream().use { to ->
+                    val buffer = ByteArray(1 shl 20)
+                    var done = 0L
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val n = from.read(buffer)
+                        if (n < 0) break
+                        to.write(buffer, 0, n)
+                        done += n
+                        if (size > 0) progress(done.toFloat() / size)
+                    }
+                }
+            }
+            side.renameTo(file)
+            return file.toUri()
+        } finally { side.delete() }
+    }
+
+    /** Takes a video off the list. The video itself isn't touched, and clips made from it stay. */
+    fun forget(v: Video) {
+        videos = videos - v
+        keepVideos()
+        say(text(R.string.video_removed), Action(R.string.undo) { hush(); if (v !in videos) { videos = videos + v; keepVideos() } }, seconds = 4.0)
+    }
+
+    private fun keepVideos() { val list = videos; disk.launch { runCatching { store.save(Shelf(list)) } } }
+
+    /** Gives back access to videos nothing uses any more, and deletes copies that were made of them. */
+    private fun letGo(videos: List<Video>, shots: List<Shot>) {
+        val needed = videos.map { it.uri }.toSet() + shots.map { it.path }
+        for (p in app.contentResolver.persistedUriPermissions) if (p.uri.toString() !in needed)
+            runCatching { app.contentResolver.releasePersistableUriPermission(p.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        store.brought.listFiles()?.forEach { if (it.toUri().toString() !in needed) it.delete() }
+    }
+
+    fun sort(by: Order) { order = by; settings.edit { putInt("order", by.ordinal) } }
+
+    // Going places
+
+    fun watch(v: Video, at: Double = v.watched) = go(Screen.Watch(v.uri), at, play = !v.short)
+    fun trim(id: String) { if (editing?.id != id) go(Screen.Trim(id)) }
+    fun playReel(at: Double = 0.0) { if (shots.isNotEmpty()) go(Screen.Reel, at, play = true) }
+    fun playFrom(id: String) = playReel(shots.takeWhile { it.id != id }.sumOf { it.duration })
+    /** From just before the last clip, to check how the newest one joins on. */
+    fun playEnding() { shots.lastOrNull()?.let { playReel(max(0.0, total - it.duration - 3)) } }
+
+    private fun go(to: Screen, at: Double? = null, play: Boolean = false) {
+        val seen = trail.indexOfFirst { it.screen == to }
+        if (seen >= 0) trail.subList(seen, trail.size).clear()
+        // Hopping from clip to clip doesn't make the way back any longer.
+        else if (screen != Screen.Library && screen != to && !(screen is Screen.Trim && to is Screen.Trim))
+            trail += Place(screen, deck.moment, selection.takeUnless { untouched })
+        show(to, at, null, play)
+    }
+
+    /** Whether going back first gives up a selection. */
+    val choosing get() = screen is Screen.Watch && selection != null && !untouched
+
+    fun back() {
+        if (choosing) return drop()
+        while (true) {
+            val place = trail.removeLastOrNull() ?: return show(Screen.Library)
+            if (place.screen is Screen.Trim && shots.none { it.id == place.screen.id } || place.screen == Screen.Reel && shots.isEmpty()) continue
+            return show(place.screen, place.at, place.range)
+        }
+    }
+
+    fun home() { trail.clear(); show(Screen.Library) }
+
+    private fun show(to: Screen, at: Double? = null, range: Span? = null, play: Boolean = false) {
+        opening?.cancel()
+        hearing?.cancel()
+        remember()
+        if (added != null) hush()       // it points at something on the screen being left
+        if (screen != Screen.Library || to != Screen.Library) deck.clear()
+        screen = to
+        selection = null
+        zoomed = false
+        offset = 0.0
+        levels = null
+        moments = emptyList()
+        listening = null
+        wanted = null
+        heard = 0f
+        when (to) {
+            Screen.Library -> trail.clear()
+            is Screen.Watch -> {
+                val v = videos.firstOrNull { it.uri == to.uri } ?: return home()
+                untouched = range == null
+                selection = range ?: Span(0.0, v.duration).takeIf { v.short }
+                deck.open(v.uri.toUri(), v.duration, v.fps, v.shape, at ?: 0.0, play, rate = rate)
+                fit()
+                hear(v)
+            }
+            is Screen.Trim -> opening = viewModelScope.launch {
+                val s = shots.firstOrNull { it.id == to.id } ?: return@launch back()
+                val place = withContext(Dispatchers.IO) { locate(app, listOf(s), store.copies)[s.id] }
+                val f = place?.let { runCatching { withContext(Dispatchers.IO) { facts.getOrPut(it.uri) { Media.facts(app, it.uri) } } }.getOrNull() }
+                ensureActive()
+                if (f == null) { trouble = text(R.string.missing_footage, s.title); return@launch back() }
+                offset = place.offset
+                val now = Marks.clamp(s.start - offset, s.end - offset, f.duration)
+                selection = now
+                deck.open(place.uri, f.duration, f.fps, f.shape, at ?: now.start, play, pace = s.pace, loudness = s.loudness)
+                fit()
+            }
+            Screen.Reel -> opening = viewModelScope.launch {
+                val list = shots
+                val where = withContext(Dispatchers.IO) { locate(app, list, store.copies) }
+                val missing = list.filter { it.id !in where }.map { it.title }.distinct()
+                ensureActive()
+                if (missing.isNotEmpty() || list.isEmpty()) {
+                    if (missing.isNotEmpty()) trouble = text(R.string.missing_footage, missing.joinToString(", "))
+                    return@launch back()
+                }
+                var start = 0.0
+                val parts = list.map { s ->
+                    val f = where.getValue(s.id)
+                    Deck.Part(Piece(f.uri, max(0.0, s.start - f.offset), s.end - f.offset, s.title), start, s.pace, s.loudness,
+                        (videos.firstOrNull { it.uri == s.path }?.fps ?: 30.0) * s.pace).also { start = it.end }
+                }
+                deck.open(parts, min(at ?: 0.0, max(0.0, start - 0.1)), play)
+            }
+        }
+    }
+
+    /** Next time, the video opens where watching stopped. */
+    private fun remember() {
+        val v = watching ?: return
+        val at = deck.time
+        val keep = if (v.short || at < 5 || at > v.duration - 10) 0.0 else at
+        if (keep == v.watched) return
+        videos = videos.map { if (it.uri == v.uri) it.copy(watched = keep) else it }
+        keepVideos()
+    }
+
+    /** The video on screen can't be played, or not any more. */
+    private fun stopped(e: PlaybackException) {
+        // Another app needed the video chip. It can have it until this one is used again.
+        if (e.errorCode == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED) return
+        trouble = text(R.string.no_play)
+        drop()
+        back()
+    }
+
+    /** The app is out of sight. */
+    fun rest() {
+        frames.rest()
+        if (screen == Screen.Library) return
+        remember()
+        deck.rest()
+    }
+
+    fun wake() {
+        if (ready) find()       // footage may have been deleted in the meantime
+        if (screen != Screen.Library && Exports.stage != Exports.Stage.Running) deck.wake()
+    }
+
+    // Choosing a clip
+
+    private val canMark get() = deck.duration > 0 && (screen is Screen.Watch || screen is Screen.Trim)
+    private val frame get() = 1 / deck.fps
+
+    /** The frame on screen becomes the first one of the clip. */
+    fun markStart() {
+        if (!canMark) return
+        val r = Marks.startAt(deck.moment, selection, quick)
+        select(r.start, r.end)
+        follow()
+    }
+
+    /** The frame on screen becomes the last one of the clip. */
+    fun markEnd() {
+        if (!canMark) return
+        val r = Marks.endAt(deck.moment + frame, selection, quick)
+        select(r.start, r.end)
+        follow()
+    }
+
+    /** Moves an edge. While it is being dragged ([final] is false) nothing is saved yet. */
+    fun select(start: Double, end: Double, final: Boolean = true) {
+        if (!canMark) return
+        val r = Marks.clamp(start, end, deck.duration)
+        val fresh = selection == null
+        selection = r
+        untouched = false
+        if (fresh) fit()
+        val s = editing ?: return
+        val from = r.start + offset
+        val to = min(r.end + offset, s.sourceDuration)
+        if (!final || abs(from - s.start) < 0.0005 && abs(to - s.end) < 0.0005) return
+        change(shots.map { if (it.id == s.id) it.copy(start = from, end = to) else it })
+        protect(s.id)
+    }
+
+    fun drop() { selection = null; untouched = false; zoomed = false }
+
+    fun preview() { selection?.let { deck.play(it.start, it.end) } }
+
+    /** One press adds the last few seconds, and the video carries on. */
+    fun grab() {
+        if (screen !is Screen.Watch || selection != null) return
+        val end = deck.moment + frame
+        if (end < 1) return
+        add(Marks.clamp(end - quick, end, deck.duration))
+    }
+
+    fun addSelection() {
+        val r = selection ?: return
+        if (screen !is Screen.Watch) return
+        add(r)
+        drop()
+    }
+
+    private fun add(r: Span) {
+        val v = watching ?: return
+        val s = Shot(path = v.uri, title = v.title, start = r.start, end = r.end, sourceDuration = v.duration, sourceSize = v.size)
+        change(shots + s)
+        protect(s.id)
+        say(text(R.string.clip_added, shots.size), Action(R.string.trim) { trim(s.id) }, Action(R.string.undo) { undo() }, seconds = 4.0)
+        added = s.id
+    }
+
+    // The trim strip
+
+    /** A close-up of the selection with some room around it. */
+    fun fit() {
+        val r = selection ?: return
+        if (deck.duration <= 0) return
+        val span = Marks.zoom(Marks.fitStrip(r.length), deck.duration)
+        val start = Marks.window((r.start + r.end) / 2, span, r, deck.duration)
+        view = Span(start, start + span)
+    }
+
+    /** Keeps both edges in sight when they fit. */
+    fun follow() {
+        val r = selection ?: return
+        if (r.length > view.length || view.length > deck.duration) return fit()
+        val start = Marks.window((view.start + view.end) / 2, view.length, r, deck.duration)
+        view = Span(start, start + view.length)
+    }
+
+    /** Zooms the strip, keeping the moment [around] where it is. */
+    fun zoom(factor: Double, around: Double = deck.time) {
+        if (deck.duration <= 0 || screen == Screen.Reel) return
+        val old = if (close) view else Span(0.0, deck.duration)
+        val span = Marks.zoom(old.length / factor, deck.duration)
+        val start = (around - (around - old.start) * span / old.length).coerceIn(0.0, max(0.0, deck.duration - span))
+        view = Span(start, start + span)
+        zoomed = span < deck.duration
+    }
+
+    fun pan(seconds: Double) {
+        if (!close) return
+        val start = (view.start + seconds).coerceIn(0.0, max(0.0, deck.duration - view.length))
+        view = Span(start, start + view.length)
+    }
+
+    /** Moves a close-up along so that [t] is in it. */
+    fun lookAt(t: Double) {
+        if (!close || t in view) return
+        val start = (t - view.length / 2).coerceIn(0.0, max(0.0, deck.duration - view.length))
+        view = Span(start, start + view.length)
+    }
+
+    /** The parts of the open video that are in the highlights already. */
+    val taken by derivedStateOf {
+        val s = screen
+        val path = if (s is Screen.Watch) s.uri else editing?.path
+        if (path == null) emptyList() else shots.filter { it.path == path && it.id != editing?.id }.map { Span(it.start - offset, it.end - offset) }
+    }
+
+    /** Places worth stopping at: where clips begin and end, and loud moments. */
+    val landmarks by derivedStateOf {
+        if (screen == Screen.Reel) deck.parts.drop(1).map { it.start }
+        else (taken.flatMap { listOf(it.start, it.end) } + moments + listOfNotNull(selection?.start, selection?.end)).sorted()
+    }
+
+    // Playing
+
+    fun nudge(direction: Int) {
+        if (jump < 1 && deck.playing) deck.pause()      // small moves are for finding an exact moment
+        deck.skip(direction * jump)
+    }
+
+    fun changeRate(by: Int) { Marks.rates.getOrNull(Marks.rates.indexOf(rate) + by)?.let(::play) }
+
+    /** Changes how fast the video plays while watching. */
+    fun play(rate: Float) {
+        if (screen !is Screen.Watch) return
+        this.rate = rate
+        deck.go(rate)
+    }
+
+    fun jumpBy(seconds: Double) { jump = seconds; settings.edit { putFloat("jump", seconds.toFloat()) } }
+    fun take(seconds: Double) { quick = seconds; settings.edit { putFloat("quick", seconds.toFloat()) } }
+
+    // Loud moments
+
+    /** Selects the next or previous loud moment and plays it. The first time, the app listens to the whole video. */
+    fun moment(direction: Int) {
+        val v = watching ?: return
+        if (listening != null) return
+        if (levels != null) return visit(direction)
+        wanted = direction
+        listening = heard
+        if (heard == 0f || hearing?.isActive != true) hear(v)
+    }
+
+    /** Shorter videos are listened to without being asked, so their sound is drawn along the timeline. */
+    private fun hear(v: Video) {
+        hearing?.cancel()
+        hearing = viewModelScope.launch {
+            val uri = v.uri.toUri()
+            try {
+                val found = withContext(Dispatchers.IO) { Listen.known(app, uri, v.size) } ?: run {
+                    if (wanted == null) { if (v.duration > 900) return@launch; delay(1500) }
+                    Listen.levels(app, uri, v.size) { heard = it; if (wanted != null) listening = it } ?: FloatArray(0)
+                }
+                val peaks = withContext(Dispatchers.Default) { Loudness.peaks(found) }
+                levels = found
+                moments = peaks
+                wanted?.let(::visit)
+            } catch (e: CancellationException) { throw e } catch (_: Exception) {
+                if (wanted != null) say(text(R.string.no_moments))
+            }
+            listening = null
+            wanted = null
+        }
+    }
+
+    private fun visit(direction: Int) {
+        if (moments.isEmpty()) return say(text(R.string.no_moments))
+        val next = Marks.next(moments, direction, deck.time, selection, quick)
+            ?: return say(text(if (direction > 0) R.string.no_later_moments else R.string.no_earlier_moments))
+        val r = Marks.around(next, quick)
+        selection = null
+        select(r.start, r.end)
+        preview()
+    }
+
+    // Changing the reel
+
+    private fun change(new: List<Shot>) {
+        if (new == shots) return
+        history.changed(shots)
+        put(new)
+    }
+
+    private fun put(new: List<Shot>) {
+        val at = if (screen == Screen.Reel) deck.time else 0.0
+        shots = new
+        canUndo = history.canUndo
+        canRedo = history.canRedo
+        disk.launch { try { store.save(new) } catch (_: Exception) { withContext(Dispatchers.Main) { trouble = text(R.string.list_unsaved) } } }
+        find()
+        if (screen == Screen.Reel) if (new.isEmpty()) back() else show(Screen.Reel, at)
+    }
+
+    fun undo() { history.undo(shots)?.let(::restore) }
+    fun redo() { history.redo(shots)?.let(::restore) }
+
+    private fun restore(list: List<Shot>) {
+        hush()
+        put(list.map { s ->
+            if (s.copy?.covers(s) == true) s else s.copy(copy = made[s.id]?.lastOrNull { it.covers(s) } ?: s.copy)
+        })
+        if (screen !is Screen.Trim) return
+        val s = editing ?: return back()
+        if (deck.duration <= 0) return
+        selection = Marks.clamp(s.start - offset, s.end - offset, deck.duration)
+        deck.adjust(s.pace, s.loudness)
+        follow()
+    }
+
+    fun remove(id: String) {
+        val open = editing?.id == id
+        change(shots.filter { it.id != id })
+        if (open) back()
+        say(text(R.string.clip_removed), Action(R.string.undo) { undo() }, seconds = 4.0)
+    }
+
+    fun move(id: String, to: Int) {
+        val s = shots.firstOrNull { it.id == id } ?: return
+        val rest = shots - s
+        val i = to.coerceIn(0, rest.size)
+        change(rest.take(i) + s + rest.drop(i))
+    }
+
+    fun duplicate(id: String) {
+        val i = shots.indexOfFirst { it.id == id }
+        if (i < 0) return
+        val twin = shots[i].copy(id = newId())
+        twin.copy?.let { made.getOrPut(twin.id, ::ArrayList) += it }
+        change(shots.take(i + 1) + twin + shots.drop(i + 1))
+    }
+
+    fun pace(id: String, pace: Double) = adjust(id) { it.copy(speed = pace.takeIf { p -> p != 1.0 }) }
+    fun loudness(id: String, level: Double) = adjust(id) { it.copy(volume = level.takeIf { l -> l != 1.0 }) }
+
+    private fun adjust(id: String, edit: (Shot) -> Shot) {
+        change(shots.map { if (it.id == id) edit(it) else it })
+        editing?.takeIf { it.id == id }?.let { deck.adjust(it.pace, it.loudness) }
+    }
+
+    /** Cuts the open clip in two at the frame on screen, for example to take something out of the middle. */
+    fun split() {
+        val s = editing ?: return
+        val t = deck.moment + offset
+        if (t <= s.start + Marks.SHORTEST || t >= s.end - Marks.SHORTEST) return say(text(R.string.split_outside))
+        val second = s.copy(id = newId(), start = t)
+        second.copy?.let { made.getOrPut(second.id, ::ArrayList) += it }
+        change(shots.flatMap { if (it.id == s.id) listOf(it.copy(end = t), second) else listOf(it) })
+        selection = Marks.clamp(s.start - offset, t - offset, deck.duration)
+        say(text(R.string.split_done), Action(R.string.undo) { undo() }, seconds = 4.0)
+    }
+
+    /** Adds a video from start to end. */
+    fun addWhole(v: Video) {
+        val s = Shot(path = v.uri, title = v.title, start = 0.0, end = v.duration, sourceDuration = v.duration, sourceSize = v.size)
+        change(shots + s)
+        say(text(R.string.whole_added, v.title), Action(R.string.undo) { undo() }, seconds = 4.0)
+        added = s.id
+    }
+
+    // Keeping footage safe
+
+    /** Looks up where the footage of every clip is, and starts copying what isn't safe yet. */
+    private fun find() {
+        finding?.cancel()
+        val list = shots
+        val shelf = videos
+        finding = viewModelScope.launch {
+            val where = withContext(Dispatchers.IO) { locate(app, list, store.copies) }
+            found = where
+            gone = withContext(Dispatchers.IO) { shelf.filter { Media.size(app, it.uri.toUri()) == null }.map { it.uri }.toSet() }
+            for (s in list) if (where[s.id]?.safe == false && s.id !in securing && s.id !in hopeless) protect(s.id)
+        }
+    }
+
+    /** Copies the footage of a clip into the app, so the reel survives the original video being deleted. */
+    private fun protect(id: String) {
+        copying.remove(id)?.cancel()
+        securing += id
+        val job = viewModelScope.launch {
+            delay(400)      // an edge may still be moving
+            tidying?.join()
+            oneAtATime.withLock {
+                val s = shots.firstOrNull { it.id == id } ?: return@withLock
+                val copy = withContext(Dispatchers.IO) {
+                    (listOfNotNull(s.copy) + made[id].orEmpty()).lastOrNull { it.covers(s) && File(store.copies, it.file).isFile } ?: safeCopy(s)
+                } ?: return@withLock
+                val known = made.getOrPut(id, ::ArrayList)
+                if (copy !in known) known += copy
+                val list = shots.map { if (it.id == id) it.copy(copy = copy) else it }
+                if (list == shots) return@withLock
+                shots = list
+                disk.launch { runCatching { store.save(list) } }
+                found = found?.let { f -> f[id]?.let { f + (id to it.copy(safe = true)) } ?: f }
+            }
+        }
+        copying[id] = job
+        job.invokeOnCompletion { e ->
+            if (copying[id] !== job) return@invokeOnCompletion
+            copying.remove(id)
+            securing -= id
+            if (e != null && e !is CancellationException) {
+                hopeless += id
+                say(text(R.string.not_safe, shots.firstOrNull { it.id == id }?.title ?: ""), seconds = 6.0)
+            }
+        }
+    }
+
+    private suspend fun safeCopy(s: Shot): SafeCopy? {
+        val uri = s.path.toUri()
+        if (Media.size(app, uri) != s.sourceSize) return null       // nothing left to copy
+        val job = currentCoroutineContext()
+        val from = max(0.0, s.start - ROOM)
+        val to = min(s.sourceDuration, s.end + ROOM)
+        store.copies.mkdirs()
+        val side = File(store.copies, ".tmp-${s.id}")
+        try {
+            val needed = s.sourceSize * (to - from) / max(1.0, s.sourceDuration)
+            if (store.copies.usableSpace < needed * 2 + 500_000_000) throw Trouble(text(R.string.no_room))
+            val c = try {
+                Splice(app) { job.ensureActive() }.use { it.copy(Piece(uri, from, to, s.title), side) }
+            } catch (e: Exception) {
+                job.ensureActive()
+                // Some kinds of footage can't be cut without re-encoding. Then a small file is kept whole.
+                if (s.sourceSize > WHOLE) throw e
+                app.contentResolver.openInputStream(uri)!!.use { i -> side.outputStream().use(i::copyTo) }
+                Splice.Copy(0.0, s.sourceDuration)
+            }
+            val name = "${s.id}-${(c.offset * 100).roundToInt()}-${((c.offset + c.duration) * 100).roundToInt()}.mp4"
+            if (!side.renameTo(File(store.copies, name))) throw Trouble(text(R.string.no_save))
+            return SafeCopy(name, c.offset, c.duration)
+        } finally { side.delete() }
+    }
+
+    // Exporting
+
+    fun openExport() {
+        if (shots.isEmpty() || exporting) return
+        if (screen != Screen.Library) deck.pause()
+        exporting = true
+        options = null
+        if (Exports.stage != Exports.Stage.None) return
+        val list = shots
+        viewModelScope.launch {
+            try { options = Exporter(app, store.copies).options(list) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { exporting = false; trouble = (e as? Trouble)?.message ?: text(R.string.export_failed) }
+        }
+    }
+
+    fun export(choice: Choice) {
+        if (screen != Screen.Library) deck.rest()       // the video chip has better things to do
+        Exports.start(app, store.copies, shots, choice)
+    }
+
+    fun closeExport() {
+        exporting = false
+        Exports.clear()
+        if (screen != Screen.Library) deck.wake()
+    }
+
+    private companion object {
+        const val ROOM = 5.0                // seconds kept on both sides, to trim later
+        const val WHOLE = 300_000_000L
+    }
+}

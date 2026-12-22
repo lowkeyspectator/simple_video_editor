@@ -1,0 +1,42 @@
+<resources>
+    <string name="app_name">Highlights</string>
+    <string name="file_name">Highlights %1$s</string>
+
+    <!-- Problems -->
+    <string name="no_video">This device can\'t play that video.</string>
+    <string name="no_play">That video can\'t be played. It may have been moved or deleted, or this device can\'t play it.</string>
+    <string name="missing_footage">Can\'t find the footage for: %1$s</string>
+    <string name="no_space">There isn\'t enough free space for the finished video. Free some up, or choose a smaller size.</string>
+    <string name="no_room">There isn\'t enough free space for a copy.</string>
+    <string name="no_save">The video couldn\'t be saved on this device.</string>
+    <string name="export_failed">The export didn\'t finish.</string>
+    <string name="check_failed">The finished video didn\'t pass its check, so nothing was saved. Please try again.</string>
+    <string name="list_unreadable">Your saved highlights list couldn\'t be read. It was kept as %1$s and a new list was started.</string>
+    <string name="list_unsaved">Your highlights list couldn\'t be saved. Check that there is some free space.</string>
+    <string name="not_added">Couldn\'t add:\n%1$s</string>
+    <string name="not_safe">Couldn\'t keep a safe copy of “%1$s”. Don\'t delete the original video.</string>
+
+    <!-- Short messages -->
+    <string name="clip_added">Clip %1$d added</string>
+    <string name="whole_added">Added “%1$s”</string>
+    <string name="clip_removed">Clip removed</string>
+    <string name="video_removed">Video removed from this list</string>
+    <string name="split_done">Split in two</string>
+    <string name="split_outside">Move the playhead inside the clip first</string>
+    <string name="no_moments">No loud moments stand out in this video</string>
+    <string name="no_later_moments">No more loud moments after this</string>
+    <string name="no_earlier_moments">No loud moments before this</string>
+
+    <!-- Buttons -->
+    <string name="undo">Undo</string>
+    <string name="trim">Trim</string>
+    <string name="cancel">Cancel</string>
+    <string name="share">Share</string>
+
+    <!-- Exporting -->
+    <string name="exporting">Exporting highlights</string>
+    <string name="percent">%1$d%%</string>
+    <string name="ready">Your highlights are ready</string>
+    <string name="channel_progress">Export progress</string>
+    <string name="channel_done">Finished exports</string>
+</resources>

@@ -1,0 +1,10 @@
+<!-- A new phone gets the reel together with its footage. A cloud backup is far too small for videos, and useless without them. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="sharedpref" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="sharedpref" path="." />
+        <include domain="file" path="Highlights" />
+    </device-transfer>
+</data-extraction-rules>

@@ -1,0 +1,131 @@
+package local.simplevideoeditor
+
+import android.content.ContentValues
+import android.content.Context
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Environment
+import android.os.StatFs
+import android.provider.MediaStore
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import java.io.File
+import java.io.FileOutputStream
+import java.time.LocalDate
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+
+/** What the export sheet needs to know about the reel. */
+class Options(
+    val plan: Plan,
+    /** Null when a clip's own speed or volume rules out an untouched copy. */
+    val check: Splice.Check?,
+    /** Titles of the clips with their own speed or volume. */
+    val adjusted: List<String>,
+    val clips: Int,
+) {
+    val original get() = check != null && check.problem == null
+    /** How much sooner than chosen a clip begins when nothing may be re-encoded. */
+    val early get() = check?.early?.maxOrNull() ?: 0.0
+    /** Untouched is best, unless clips would then begin noticeably early. */
+    val first get() = Choice(lines = if (original && early <= 0.5) 0 else plan.closest)
+
+    fun bytes(c: Choice) = if (c.original) check?.bytes ?: 0 else plan.bytes(plan.recipe(c))
+}
+
+class Finished(val uri: Uri, val name: String, val bytes: Long, val seconds: Double)
+
+/** Makes the finished video: joined untouched or re-encoded, and checked before it appears in the gallery. */
+@OptIn(UnstableApi::class)
+class Exporter(private val context: Context, private val copies: File) {
+    private class Ready(val shot: Shot, val piece: Piece, val facts: Facts)
+
+    private fun ready(shots: List<Shot>): List<Ready> {
+        val found = locate(context, shots, copies)
+        val missing = shots.filter { it.id !in found }.map { it.title }.distinct()
+        if (missing.isNotEmpty()) throw Trouble(context.getString(R.string.missing_footage, missing.joinToString(", ")))
+        val facts = HashMap<Uri, Facts>()
+        return shots.map { s ->
+            val f = found.getValue(s.id)
+            Ready(s, Piece(f.uri, max(0.0, s.start - f.offset), s.end - f.offset, s.title), facts.getOrPut(f.uri) { Media.facts(context, f.uri) })
+        }
+    }
+
+    suspend fun options(shots: List<Shot>): Options = withContext(Dispatchers.IO) {
+        val clips = ready(shots)
+        val adjusted = shots.filter { it.adjusted }.map { it.title }
+        val job = currentCoroutineContext()
+        Options(
+            plan = Plan(clips.map { Cut(it.facts, it.shot.duration, it.shot.pace) }, Render::canEncode),
+            check = if (adjusted.isEmpty()) Splice(context) { job.ensureActive() }.use { it.check(clips.map(Ready::piece)) } else null,
+            adjusted = adjusted, clips = shots.size,
+        )
+    }
+
+    suspend fun export(shots: List<Shot>, choice: Choice, progress: (Float) -> Unit): Finished = withContext(Dispatchers.IO) {
+        val clips = ready(shots)
+        val job = currentCoroutineContext()
+        val plan = Plan(clips.map { Cut(it.facts, it.shot.duration, it.shot.pace) }, Render::canEncode)
+        val recipe = if (choice.original) null else plan.recipe(choice)
+        val need = recipe?.let(plan::bytes) ?: clips.sumOf { (it.facts.bitrate / 8 * it.shot.length).toLong() }
+        if (StatFs(Environment.getExternalStorageDirectory().path).availableBytes < need * 1.1 + 50_000_000) throw Trouble(context.getString(R.string.no_space))
+
+        val resolver = context.contentResolver
+        val uri = resolver.insert(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, "${context.getString(R.string.file_name, LocalDate.now().toString())}.mp4")
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/${context.getString(R.string.app_name)}")
+            // Nobody else sees it until it is finished and checked.
+            put(MediaStore.Video.Media.IS_PENDING, 1)
+        }) ?: throw Trouble(context.getString(R.string.no_save))
+        try {
+            val file = resolver.openFileDescriptor(uri, "rw") ?: throw Trouble(context.getString(R.string.no_save))
+            val seconds: Double
+            val joins: List<Double>
+            file.use {
+                val out = FileOutputStream(it.fileDescriptor)
+                if (recipe == null) {
+                    val made = Splice(context) { job.ensureActive() }.use { s -> s.join(clips.map(Ready::piece), out) { p -> progress(p.toFloat() * 0.97f) } }
+                    seconds = made.first
+                    joins = made.second
+                } else {
+                    Render.export(context, clips.map { c ->
+                        val sound = if (c.facts.hasSound) Source(context, c.piece.uri).use { s -> s.sound } else null
+                        Render.Clip(c.piece, c.shot.pace, c.shot.loudness, sound, c.facts.fps)
+                    }, recipe, out) { p -> progress(p * 0.97f) }
+                    seconds = plan.seconds
+                    joins = clips.runningFold(0.0) { t, c -> t + c.shot.duration }.dropLast(1)
+                }
+            }
+            job.ensureActive()
+            if (!sound(uri, seconds, joins, clips.any { it.facts.hasSound && it.shot.loudness > 0 })) throw Trouble(context.getString(R.string.check_failed))
+            progress(1f)
+            resolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+            Finished(uri, Media.name(context, uri), Media.size(context, uri) ?: 0, seconds)
+        } catch (e: Throwable) {
+            withContext(NonCancellable) { runCatching { resolver.delete(uri, null, null) } }
+            throw if (e is CancellationException || e is Trouble) e else Trouble(context.getString(R.string.export_failed), e)
+        }
+    }
+
+    /** Whether the finished video can be trusted: the right length, with sound, and playable at the last joins and the end. */
+    private fun sound(uri: Uri, seconds: Double, joins: List<Double>, heard: Boolean): Boolean = try {
+        Source(context, uri).use { s ->
+            abs(s.duration - seconds) < max(0.25, seconds * 0.002) && (s.sound != null || !heard)
+        } && MediaMetadataRetriever().let { r ->
+            try {
+                r.setDataSource(context, uri)
+                (joins.takeLast(3) + max(0.0, seconds - 0.1)).all { t ->
+                    r.getScaledFrameAtTime(min(t + 0.05, seconds).micros, MediaMetadataRetriever.OPTION_CLOSEST, 160, 160) != null
+                }
+            } finally { r.release() }
+        }
+    } catch (_: Exception) { false }
+}
