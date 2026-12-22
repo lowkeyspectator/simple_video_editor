@@ -34,10 +34,10 @@ Your videos stay on your Mac. The app doesn't connect to the internet or collect
 ## Known problems
 
 - **"Original" works in a new way, and hasn't been tried with recordings straight from cameras and phones.** It was tested with footage from Apple's encoders and with 36 videos that come with macOS. If a video looks wrong, choose 1080p and tell us which camera it came from.
-- **Playback was only checked on test systems:** Windows 11 on a virtual machine, and emulators with Android 10 and 17. It hasn't been tried on real Windows PCs or Android phones, and 10-bit videos not on Android at all.
+- **Playback was only checked on a Mac and on test systems:** a virtual machine with Windows 11, and emulators with Android 10 and 17. It hasn't been tried on a real Windows PC, Android phone, iPhone or iPad, and 10-bit videos not on Android at all.
 - **Some Windows PCs can't play HEVC.** For those, choose 1080p and turn on **Play on older devices**.
 - **"Original" can't hold music, fades, or clips with their own speed or volume.** Choose 1080p or another quality for those.
 - **"Original" can't copy a few unusual videos**, such as HEVC with a see-through background. The app tells you, and 1080p works for them. The background turns black, and its edges can look rough.
 - **HDR footage loses its HDR colours** in every quality except "Original", so it can look different.
 
-More details are in the [review](https://github.com/lowkeyspectator/simple_video_editor/blob/native-apps/docs/REVIEW.md). Please report anything else under [Issues](https://github.com/lowkeyspectator/simple_video_editor/issues).
+More details are in the [review](https://github.com/lowkeyspectator/simple_video_editor/blob/mac-v2.1/docs/REVIEW.md). Please report anything else under [Issues](https://github.com/lowkeyspectator/simple_video_editor/issues).
