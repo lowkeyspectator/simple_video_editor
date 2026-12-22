@@ -13,7 +13,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
@@ -21,6 +23,7 @@ import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -71,6 +74,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -162,9 +167,8 @@ fun length(seconds: Double) = if (seconds < 59.95) stringResource(R.string.secon
 
 // Menus
 
-class MenuScope(val close: () -> Unit) {
-    var page by mutableStateOf<String?>(null)
-
+/** What a menu can show. Each of its pages is one of these: the first, or the choices behind the line called [page]. */
+class MenuScope(private val page: String?, private val turn: (String?) -> Unit, val close: () -> Unit) {
     @Composable
     fun Item(icon: ImageVector?, text: String, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) {
         if (page != null) return
@@ -178,7 +182,7 @@ class MenuScope(val close: () -> Unit) {
     @Composable
     fun <T> Choice(icon: ImageVector?, title: String, options: List<T>, now: T, label: @Composable (T) -> String, pick: (T) -> Unit) {
         if (page != null && page != title) return
-        if (page == null) DropdownMenuItem({ Text(title, style = MaterialTheme.typography.bodyLarge) }, { page = title },
+        if (page == null) DropdownMenuItem({ Text(title, style = MaterialTheme.typography.bodyLarge) }, { turn(title) },
             leadingIcon = icon?.let { { Icon(it, null) } },
             trailingIcon = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -187,7 +191,7 @@ class MenuScope(val close: () -> Unit) {
                 }
             })
         else {
-            DropdownMenuItem({ Text(title, style = MaterialTheme.typography.titleSmall) }, { page = null }, leadingIcon = { Icon(Icons.Left, stringResource(R.string.back)) })
+            DropdownMenuItem({ Text(title, style = MaterialTheme.typography.titleSmall) }, { turn(null) }, leadingIcon = { Icon(Icons.Left, stringResource(R.string.back)) })
             HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
             Options(options, now, label, pick)
         }
@@ -203,10 +207,17 @@ class MenuScope(val close: () -> Unit) {
 
 @Composable
 fun Menu(open: Boolean, onClose: () -> Unit, modifier: Modifier = Modifier, content: @Composable MenuScope.() -> Unit) {
-    val scope = remember(open) { MenuScope(onClose) }
-    // Its size must not be animated: Android 10 then never draws the menu.
-    DropdownMenu(open, onClose, modifier.widthIn(min = 200.dp), shape = MaterialTheme.shapes.large,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) { scope.content() }
+    DropdownMenu(open, onClose, modifier.widthIn(min = 200.dp), shape = MaterialTheme.shapes.large, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        var page by remember { mutableStateOf<String?>(null) }
+        // No page is narrower than those before it, or the menu would twitch when one of them is gone.
+        var wide by remember { mutableStateOf(0.dp) }
+        val density = LocalDensity.current
+        // This has to turn them. With animateContentSize, Android 10 never draws the menu.
+        AnimatedContent(page, Modifier.widthIn(min = wide).onSizeChanged { wide = max(wide, with(density) { it.width.toDp() }) }, {
+            val way = if (targetState == null) -1 else 1
+            (fadeIn() + slideInHorizontally { way * it / 3 }) togetherWith (fadeOut() + slideOutHorizontally { -way * it / 3 }) using SizeTransform(clip = false)
+        }, label = "page") { p -> Column { MenuScope(p, { page = it }, onClose).content() } }
+    }
 }
 
 /** A button that opens a menu. */
