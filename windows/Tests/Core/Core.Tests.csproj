@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <!-- Run with: dotnet run --project windows/Tests/Core -c Release
-         The tests on real files need ffmpeg and a folder made by Tests/videos/make.sh, named in VIDEOS. -->
+    <!-- An ordinary program: run it with "dotnet run" from this folder. The tests on real files need ffmpeg, and VIDEOS
+         must name a folder made by Tests/videos/make.sh. -->
     <TargetFramework>net10.0</TargetFramework>
     <OutputType>Exe</OutputType>
     <AssemblyName>SimpleVideoEditor.Core.Tests</AssemblyName>
