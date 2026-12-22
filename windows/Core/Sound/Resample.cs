@@ -15,11 +15,12 @@ public sealed class Resample
     private double at;                      // where the next finished frame lies in it
 
     /// <param name="to">The rate it is turned into.</param>
-    public Resample(int rate, int channels, int to = Rate)
+    /// <param name="full">The front of surround sound keeps its level, so the sum can get beyond 1.</param>
+    public Resample(int rate, int channels, int to = Rate, bool full = false)
     {
         this.channels = channels;
         step = rate / (double)to;
-        mix = Mix(channels);
+        mix = Mix(channels, full);
         if (rate == to) return;
         // A low-pass just under the lower of the two rates, stored at 512 positions between samples.
         var cut = Math.Min(1, 1 / step) * 0.94;
@@ -43,8 +44,8 @@ public sealed class Resample
         at = filled;
     }
 
-    /// <summary>How much of each channel goes to either side. Surround is folded down without clipping.</summary>
-    private static (float, float)[] Mix(int channels)
+    /// <summary>How much of each channel goes to either side. Unless it should stay at full level, surround is folded down without clipping.</summary>
+    private static (float, float)[] Mix(int channels, bool full)
     {
         const float c = 0.7071f;
         (float Left, float Right)[] mix = channels switch
@@ -58,7 +59,7 @@ public sealed class Resample
             _ => [(1, 0), (0, 1), (c, c), (0, 0), .. Enumerable.Range(4, channels - 4).Select(i => i % 2 == 0 ? (c, 0f) : (0f, c))],
         };
         var most = Math.Max(mix.Sum(m => m.Left), mix.Sum(m => m.Right));
-        return most <= 1 ? mix : [.. mix.Select(m => (m.Left / most, m.Right / most))];
+        return most <= 1 || full ? mix : [.. mix.Select(m => (m.Left / most, m.Right / most))];
     }
 
     /// <summary>Takes interleaved sound at the source's rate.</summary>

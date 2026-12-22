@@ -66,6 +66,8 @@ public sealed class Engine : IMedia, IDisposable
         return Levels.Read(sound, first, blocks, cancel);
     }, cancel);
 
+    public Task<double?> SongAsync(string file, CancellationToken cancel = default) => Task.Run(() => Songs.Length(file), cancel).WaitAsync(cancel);
+
     public Task<string> ExportAsync(Reel reel, ExportSettings settings, string destination, IProgress<double>? progress = null, CancellationToken cancel = default) => Task.Factory.StartNew(() =>
     {
         var files = reel.Pieces.Select(p => p.Source).DistinctBy(s => s.File).ToDictionary(s => s.File);
