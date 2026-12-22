@@ -34,6 +34,7 @@ Your videos stay on your Mac. The app doesn't connect to the internet or collect
 ## Known problems
 
 - **"Original" works in a new way, and hasn't been tried with recordings straight from cameras and phones.** It was tested with footage from Apple's encoders and with 36 videos that come with macOS. If a video looks wrong, choose 1080p and tell us which camera it came from.
+- **In some HEVC videos exported as "Original", jumping to a few of the pictures can fail in Apple's players.** Playing the video straight through isn't affected. If it bothers you, export in 1080p. We found this on December 22, 2026, and the next version will fix it.
 - **Playback was only checked on a Mac and on test systems:** a virtual machine with Windows 11, and emulators with Android 10 and 17. It hasn't been tried on a real Windows PC, Android phone, iPhone or iPad, and 10-bit videos not on Android at all.
 - **Some Windows PCs can't play HEVC.** For those, choose 1080p and turn on **Play on older devices**.
 - **"Original" can't hold music, fades, or clips with their own speed or volume.** Choose 1080p or another quality for those.
