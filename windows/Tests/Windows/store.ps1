@@ -3,6 +3,7 @@
 param($From)
 $ErrorActionPreference = 'Stop'
 . $PSScriptRoot\desk.ps1
+[Desk]::Limit(330)
 # These commands only work in Windows PowerShell.
 Import-Module Appx -UseWindowsPowerShell -WarningAction Ignore
 $failed = 0
@@ -102,9 +103,9 @@ Check 'closed, it opens and shows that video' (Wait-For { (App).MainWindowTitle 
 "`nKeeping a clip of it and exporting that"
 Add-Type -AssemblyName System.Windows.Forms
 Start-Sleep 3
-# A click on the video stops it there. After that everything goes by the app's own shortcuts.
+# A click on the video stops it there, and the keys that follow go to the window that was clicked.
 $window = [Desk]::Windows() | Where-Object Program -EQ simple_video_editor | Select-Object -First 1
-[Desk]::Click($window.Handle, $window.X + $window.Width / 2, $window.Y + $window.Height / 3)
+if (![Desk]::Click($window, $window.X + $window.Width / 2, $window.Y + $window.Height / 3)) { throw "Can't click on $window" }
 Start-Sleep 1
 [Windows.Forms.SendKeys]::SendWait('g')
 $list = "$videos\simple_video_editor\highlights.json"
