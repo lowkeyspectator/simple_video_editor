@@ -80,7 +80,7 @@ The app is our own work. It is written in Swift and SwiftUI, uses only Apple's f
 
 ### The next update, version 2.1.4
 
-For build 11, commit 42c3b5f, once Apple has approved 2.1.3. "What's New in This Version" takes 4,000 characters:
+For build 12, commit 115ffea, once Apple has approved 2.1.3. "What's New in This Version" takes 4,000 characters:
 
 ```text
 More room when you hold your iPhone sideways: the clip list shows several clips at once, and the big picture reaches the edges.
@@ -90,6 +90,11 @@ After you remove all your clips, the app soon frees the space their footage took
 ```
 
 This version deletes the last copies when it is opened twice in a row with an empty list. The privacy policy says that they stay for as long as the list is empty. That sentence has to change when the update comes out.
+
+"Original" makes a few pictures again at each cut, so the app says "Best quality" from this version on, and the store page should say the same:
+
+- **Keywords:** `editor,clips,trim,cut,join,merge,reel,moments,sports,slow motion,music,fade,montage,combine,film`. "lossless" is gone.
+- **Promotional text:** Turn long videos into one highlights film. Tap when something good happens, trim it to the frame and export it in the best quality. No account, no ads.
 
 ## Google Play
 

@@ -24,7 +24,7 @@ The app is signed, and Apple has checked it for malware (notarized).
 
 - **Keeps a moment in one click.** Watch until just after it, then click **Add last 8 seconds**. Trim, split and reorder clips afterwards.
 - **Finds loud moments**, such as cheers, and lets you jump between them.
-- **Exports without quality loss.** "Original" copies the recorded picture and sound. Only the pictures right after a cut are encoded again. You can also choose 1080p, 720p or 480p, or 4K for 4K footage.
+- **Exports in the best quality.** "Original" copies the recorded picture and sound. Only the pictures right after a cut are encoded again. You can also choose 1080p, 720p or 480p, or 4K for 4K footage.
 - **Fits any shape:** wide, upright, square or 4:5, as HEVC or as H.264 for older devices.
 - **Changes the speed and volume of each clip.**
 - **Keeps its own copy of the footage each clip uses**, so you can delete the original videos.

@@ -37,7 +37,7 @@ If you have an older version, install this one over it. Your clips stay. If Andr
 - **Keeps a moment in one tap.** Watch until just after it, then tap **Add last 8 seconds**. Trim, split and reorder clips afterwards.
 - **Finds loud moments**, such as cheers, and lets you jump between them.
 - **Puts music under the whole video**, and lets one clip fade into the next.
-- **Exports in full quality.** "Original" copies your footage as it was recorded, except for the few pictures next to each cut. Your clips can come from different videos, but need the same picture size, rotation, format and kind of sound, unchanged speed and volume, and no music or fades. You can also choose 1080p, 720p or 480p, or up to 4K for sharper footage.
+- **Exports in the best quality.** "Original" copies your footage as it was recorded, except for the few pictures next to each cut. Your clips can come from different videos, but need the same picture size, rotation, format and kind of sound, unchanged speed and volume, and no music or fades. You can also choose 1080p, 720p or 480p, or up to 4K for sharper footage.
 - **Fits any shape:** wide, upright, square or 4:5, as HEVC or as H.264 for older devices.
 - **Changes the speed and volume of each clip.**
 - **Keeps its own copy of the footage each clip uses**, so you can delete the original videos. The app tells you when a copy isn't finished or didn't work.

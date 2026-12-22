@@ -20,7 +20,7 @@ Pick the best moments out of long videos and join them into one highlights video
 
 - **Keeps a moment in one click.** Watch until just after it, then click **Add last 8 seconds**. Trim, split and reorder clips afterwards.
 - **Finds loud moments**, such as cheers, and lets you jump between them.
-- **Exports without quality loss.** "Original" copies your footage and only encodes the few pictures around a cut again. You can also choose 1080p, 720p or 480p, or 1440p and 4K for footage that is that sharp.
+- **Exports in the best quality.** "Original" copies your footage and only encodes the few pictures around a cut again. You can also choose 1080p, 720p or 480p, or 1440p and 4K for footage that is that sharp.
 - **Fits any shape:** wide, upright, square or 4:5, as H.264, or as the smaller HEVC if your PC can make it.
 - **Changes the speed and volume of each clip.**
 - **Keeps its own copy of the footage each clip uses**, so you can delete the original videos.
