@@ -38,13 +38,15 @@ internal sealed unsafe class PictureReader : IDisposable
     private bool Far(double from, double to) => to > from + Near && (video.Movie is null || video.Frames.Key((from + to) / 2, (to - from) / 2) is not null);
 
     private readonly MediaInfo video;
-    private readonly Com<IMFSourceReader> reader;
+    private readonly Com<IMFDXGIDeviceManager>? chip;       // decodes them, unless it is null
+    private Com<IMFSourceReader> reader;
     private readonly double slack;
     /// <summary>Clockwise, in degrees, to make its pictures upright.</summary>
     public int Turn { get; }
     private Format format;
     private Decoded? now, next;
     private double since;               // the current picture is the right one from here on
+    private double? latest;             // when the one that Windows gave last appears
     private bool ended;
     private readonly (int Count, double From, double Until) hidden;
 
@@ -60,7 +62,7 @@ internal sealed unsafe class PictureReader : IDisposable
         this.video = video;
         // Times are rounded here and there. That must never show the picture before the one that was meant.
         slack = Math.Min(0.25 / video.Frames.Rate, 0.002);
-        var chip = plain ? null : gpu.Manager;
+        chip = plain ? null : gpu.Manager;
         reader = Start(chip);
         format = Look();
         using var stored = Mf.Native(reader, Mf.Video);
@@ -199,6 +201,13 @@ internal sealed unsafe class PictureReader : IDisposable
     /// <summary>Decodes the picture after the current one, for Follow. False at the end.</summary>
     public bool Ahead() => (next ??= Read()) is not null;
 
+    /// <summary>
+    /// Windows decodes ahead. When that has just brought it to the end of the file and it has to go somewhere else, it
+    /// sometimes waits forever for the last pictures, although it has thrown them away itself. That happened with 19 to 28
+    /// of them left, so 100 leaves some room. Once the end was reached, it never happened.
+    /// </summary>
+    private bool Risky => !ended && latest is { } time && video.Frames.Count - video.Frames.Index(time) <= 100;
+
     private void Jump(double time, CancellationToken cancel)
     {
         foreach (var back in new[] { 0, 1, 5, 25, double.PositiveInfinity })
@@ -207,6 +216,13 @@ internal sealed unsafe class PictureReader : IDisposable
             now?.Dispose();
             next?.Dispose();
             now = null;
+            if (Risky)
+            {
+                var old = reader;
+                reader = Start(chip);
+                old.Dispose();
+                format = Look();
+            }
             ended = false;
             var target = Math.Max(0, time - back);
             Mf.Seek(reader, Mf.Ticks(target + video.Lead + slack / 2));
@@ -230,6 +246,7 @@ internal sealed unsafe class PictureReader : IDisposable
         var time = ticks / 1e7 - video.Lead;
         // Pictures come in the order they are shown. Now and then Windows forgets to say when that is.
         if (now is not null && time <= now.Time) time = now.Time + 1 / video.Frames.Rate;
+        latest = time;
         return new(sample, time, format);
     }
 
