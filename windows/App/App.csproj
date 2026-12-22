@@ -28,7 +28,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
     <ProjectReference Include="../Core/Core.csproj" />
-    <ProjectReference Include="../Media/Media.csproj" />
+    <ProjectReference Include="../Media/Media.csproj" Condition="'$(Standin)' != 'true'" />
+    <ProjectReference Include="Tour/Standin/Standin.csproj" Condition="'$(Standin)' == 'true'" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="Assets/icon.ico" CopyToOutputDirectory="PreserveNewest" />
