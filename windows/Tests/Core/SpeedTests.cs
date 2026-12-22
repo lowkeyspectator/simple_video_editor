@@ -12,8 +12,10 @@ public class Alone;
 /// many times worse, because these machines are slow and never the same.
 /// </summary>
 [Collection("alone")]
-public class SpeedTests(ITestOutputHelper log)
+public class SpeedTests
 {
+    // The runner only prints what a test writes to its own log when that test fails.
+    private static readonly TextWriter log = Console.Out;
     private static readonly string folder = Directory.CreateTempSubdirectory("simple_video_editor-long-").FullName;
 
     /// <summary>A real recording over and over, without encoding it again.</summary>
