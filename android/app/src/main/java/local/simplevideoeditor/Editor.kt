@@ -744,8 +744,16 @@ class Editor(
             loading.join()
             oneAtATime.withLock {
                 val s = shots.firstOrNull { it.id == id } ?: return@withLock
-                val copy = withContext(Dispatchers.IO) {
-                    (listOfNotNull(s.copy) + made[id].orEmpty()).lastOrNull { it.covers(s) && File(store.copies, it.file).isFile } ?: safeCopy(s)
+                val copy = try {
+                    withContext(Dispatchers.IO) {
+                        (listOfNotNull(s.copy) + made[id].orEmpty()).lastOrNull { it.covers(s) && File(store.copies, it.file).isFile } ?: safeCopy(s)
+                    }
+                } catch (_: Exception) {
+                    ensureActive()
+                    // The clip still works for as long as the original is there.
+                    hopeless += id
+                    say(text(R.string.not_safe, s.title), seconds = 6.0)
+                    null
                 } ?: return@withLock
                 val known = made.getOrPut(id, ::ArrayList)
                 if (copy !in known) known += copy
@@ -757,14 +765,10 @@ class Editor(
             }
         }
         copying[id] = job
-        job.invokeOnCompletion { e ->
+        job.invokeOnCompletion {
             if (copying[id] !== job) return@invokeOnCompletion
             copying.remove(id)
             securing -= id
-            if (e != null && e !is CancellationException) {
-                hopeless += id
-                say(text(R.string.not_safe, shots.firstOrNull { it.id == id }?.title ?: ""), seconds = 6.0)
-            }
         }
     }
 

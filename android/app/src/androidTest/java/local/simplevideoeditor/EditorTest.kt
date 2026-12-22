@@ -306,6 +306,27 @@ class EditorTest {
         }
     }
 
+    @Test fun goesOnWithoutASafeCopy() {
+        // A file is where the folder for the copies should be, so none can be written. A full phone does the same.
+        home.mkdirs()
+        File(home, "Shots").writeText("")
+        run { e, _ ->
+            e.open("open.mp4")
+            e.select(6.0, 8.0)
+            e.addSelection()
+            val warning = Look.app.getString(R.string.not_safe, e.shots.single().title)
+            until("tells") { e.message?.text == warning && e.securing.isEmpty() }
+            e.playReel(0.5)
+            until("plays from the video itself") { e.deck.playing && e.deck.time > 0.8 }
+            assertNull(e.trouble)
+        }
+        // Nor does it keep the app from opening the next time.
+        run { e, _ ->
+            until("tells again") { e.message != null && e.securing.isEmpty() }
+            assertEquals(1, e.shots.size)
+        }
+    }
+
     @Test fun saysWhatWentWrong() {
         run { e, _ ->
             val text = File(Look.app.cacheDir, "notes.mp4").apply { writeText("Not a video") }
