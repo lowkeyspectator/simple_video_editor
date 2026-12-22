@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using Windows.Win32;
+using Windows.Win32.Graphics.Direct3D11;
+using Windows.Win32.Graphics.Dxgi.Common;
 using Windows.Win32.Media.MediaFoundation;
 
 namespace SimpleVideoEditor.Media.Tests;
@@ -12,6 +14,7 @@ internal static class JudgeTests
 {
     public static async Task All()
     {
+        await Check.Run("Chip: finds pictures in the middle of its decoder's textures", Sliced);
         await Check.Run("Chip: finds nothing wrong with any of the test videos", Innocent);
         await Check.Run("Chip: a damaged beginning proves nothing", Damaged);
         foreach (var mistake in Mistake.Decoding) await Check.Run($"Chip: {mistake.Name} are noticed", () => Noticed(mistake));
@@ -22,6 +25,87 @@ internal static class JudgeTests
             await Check.Run($"Chip: {mistake.Name} don't get into an export", () => Exported(mistake));
         }
         await Check.Run("Chip: when it gives up, the processor goes on", GivesUp);
+    }
+
+    /// <summary>
+    /// The decoder of a real chip puts each picture into one slice of a large texture, with padding around it. Here all the
+    /// rest is full of rubbish, and none of that may ever be seen.
+    /// </summary>
+    private static unsafe void Sliced()
+    {
+        Chips.Need();
+        foreach (var name in new[] { "x264.mp4", "cheers.mp4", "tall.mp4", "rotated.mp4", "big.mp4", "hdr.mp4" })
+        {
+            MediaInfo video;
+            try { video = Films.Open(Films.At(name)); }
+            catch (EditorException) { continue; }       // no decoder for it here
+            using var gpu = Chips.Packing();
+            using var painter = new Painter(gpu);
+            using PictureReader packed = new(video, gpu), usual = new(video, gpu, plain: true);
+            Decoded picture = packed.At(video.Duration / 2)!, right = usual.At(video.Duration / 2)!;
+            using (var texture = Mf.Texture(picture.Sample, out var slice))
+            {
+                texture!.Ptr->GetDesc(out var d);
+                Check.That(slice > 0 && d.ArraySize > slice && d.Width > picture.Format.Width && d.Height > picture.Format.Height, $"{name} isn't in the middle of a texture, so this proves nothing");
+            }
+            // An export that has nothing to change copies them on the chip, into a texture of the encoder's.
+            var (shown, deep) = (picture.Format.Shown, picture.Format.Deep);
+            var target = Chips.Slice(gpu, shown.Width, shown.Height, deep ? DXGI_FORMAT.DXGI_FORMAT_P010 : DXGI_FORMAT.DXGI_FORMAT_NV12, 2);
+            using var copy = new Decoded(target, picture.Time, new(shown.Width, shown.Height, new(0, 0, shown.Width, shown.Height), deep, picture.Format.Colours));
+            Check.That(Remaker.Copy(picture, target, gpu), $"{name} isn't copied on the chip");
+
+            var off = new List<string>();
+            foreach (var size in new[] { 0.5, 1, 1.5 })
+            {
+                byte[] wanted = Paint(right, size);
+                int found = Apart(wanted, Paint(picture, size)), again = Apart(wanted, Paint(copy, size));
+                off.Add($"{found} and {again}");
+                Check.That(Math.Max(found, again) <= 4, $"{name} at {size} times its size is up to {found} of 255 off, and its copy {again}");
+            }
+            Check.Note($"{name}: at half, full and one and a half times its size, at most {string.Join(", ", off)} of 255 off");
+
+            byte[] Paint(Decoded what, double size)
+            {
+                int width = (int)(video.Width * size) & ~1, height = (int)(video.Height * size) & ~1;
+                using var canvas = new Canvas(gpu, width, height, whole: true);
+                var pixels = new byte[width * height * 4];
+                painter.Paint(what, packed.Turn, (0, 0, width, height), canvas);
+                canvas.Read(pixels, width * 4);
+                return pixels;
+            }
+        }
+
+        // Exports get their pictures from there, too. One of these keeps the size and colours, the other has to draw.
+        var folder = Directory.CreateTempSubdirectory("sve-chip-").FullName;
+        var film = Films.Open(Films.At("x264.mp4"));
+        using var truth = new Truth(film);
+        double[] moments = [64.5 / 30, 160.5 / 30];
+        var reel = Chips.Reel(film, moments);
+        foreach (var height in new[] { 360, 480 })
+        {
+            var (file, gaveUp) = (Path.Combine(folder, $"{height}.mp4"), false);
+            new Exporter(reel, new() { Height = height }, (_, _, _, _) => null, null, default)
+            {
+                Make = software =>
+                {
+                    gaveUp |= software;
+                    return software ? new(software: true) : Chips.Packing();
+                },
+            }.Run(file);
+            using var made = new Truth(Films.Open(file));
+            var off = reel.Pieces.Zip(moments).Select(p => Glance.Difference(made.At(p.First.At + p.Second - p.First.Start, 160, 90), truth.At(p.Second, 160, 90))).ToList();
+            Check.Note($"an export with {height} rows is {string.Join(" and ", off.Select(o => $"{o:0.0}"))} of 255 off");
+            Check.That(!gaveUp, "the processor had to do it");
+            Check.That(off.All(o => o < 5), "the finished video is wrong");
+        }
+        Directory.Delete(folder, true);
+
+        static int Apart(byte[] a, byte[] b)
+        {
+            var most = 0;
+            for (var i = 0; i < a.Length; i++) most = Math.Max(most, Math.Abs(a[i] - b[i]));
+            return most;
+        }
     }
 
     /// <summary>Every kind of video, HDR and turned ones too. This also tells what the check costs.</summary>
@@ -298,6 +382,52 @@ internal static class Chips
 {
     public static Gpu Make(bool software, Judge? judge, Mistake? mistake) => software || judge is { Draws: false } ? new(software: true)
         : new(share: true) { Real = true, Judge = judge, Spoil = mistake?.Make, Smear = mistake?.Smear };
+
+    /// <summary>One whose decoder puts every picture into some slice of a larger texture, as the real ones do.</summary>
+    public static Gpu Packing()
+    {
+        Gpu? made = null;
+        uint count = 0;
+        return made = new(share: true) { Real = true, Judge = null, Spoil = () => picture => Pack(made!, picture, 1 + count++ % 4) };
+    }
+
+    private static unsafe Com<IMFSample> Pack(Gpu gpu, Com<IMFSample> picture, uint slice)
+    {
+        using var old = Mf.Texture(picture, out var from) ?? throw new InvalidOperationException("The picture isn't in a texture.");
+        old.Ptr->GetDesc(out var d);
+        var made = Slice(gpu, (int)d.Width + 64, (int)d.Height + 32, d.Format, slice);
+        using var texture = Mf.Texture(made, out var to)!;
+        gpu.Context.Ptr->CopySubresourceRegion((ID3D11Resource*)texture.Ptr, to, 0, 0, 0, (ID3D11Resource*)old.Ptr, from, (D3D11_BOX*)null);
+        picture.Dispose();
+        return made;
+    }
+
+    /// <summary>One of five slices of a texture. There is only rubbish in them.</summary>
+    public static unsafe Com<IMFSample> Slice(Gpu gpu, int width, int height, DXGI_FORMAT format, uint slice)
+    {
+        var d = new D3D11_TEXTURE2D_DESC
+        {
+            Width = (uint)width, Height = (uint)height, MipLevels = 1, ArraySize = 5, Format = format, SampleDesc = new() { Count = 1 },
+            Usage = D3D11_USAGE.D3D11_USAGE_DEFAULT, BindFlags = D3D11_BIND_FLAG.D3D11_BIND_SHADER_RESOURCE,
+        };
+        ID3D11Texture2D* made;
+        gpu.Device.Ptr->CreateTexture2D(d, null, &made);
+        using var texture = new Com<ID3D11Texture2D>(made);
+        var row = width * (format == DXGI_FORMAT.DXGI_FORMAT_NV12 ? 1 : 2);
+        var rubbish = new byte[row * height * 3 / 2];
+        Array.Fill(rubbish, (byte)180);
+        fixed (byte* data = rubbish)
+            for (uint i = 0; i < d.ArraySize; i++) gpu.Context.Ptr->UpdateSubresource((ID3D11Resource*)made, i, (D3D11_BOX*)null, data, (uint)row, 0);
+
+        IMFMediaBuffer* memory;
+        var id = ID3D11Texture2D.IID_Guid;
+        PInvoke.MFCreateDXGISurfaceBuffer(&id, texture.Unknown, slice, false, &memory).ThrowOnFailure();
+        using var buffer = new Com<IMFMediaBuffer>(memory);
+        IMFSample* sample;
+        PInvoke.MFCreateSample(&sample).ThrowOnFailure();
+        sample->AddBuffer(memory);
+        return new(sample);
+    }
 
     /// <summary>Somebody who has never seen this chip before.</summary>
     public static Judge Watch(Mistake? mistake) => new(() => Make(false, null, mistake));

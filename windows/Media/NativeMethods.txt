@@ -110,3 +110,5 @@ CoUninitialize
 ID3D11Query
 D3D11_QUERY_DESC
 D3D11_QUERY_DATA_TIMESTAMP_DISJOINT
+// Only for tests, which imitate the decoder of a graphics chip
+MFCreateDXGISurfaceBuffer
