@@ -637,12 +637,16 @@ Part("dropped", () =>
     try
     {
         string[] some = [Directory.GetFiles(videos, "City*")[0], Directory.GetFiles(videos, "Beach*")[0]];
-        var end = Desktop.DropFiles(some, 660, 460, () => app.Shot("drop-anywhere"));
+        var words = false;
+        void Look(string shot) { words = app.Has("Add videos to highlights", 0.3); app.Shot(shot); }
+        var end = Desktop.DropFiles(some, 660, 460, () => Look("drop-anywhere"));
         Check(app.Has("Show all 2 clips"), $"videos can be dropped anywhere in the window ({end})");
+        Check(words, "and words say what will happen to them");
         app.FilmClick("film-clips", "Show all 2 clips");
         var (x, y) = Middle(app.Get("Clip 2 of 2*"));
-        end = Desktop.DropFiles([Directory.GetFiles(videos, "Riding*")[0]], x, y - 24, () => app.Shot("drop-between"));
+        end = Desktop.DropFiles([Directory.GetFiles(videos, "Riding*")[0]], x, y - 24, () => Look("drop-between"));
         Check(app.Has("Clip 2 of 3, Riding over the pass*"), $"or between two clips ({end})");
+        Check(!words, "where only a gap shows the place");
         (x, y) = Middle(app.Get("Clip 3 of 3*"));
         end = Desktop.DropFiles([Directory.GetFiles(videos, "First*")[0]], x, y + 20, () => app.Shot("drop-last"));
         Check(app.Has("Clip 4 of 4, First snow*"), $"or after the last one ({end})");
@@ -758,7 +762,7 @@ Part("trouble", () =>
     app.Shot("problem");
     app.Click("OK");
     app.Click("Show all 2 clips");
-    Check(app.Has("Clip 2 of 2, Summer party, Missing"), "a clip whose video has gone says so");
+    Check(app.Has("Clip 2 of 2, Summer party, Missing") && app.Has("Summer party"), "a clip whose video has gone says so, and which one to look for");
     Rest(0.8);
     app.Shot("missing");
     app.Click("Find…");
@@ -782,7 +786,7 @@ Part("outside", () =>
     File.Copy(city, Path.Combine(folder, Path.GetFileName(city)));
     using var app = new Session(exe, home);
     app.Size(1280, 860);
-    app.Get("Watch video, City at night*");
+    app.Get("Trim video, City at night*");
     var copy = Path.Combine(folder, Path.GetFileName(beach));
     File.Copy(beach, copy);
     Check(app.Has("Trim video, Beach day*"), "a new video in the folder appears by itself");
@@ -793,7 +797,7 @@ Part("outside", () =>
     // Something else holds the place where the list is written.
     using (new FileStream(Path.Combine(home, "highlights.json.new"), FileMode.Create, FileAccess.Write, FileShare.None))
     {
-        app.RightClick("Watch video, City at night*");
+        app.RightClick("Trim video, City at night*");
         app.Click("Add whole video to highlights");
         app.AskToClose();
         Check(app.Has("Close anyway", 15), "closing waits as long as the list can't be saved");
@@ -952,6 +956,8 @@ if (parts.Contains("often")) Part("often", () =>
             ("a frame", () => app.Keys(Shift, Right)), ("on", () => app.Letter('l')), ("back", () => app.Keys(Left)),
             ("full screen", () => app.Keys(F11)), ("another video", () =>
             {
+                // The first one may only let go of a selection.
+                app.Keys(Alt, Left);
                 app.Keys(Alt, Left);
                 Rest(0.4);
                 app.Click(((string[])["Watch video, Sunset on the lake*", "Trim video, Riding over the pass*", "Trim video, City at night*"])[dice.Next(3)]);

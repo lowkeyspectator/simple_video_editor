@@ -17,6 +17,8 @@ public sealed partial class ClipsPanel : UserControl
         InitializeComponent();
         shadow = Panel.Shadow;
         List.ItemsSource = items;
+        // The list keeps these to itself while it makes room for something.
+        List.AddHandler(DragOverEvent, new DragEventHandler((_, e) => Hovers?.Invoke(e)), handledEventsToo: true);
         editor.PropertyChanged += Changed;
         Update();
     }
@@ -145,6 +147,9 @@ public sealed partial class ClipsPanel : UserControl
     }
 
     // MARK: Files dropped between the clips
+
+    /// <summary>Something is held over the list, a clip or files.</summary>
+    public event Action<DragEventArgs>? Hovers;
 
     /// <summary>Where files would go in if they were dropped now. The list makes room there by itself. Null when they aren't over its rows.</summary>
     public int? Aim(DragEventArgs e)

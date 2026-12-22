@@ -20,17 +20,10 @@ if ($failed) { exit 1 }
 # If the app crashes, Windows keeps what it was doing.
 $dumps = (New-Item -ItemType Directory -Force windows\artifacts\dumps).FullName
 if ($env:GITHUB_ACTIONS) {
-    foreach ($name in 'simple_video_editor.exe', 'rundll32.exe') {
-        $key = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\$name"
-        New-Item -Force $key | Out-Null
-        New-ItemProperty $key DumpFolder -Value $dumps -Force | Out-Null
-        New-ItemProperty $key DumpType -Value 1 -PropertyType DWord -Force | Out-Null
-    }
-    # Only once: does it?
-    Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting' | Out-String | Write-Host
-    $crash = Start-Process rundll32.exe 'kernel32.dll,DebugBreak' -PassThru
-    if (!$crash.WaitForExit(20000)) { $crash.Kill() }
-    Write-Host ("a crash ended with 0x{0:X8}, and left {1}" -f $crash.ExitCode, ((Get-ChildItem $dumps).Name -join ', '))
+    $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\simple_video_editor.exe'
+    New-Item -Force $key | Out-Null
+    New-ItemProperty $key DumpFolder -Value $dumps -Force | Out-Null
+    New-ItemProperty $key DumpType -Value 1 -PropertyType DWord -Force | Out-Null
 }
 
 $exe = Get-Item windows\artifacts\tour\simple_video_editor.exe

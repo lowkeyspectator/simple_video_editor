@@ -29,8 +29,7 @@ public sealed partial class MainView : UserControl
         Root.AddHandler(PointerPressedEvent, new PointerEventHandler(Pressed), handledEventsToo: true);
         foreach (var end in (RoutedEvent[])[PointerReleasedEvent, PointerCanceledEvent, PointerCaptureLostEvent])
             Root.AddHandler(end, new PointerEventHandler((_, _) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, KeepFocus)), handledEventsToo: true);
-        // Also over the list of clips, which makes room for the files by itself.
-        foreach (var over in (RoutedEvent[])[DragEnterEvent, DragOverEvent]) Root.AddHandler(over, new DragEventHandler(FilesOver), handledEventsToo: true);
+        Clips.Hovers += Hint;
         editor.PropertyChanged += Changed;
         Library.Filled += () => filled.TrySetResult();
         Look.Desktop.TextScaleFactorChanged += (_, _) => DispatcherQueue.TryEnqueue(Fit);
@@ -162,9 +161,6 @@ public sealed partial class MainView : UserControl
 
     // MARK: Dropped files
 
-    // Between which clips they would go in, as it was shown last.
-    private int? aimed;
-
     private void FilesOver(object sender, DragEventArgs e)
     {
 #if DRIVE
@@ -176,9 +172,13 @@ public sealed partial class MainView : UserControl
         e.AcceptedOperation = DataPackageOperation.Copy;
         e.DragUIOverride.IsCaptionVisible = false;
         e.Handled = true;
-        // Over the list of clips, a gap there shows the exact place instead.
-        aimed = Browsing ? Clips.Aim(e) : null;
-        DropHint.Visibility = Look.When(aimed is null);
+        Hint(e);
+    }
+
+    /// <summary>Over the list of clips, a gap there shows the exact place instead.</summary>
+    private void Hint(DragEventArgs e)
+    {
+        if (e.DataView.Contains(StandardDataFormats.StorageItems)) DropHint.Visibility = Look.Unless(Browsing && Clips.Aim(e) is not null);
     }
 
     private void FilesGone(object sender, DragEventArgs e) => DropHint.Visibility = Visibility.Collapsed;
@@ -188,8 +188,7 @@ public sealed partial class MainView : UserControl
         DropHint.Visibility = Visibility.Collapsed;
         if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
         e.Handled = true;
-        var place = aimed;
-        aimed = null;
+        var place = Browsing ? Clips.Aim(e) : null;
         var wait = e.GetDeferral();
         var items = await e.DataView.GetStorageItemsAsync();
         wait.Complete();

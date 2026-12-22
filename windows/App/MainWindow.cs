@@ -90,19 +90,24 @@ public sealed partial class MainWindow : Window
         await Task.WhenAny(View.Filled, Task.Delay(500));
         App.Reached("filled");
         var painted = new TaskCompletionSource();
-        var frames = 2;
-        CompositionTarget.Rendered += Count;
+        int frames = 0, later = 0;
+        CompositionTarget.Rendered += Drawn;
+        CompositionTarget.Rendering += Next;
         await Task.WhenAny(painted.Task, Task.Delay(1000));
-        CompositionTarget.Rendered -= Count;
+        CompositionTarget.Rendering -= Next;
+        CompositionTarget.Rendered -= Drawn;
         Native.Cloak(Handle, false);
         App.Reached("seen", last: true);
         View.Appeared();
 
-        void Count(object? sender, RenderedEventArgs e)
+        void Drawn(object? sender, RenderedEventArgs e)
         {
             App.Reached("a frame");
-            if (--frames == 0) painted.TrySetResult();
+            if (++frames == 2) painted.TrySetResult();
         }
+
+        // A second frame is only drawn if something on it is new.
+        void Next(object? sender, object e) { if (frames > 0 && ++later == 2) painted.TrySetResult(); }
     }
 
     /// <summary>The layout still changes while the window closes, but its title bar is gone by then.</summary>
