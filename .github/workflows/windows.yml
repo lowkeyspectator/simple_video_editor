@@ -40,6 +40,29 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: joined, path: joined, if-no-files-found: ignore }
+  joined:
+    name: Joined videos (${{ matrix.os }})
+    needs: core
+    if: always()
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, windows-11-vs2026-arm] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: joined, path: joined }
+      - name: Install Media Foundation, which Windows Server leaves out
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: Install-WindowsFeature Server-Media-Foundation | Format-List Success
+      - shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
+          if "%PROCESSOR_ARCHITECTURE%"=="ARM64" (call "%VS%\VC\Auxiliary\Build\vcvarsall.bat" arm64) else (call "%VS%\VC\Auxiliary\Build\vcvarsall.bat" x64)
+          cl /nologo /EHsc /std:c++20 /O2 /W3 /DUNICODE /D_UNICODE windows\Tests\Windows\watch.cpp /Fe:watch.exe || exit /b 1
+          for %%f in (joined\*.mp4 windows\Tests\videos\others\*.mp4) do watch.exe %%f
   media:
     name: Media (${{ matrix.os }})
     needs: videos
