@@ -13,6 +13,7 @@ var parts = args[3..];
 Directory.CreateDirectory(Out);
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 Console.WriteLine($"Screen: {Desktop.Enlarge()}");
+Desktop.Uncover();
 
 var root = Directory.CreateTempSubdirectory("tour").FullName;
 var videos = Path.Combine(root, "Trip videos");

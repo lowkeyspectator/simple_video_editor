@@ -55,6 +55,31 @@ internal static unsafe partial class Desktop
         return picture;
     }
 
+    [StructLayout(LayoutKind.Sequential)] private struct Place { public int X, Y; }
+    [DllImport("user32")] private static extern nint WindowFromPoint(Place point);
+    [DllImport("user32")] private static extern nint GetAncestor(nint window, uint which);
+    [DllImport("user32")] private static extern bool ShowWindow(nint window, int how);
+    [DllImport("user32")] private static extern bool SystemParametersInfoW(uint action, uint size, nint data, uint how);
+
+    /// <summary>
+    /// GitHub's machines are so new that Windows still asks its first questions, over every other window. They are put
+    /// out of sight: not answered, and nothing is ended. Never on another PC, whose windows are somebody's.
+    /// </summary>
+    public static void Uncover()
+    {
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") return;
+        // Lets the tour bring the app to the front, although another program had the last word.
+        SystemParametersInfoW(0x2001, 0, 0, 0);
+        for (var i = 0; i < 8; i++)
+        {
+            var window = GetAncestor(WindowFromPoint(new() { X = Whole.Width / 2, Y = Whole.Height / 2 }), 2);
+            Console.WriteLine($"        in the middle of the screen: {Describe(window)}");
+            if (window == 0 || Kind(window) is "Progman" or "WorkerW") return;
+            ShowWindow(window, 0);
+            Thread.Sleep(700);
+        }
+    }
+
     // MARK: Mouse and keyboard
 
     [StructLayout(LayoutKind.Explicit, Size = 40)]
@@ -93,15 +118,20 @@ internal static unsafe partial class Desktop
         }
     }
 
+    private static string Kind(nint window)
+    {
+        var text = stackalloc char[256];
+        GetClassNameW(window, text, 256);
+        return new(text);
+    }
+
     public static string Describe(nint window)
     {
         if (window == 0) return "none";
         var text = stackalloc char[256];
-        GetClassNameW(window, text, 256);
-        var kind = new string(text);
         GetWindowTextW(window, text, 256);
         GetWindowThreadProcessId(window, out var id);
-        return $"“{new string(text)}” ({kind}) of {System.Diagnostics.Process.GetProcessById((int)id).ProcessName}, {Bounds(window)}";
+        return $"“{new string(text)}” ({Kind(window)}) of {System.Diagnostics.Process.GetProcessById((int)id).ProcessName}, {Bounds(window)}";
     }
 
     [DllImport("user32")] private static extern nint GetForegroundWindow();
