@@ -13,6 +13,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/icon.ico</ApplicationIcon>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <DefineConstants Condition="'$(Standin)' == 'true'">$(DefineConstants);STANDIN</DefineConstants>
     <!-- For the few calls to Windows itself in Native.cs. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- Everything the app needs is in its folder, so nothing has to be installed first. -->
@@ -31,6 +32,13 @@
     <ProjectReference Include="../Media/Media.csproj" Condition="'$(Standin)' != 'true'" />
     <ProjectReference Include="Tour/Standin/Standin.csproj" Condition="'$(Standin)' == 'true'" />
   </ItemGroup>
+  <!-- WinUI brings its own few words in 86 languages, each in a folder of its own. The app speaks English, and whoever
+       opens its folder should find the app in it. -->
+  <Target Name="OnlyEnglish" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.mui' and !$([System.String]::Copy('%(RelativePath)').ToLowerInvariant().StartsWith('en-us'))" />
+    </ItemGroup>
+  </Target>
   <ItemGroup>
     <!-- For the window. As Content it would be listed twice, because it is also the program's icon. -->
     <Content Remove="Assets/icon.ico" />

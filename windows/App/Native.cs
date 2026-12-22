@@ -100,4 +100,23 @@ internal static partial class Native
         taskbar.SetProgressState(window, done is null ? 0 : 2);
         if (done is { } d) taskbar.SetProgressValue(window, (ulong)(Math.Clamp(d, 0, 1) * 1000), 1000);
     }
+
+    // MARK: The film
+
+    /// <summary>Lets an element show what the player draws, which goes straight to the screen without XAML in between.</summary>
+    /// <param name="chain">The player's swap chain, or 0.</param>
+    public static unsafe void Show(SwapChainPanel element, nint chain)
+    {
+        var panel = WinRT.MarshalInspectable<object>.FromManaged(element);
+        try
+        {
+            var id = new Guid("63aad0b8-7c24-40ff-85a8-640d944cc325");      // ISwapChainPanelNative
+            Marshal.ThrowExceptionForHR(Marshal.QueryInterface(panel, in id, out var native));
+            // Its only function of its own, SetSwapChain, comes after the three that every such object has.
+            var result = ((delegate* unmanaged[Stdcall]<nint, nint, int>)(*(void***)native)[3])(native, chain);
+            Marshal.Release(native);
+            Marshal.ThrowExceptionForHR(result);
+        }
+        finally { WinRT.MarshalInspectable<object>.DisposeAbi(panel); }
+    }
 }

@@ -5,7 +5,7 @@
     xmlns:views="using:SimpleVideoEditor.Views"
     IsTabStop="True" RequestedTheme="Dark" UseSystemFocusVisuals="False">
     <Grid x:Name="Root" Background="Black" PointerMoved="PointerMoves" PointerWheelChanged="Turned">
-        <MediaPlayerElement x:Name="Film" AreTransportControlsEnabled="False" AutomationProperties.AccessibilityView="Raw" IsTabStop="False" Stretch="Uniform" />
+        <SwapChainPanel x:Name="Film" AutomationProperties.AccessibilityView="Raw" IsHitTestVisible="False" />
 
         <!-- The picture from the library, until the video itself is there. -->
         <Image x:Name="Still" AutomationProperties.AccessibilityView="Raw" Stretch="Uniform" Visibility="Collapsed" />

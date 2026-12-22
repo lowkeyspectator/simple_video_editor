@@ -16,7 +16,16 @@ public sealed partial class CinemaView : UserControl
     public CinemaView()
     {
         InitializeComponent();
-        Film.SetMediaPlayer(App.Player.Native);
+#if STANDIN
+        var film = new MediaPlayerElement { AreTransportControlsEnabled = false };
+        film.SetMediaPlayer(App.Player.Native);
+        Film.Children.Add(film);
+#else
+        App.Player.Screen += chain => Native.Show(Film, chain);
+        Native.Show(Film, App.Player.SwapChain);
+        Film.SizeChanged += (_, _) => FitFilm();
+        Film.CompositionScaleChanged += (_, _) => FitFilm();
+#endif
         Collection.OverVideo = true;
         Motion.Fade(Controls, 0.23);
         Motion.Fade(Still, 0.2);
@@ -143,6 +152,11 @@ public sealed partial class CinemaView : UserControl
     }
 
     private void Tick(object? sender, object e) => editor.Tick();
+
+#if !STANDIN
+    /// <summary>The player paints every pixel of the film itself, black edges too, so it has to know how many there are.</summary>
+    private void FitFilm() => App.Player.Fit((int)Math.Round(Film.ActualWidth * Film.CompositionScaleX), (int)Math.Round(Film.ActualHeight * Film.CompositionScaleY), Film.CompositionScaleX);
+#endif
 
     public void Reveal() => chrome.Reveal();
     public void KeyboardUsed() => chrome.Keyboard = true;
