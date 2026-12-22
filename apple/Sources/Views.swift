@@ -153,6 +153,7 @@ struct ContentView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationBackground(Color.window)
+                .modifier(ErrorAlert(active: true))
         }
         .onChange(of: m.showing) { browsing = false }
         .onChange(of: m.shots.isEmpty) { if m.shots.isEmpty { browsing = false } }
@@ -181,16 +182,10 @@ struct ContentView: View {
         #if os(macOS)
         .ignoresSafeArea()
         #endif
-        .alert("Something went wrong", isPresented: Binding(
-            get: { m.error != nil }, set: { if !$0 { m.error = nil } }
-        )) {
-            Button("OK") {
-                if m.duration == 0 && m.showing != .nothing {
-                    if m.isVideo { m.goHome() } else { m.close() }
-                }
-            }
-        } message: { Text(m.error ?? "") }
-        .sheet(isPresented: Binding(get: { m.export != nil }, set: { if !$0, m.exportProgress == nil { m.export = nil } })) {
+        .modifier(ErrorAlert(active: !(browsing && compact)))
+        .sheet(isPresented: Binding(get: { m.export != nil }, set: { if !$0, m.exportProgress == nil { m.export = nil } }), onDismiss: {
+            if m.exportFromClips { m.exportFromClips = false; browsing = true }
+        }) {
             if let stage = m.export { ExportSheet(stage: stage).environmentObject(m) }
         }
     }
@@ -202,6 +197,24 @@ struct ContentView: View {
         #else
         8
         #endif
+    }
+}
+
+/// The open clip list on a phone shows this itself, because nothing can appear from behind a sheet.
+private struct ErrorAlert: ViewModifier {
+    @EnvironmentObject private var m: Model
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        content.alert("Something went wrong", isPresented: Binding(
+            get: { active && m.error != nil }, set: { if !$0, active { m.error = nil } }
+        )) {
+            Button("OK") {
+                if m.duration == 0 && m.showing != .nothing {
+                    if m.isVideo { m.goHome() } else { m.close() }
+                }
+            }
+        } message: { Text(m.error ?? "") }
     }
 }
 

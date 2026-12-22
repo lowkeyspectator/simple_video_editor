@@ -183,7 +183,7 @@ struct Storyboard: View {
                 Spacer()
                 Button {
                     close()     // on a phone the clips are a sheet too, and only one can be open
-                    m.startExport()
+                    m.startExport(fromClips: true)
                 } label: { Label("Export…", systemImage: "square.and.arrow.up") }
                     .buttonStyle(ActionStyle())
             }

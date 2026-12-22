@@ -282,14 +282,24 @@ enum Showing: Equatable { case nothing, video(URL), shot(UUID), reel }
         undoStack.append((shots, finish))
         if undoStack.count > 100 { undoStack.removeFirst() }
         redoStack = []
+        let old = (shots, finish)
         if let added { finish = added } else { shots = new }
         save()
-        if showing == .reel { if added != nil { replay() } else { show(.nothing) } }
+        if showing == .reel { replay(after: added == nil ? old : nil) }
     }
 
-    /// Music and fades can be changed while the highlights play: they carry on from the same place.
-    private func replay() {
-        let place = duration > 0 ? (time: head.time, play: head.playing) : reelPlace    // may still be opening after the last change
+    /// Anything can be changed while the highlights play: they carry on from the same place. If the clips were
+    /// changed, that is the same moment of the same clip, wherever it is now.
+    private func replay(after old: Saved? = nil) {
+        guard !shots.isEmpty else { return show(.nothing) }
+        var place = duration > 0 ? (time: head.time, play: head.playing) : reelPlace    // may still be opening after the last change
+        if let old, let i = old.finish.timeline(old.shots.map(\.duration)).starts.lastIndex(where: { $0 <= place.time + 0.01 }) {
+            let was = old.shots[i], into = place.time - old.finish.timeline(old.shots.map(\.duration)).starts[i]
+            if let j = shots.firstIndex(where: { $0.id == was.id }) {
+                let now = shots[j]
+                place.time = begins(j) + min(max(0, (was.start + into * was.pace - now.start) / now.pace), max(0, now.duration - 0.1))
+            } else { place.time = begins(min(i, shots.count - 1)) }     // it was removed, so on with the next one
+        }
         show(.reel, at: place.time, play: place.play)
     }
     private var reelPlace = (time: 0.0, play: false)
@@ -347,7 +357,7 @@ enum Showing: Equatable { case nothing, video(URL), shot(UUID), reel }
     private func restore(_ saved: Saved) {
         // Copies made since don't count: the clips are the same ones.
         func plain(_ list: [Shot]) -> [Shot] { list.map { var s = $0; s.copy = nil; return s } }
-        let sameClips = plain(saved.shots) == plain(shots)
+        let old = plain(saved.shots) == plain(shots) ? nil : (shots, finish)
         finish = saved.finish
         shots = saved.shots.map { s in
             var s = s
@@ -361,8 +371,8 @@ enum Showing: Equatable { case nothing, video(URL), shot(UUID), reel }
             if let s = shots.first(where: { $0.id == id }) {
                 selection = (s.start - offset)...(s.end - offset)
                 applyClip()
-            } else { show(.nothing) }
-        } else if showing == .reel { if sameClips { replay() } else { show(.nothing) } }
+            } else { close() }
+        } else if showing == .reel { replay(after: old) }
     }
 
     // MARK: Videos
@@ -422,6 +432,7 @@ enum Showing: Equatable { case nothing, video(URL), shot(UUID), reel }
         let token = loadToken
         if justAdded != nil { toast = nil; justAdded = nil }    // it points at the strip on the screen being left
         if case .video(let u) = showing, duration > 0 { match = (u, head.time, selection) }
+        if what == .nothing { match = nil }     // nothing opened from the list of videos leads back to an earlier one
         player.pause()
         stopAt = nil; seekTarget = nil; seeking = false
         showing = what
@@ -500,20 +511,45 @@ enum Showing: Equatable { case nothing, video(URL), shot(UUID), reel }
 
     private func start(_ item: AVPlayerItem, at t: Double, play: Bool) {
         item.audioTimePitchAlgorithm = .timeDomain
+        // Without these, something that can't be played would stay black and say nothing.
+        let failed = item.publisher(for: \.status).filter { $0 == .failed }.map { _ in true }
+        let stopped = NotificationCenter.default.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification, object: item)
+            .map { _ in false }
+        broken = failed.merge(with: stopped).receive(on: RunLoop.main).sink { [weak self, weak item] useless in
+            MainActor.assumeIsolated { if let self, let item { self.gaveUp(item, useless: useless) } }
+        }
         player.replaceCurrentItem(with: item)
         if t > 0 { seek(t) } else { tick(0) }
         if play { player.playImmediately(atRate: speed) }
+    }
+
+    private var broken: AnyCancellable?
+
+    /// A useless item will never play, so its screen closes. One that only stopped stays open: another part of it
+    /// may play, or it may work without a fade.
+    func gaveUp(_ item: AVPlayerItem, useless: Bool) {
+        guard item === player.currentItem else { return }
+        let message = switch showing {
+        case .reel: "Your highlights can't be played here. You can still try to export them."
+        case .shot: "This clip can't be played here."
+        default: "This video can't be played here."
+        }
+        if useless { if isVideo { goHome() } else { close() } }
+        error = message
     }
 
     private func tick(_ t: Double) {
         guard !seeking, duration > 0, t.isFinite else { return }
         let time = min(max(0, t), duration)
         if head.time != time { head.time = time }
-        if !reelStarts.isEmpty {
-            let i = reelStarts.lastIndex { $0 <= t + 0.01 }
-            if i != playingShot { playingShot = i }
-        }
+        findPlaying(t)
         if let s = stopAt, t >= s - 0.0001 { stopAt = nil; player.pause(); seek(s) }
+    }
+
+    private func findPlaying(_ t: Double) {
+        guard !reelStarts.isEmpty else { return }
+        let i = reelStarts.lastIndex { $0 <= t + 0.01 }
+        if i != playingShot { playingShot = i }
     }
 
     // UI samples run slower than the video. Edits use the presented time,
@@ -552,6 +588,7 @@ enum Showing: Equatable { case nothing, video(URL), shot(UUID), reel }
         guard player.currentItem != nil else { return }
         let t = min(max(0, t), max(0, duration - 1 / fps))
         head.time = t
+        findPlaying(t)
         seekTarget = t; seekSlack = slack
         chase()
     }
@@ -641,7 +678,7 @@ enum Showing: Equatable { case nothing, video(URL), shot(UUID), reel }
         if let match { show(.video(match.url), at: match.time, returning: true) } else { show(.nothing) }
     }
 
-    func goHome() { show(.nothing); match = nil }
+    func goHome() { show(.nothing) }
 
     /// A close-up that leaves some room around the shot.
     private func fitStrip() {
@@ -762,7 +799,7 @@ enum Showing: Equatable { case nothing, video(URL), shot(UUID), reel }
         edit(&list[i])
         guard list != shots else { return }
         change(list)
-        applyClip()
+        if showing == .shot(id) { applyClip() }
     }
 
     func duplicate(_ id: UUID) {
@@ -850,18 +887,21 @@ enum Showing: Equatable { case nothing, video(URL), shot(UUID), reel }
     func begins(_ index: Int) -> Double { finish.timeline(shots.map(\.duration)).starts[index] }
 
     /// Opens the export options. What the footage is decides which qualities make sense to offer.
-    func startExport() {
+    func startExport(fromClips: Bool = false) {
         guard !shots.isEmpty, export == nil, !preparingExport else { return }
         preparingExport = true
+        exportFromClips = fromClips
         Task {
             defer { preparingExport = false }
             do {
                 let reel = try await Engine.makeReel(shots, copies: copies, finish: finish)
                 player.pause()
                 export = .options(ExportChoice(reel))
-            } catch { fail(error) }
+            } catch { exportFromClips = false; fail(error) }
         }
     }
+    /// The export was opened from the list of clips, so cancelling it leads back there.
+    var exportFromClips = false
 
     func export(_ choice: ExportChoice) {
         let name = "Highlights \(Date().formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())).mp4"
@@ -892,8 +932,10 @@ enum Showing: Equatable { case nothing, video(URL), shot(UUID), reel }
                 try await Engine.export(list, copies: copies, to: dest, settings: settings, finish: finish) { p in
                     Task { @MainActor in if self.exportProgress != nil { self.exportProgress = p } }
                 }
+                exportFromClips = false
                 export = .done(dest)
             } catch {
+                if !Task.isCancelled { exportFromClips = false }
                 export = nil
                 if !Task.isCancelled { self.error = "The export didn't finish. \(error.localizedDescription)" }
             }

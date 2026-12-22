@@ -183,6 +183,7 @@ import SwiftUI
         m.export = nil; await wait(0.8)
         m.removeMusic(); m.setFade(.none); await wait()
         ok("Without them the list is as before", near(m.total, plainTotal) && m.shots.map(\.id) == clipsNow.map(\.id) && !saved().contains("\"music\"") && !saved().contains("\"fade\""))
+        await driveReel(m, long, ok, until)
         ok("Export starts at Original", ExportChoice().settings == .original)
         ok("Export starts at 1080p when clips don't match", ExportChoice(mismatched: ["x"]).settings == ExportSettings(height: 1080))
         lines.append("DONE"); ok("ready for drag test", m.shots.count == 4, m.shots.count)
@@ -234,4 +235,38 @@ import SwiftUI
     m.remove(m.shots[had].id); m.remove(m.shots[had].id); m.toast = nil
     try? fm.removeItem(at: home); m.refresh(); await until { !m.videos.contains { $0.url.lastPathComponent == "lost film.mp4" } }
     ok("The list is as it was", m.shots.count == had && m.error == nil, m.error as Any)
+}
+
+/// Changing clips while everything plays, and finding the way back afterwards.
+@MainActor func driveReel(_ m: Model, _ long: URL, _ ok: (String, Bool, Any) -> Void, _ until: (() -> Bool) async -> Void) async {
+    func wait(_ s: Double = 0.4) async { try? await Task.sleep(for: .seconds(s)) }
+    func ready() async { await until { m.duration > 0 }; await wait() }
+    func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 0.06 }
+    func start(_ time: Double) async { m.show(.reel, at: time); await ready() }
+    let before = m.shots
+    guard before.count >= 3 else { return ok("There are clips to change while they play", false, before.count) }
+    let one = before[0], two = before[1], place = m.begins(1) + 2
+
+    await start(place); m.setPace(two.id, 0.5); await ready()
+    ok("Changing a clip's speed keeps the highlights open at the same moment", m.showing == .reel && near(m.head.time, m.begins(1) + 4) && near(m.duration, m.total) && !m.head.playing, "\(m.head.time)")
+    m.undo(); await ready(); ok("So does Undo", m.showing == .reel && near(m.head.time, place), m.head.time)
+    m.setPace(one.id, 2); await ready(); ok("An earlier clip's speed doesn't move the moment", m.showing == .reel && near(m.head.time, m.begins(1) + 2) && m.begins(1) < place - 2, m.head.time)
+    m.undo(); m.move(two.id, to: 0); await ready(); ok("A moved clip stays on screen, even after two quick changes", m.showing == .reel && near(m.head.time, 2) && m.playingShot == 0, m.head.time)
+    m.undo(); await ready(); m.remove(two.id); await ready()
+    ok("Removing the clip on screen goes on with the next", m.showing == .reel && near(m.head.time, m.begins(1)) && m.shots.count == before.count - 1, m.head.time)
+    m.undo(); await ready(); m.togglePlay(); await wait(0.6); m.setLevel(two.id, 0.5); await until { m.duration > 0 && m.head.playing }
+    ok("They carry on playing if they were", m.showing == .reel && m.head.playing, m.head.time)
+    m.undo(); m.goHome(); ok("The clips are as before", m.shots.map(\.id) == before.map(\.id) && m.shots.map(\.duration) == before.map(\.duration), "")
+
+    m.show(.video(long)); await ready(); m.show(.nothing); m.show(.shot(one.id)); await ready(); m.close()
+    ok("Done leads back to the list of videos, not to an earlier video", m.showing == .nothing, m.showing)
+    m.show(.video(long), at: 30); await ready(); m.show(.shot(one.id)); await ready(); m.close(); await ready()
+    ok("And to the video if that was open", m.showing == .video(long) && near(m.head.time, 30), m.showing)
+    m.goHome()
+
+    await start(0); NotificationCenter.default.post(name: AVPlayerItem.failedToPlayToEndTimeNotification, object: m.player.currentItem); await until { m.error != nil }
+    ok("Highlights that stop playing say so and stay open", m.showing == .reel && m.error?.contains("can't be played") == true, m.error as Any); m.error = nil; await wait()
+    m.gaveUp(m.player.currentItem!, useless: true)
+    ok("Highlights that can't be opened say so and close", m.showing == .nothing && m.error?.contains("can't be played") == true, m.error as Any); m.error = nil
+    await wait()
 }
