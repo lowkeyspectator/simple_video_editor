@@ -109,6 +109,10 @@ struct MoreMenu: View {
             #endif
             Divider()
             Link("Privacy policy", destination: URL(string: "https://github.com/lowkeyspectator/simple_video_editor/blob/main/PRIVACY.md")!)
+            #if os(iOS)
+            // On a Mac this is in the About window.
+            Text("Simple Video Highlights \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
+            #endif
         } label: {
             Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
                 .frame(width: 32, height: 36).contentShape(Rectangle())
