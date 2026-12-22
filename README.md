@@ -9,8 +9,8 @@ A small, native Mac video editor for one job: pick the best moments out of long 
 
 ## Download
 
-- **Mac:** [version 2.1.1](https://github.com/lowkeyspectator/simple_video_editor/releases/tag/mac-v2.1.1), for Macs with Apple silicon and macOS 15 or later.
-- **Android:** [version 1.0](https://github.com/lowkeyspectator/simple_video_editor/releases/tag/android-v1.0), for phones and tablets with Android 10 or later.
+- **[Mac](https://github.com/lowkeyspectator/simple_video_editor/releases/latest)**, for Macs with Apple silicon and macOS 15 or later.
+- **[Android](https://github.com/lowkeyspectator/simple_video_editor/releases/tag/android-v1.0)**, for phones and tablets with Android 10 or later.
 
 Each page says how to install the app and what doesn't work yet. The apps are newer than the code on this branch, which is described below. Their code is on the branches [native-apps](https://github.com/lowkeyspectator/simple_video_editor/tree/native-apps) (Mac, iPhone and iPad) and [native-android](https://github.com/lowkeyspectator/simple_video_editor/tree/native-android).
 
