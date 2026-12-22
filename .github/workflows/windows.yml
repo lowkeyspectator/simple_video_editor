@@ -215,6 +215,39 @@ jobs:
         run: windows/setup.ps1 zips
       - uses: actions/upload-artifact@v7
         with: { path: windows/artifacts/package/*-setup.exe, archive: false }
+  # Only once: five machines froze while they tried the installer with an app like this one. Does it happen again, and where?
+  frozen:
+    name: The app that froze
+    runs-on: windows-11-vs2026-arm
+    timeout-minutes: 6
+    permissions: { contents: read, actions: read }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { pattern: simple_video_editor-*-setup.exe, path: setup, merge-multiple: true, run-id: 51002644547, github-token: "${{ github.token }}" }
+      - name: Install it by hand
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 3
+        run: windows/Tests/Windows/install.ps1 setup install
+      - name: Open a video with it
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 3
+        run: windows/Tests/Windows/install.ps1 setup open
+      - name: Update it while it runs
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 3
+        run: windows/Tests/Windows/install.ps1 setup update
+      - name: Remove it while it runs
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        timeout-minutes: 3
+        run: windows/Tests/Windows/install.ps1 setup remove
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: frozen, path: windows/artifacts/pictures, if-no-files-found: ignore }
   install:
     name: Install (${{ matrix.os }})
     needs: installer
