@@ -87,9 +87,9 @@ echo "Nothing has been published."
 if [ ! -f "$NOTES" ]; then echo "The release notes are missing. They belong in $NOTES."
 elif grep -q -F '**[' "$NOTES"; then echo "The release notes still have places to fill in: $NOTES"; fi
 cat << END
-Try the APK on a phone first. Then push the commit and publish it from inside the repository with:
+Try the APK on a phone first. Then push the commit and publish it, with what this script said in $OUT.txt:
 
-  gh release create android-v$V --target $COMMIT --title "simple_video_editor $V for Android" --latest=false --notes-file "$NOTES" "$OUT/$NAME.apk"
+  publish.sh android $COMMIT $OUT "It fixes … ."
 
 $NAME.aab is for Google Play.
 END

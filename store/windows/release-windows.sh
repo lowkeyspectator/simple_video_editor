@@ -47,7 +47,7 @@ echo "tests    https://github.com/$REPO/actions/runs/$id"
 shasum -a 256 ./*
 cat << END
 
-Nothing has been published. To publish it:
+Nothing has been published. Write the notes in notes-windows-$V.md. Then, with what this script said in $OUT.txt:
 
-  gh release create windows-v$V $OUT/files/* --repo $REPO --target $COMMIT --title "simple_video_editor $V for Windows" --latest=false --notes-file notes-windows-$V.md
+  publish.sh windows $COMMIT $OUT "It fixes … ."
 END

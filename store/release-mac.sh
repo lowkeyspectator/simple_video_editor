@@ -83,7 +83,7 @@ start_once
 shasum -a 256 "$ZIP"
 cat << END
 
-Nothing has been published. Push the commit, then publish it with:
+Nothing has been published. Write the notes in notes-mac-$V.md and push the commit. Then, with what this script said in $OUT.txt:
 
-  gh release create mac-v$V "$ZIP" --target $COMMIT --title "$NAME $V for Mac" --notes-file notes-mac-$V.md
+  publish.sh mac $COMMIT $OUT "It fixes … ."
 END
