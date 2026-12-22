@@ -7,9 +7,11 @@ permissions:
   contents: read
 concurrency: { group: windows-pictures, cancel-in-progress: true }
 env:
-  # The version of the app in the pictures: its release, and the checksum of its download for Arm, as the release page shows it.
-  RELEASE: windows-v1.0
-  SHA256: 9e57af2a7d2c2dd933a42639448984ade1e43b35006d88fc20fd8a3f835fe741
+  # The version of the app in the pictures: its release, and the checksums of its two zips, as the release page shows them.
+  RELEASE: windows-v1.1
+  SHA256: >-
+    c963053330f5c53448f727bc5100d5a578e9b8272c0bb6954d6057f9b599009a
+    3c8463b2838995a3a6c6499018be5d4e4fbf8e8d35d8424a7c611350fbaaadf6
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 jobs:
@@ -24,16 +26,30 @@ jobs:
         shell: pwsh
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          gh release download $env:RELEASE --pattern '*-windows-arm64.zip' --output app.zip
-          if ((Get-FileHash app.zip).Hash -ne $env:SHA256) { throw 'This is not the download that belongs to the checksum.' }
-          Expand-Archive app.zip app
+          gh release download $env:RELEASE --pattern '*-windows-*.zip' --dir zips
+          $zips = Get-ChildItem zips
+          if ($zips.Count -ne 2) { throw "There should be two zips. Found: $($zips.Name -join ', ')" }
+          foreach ($zip in $zips) {
+              if (($env:SHA256 -split '\s+') -notcontains (Get-FileHash $zip).Hash) { throw "$($zip.Name) is not the download that belongs to a checksum." }
+          }
+      - name: Make the package for the Microsoft Store from it, and install that
+        shell: pwsh
+        run: |
+          windows/Store/pack.ps1 zips -Test
+          Import-Module Appx -UseWindowsPowerShell -WarningAction Ignore
+          $trusted = Import-Certificate (Get-Item windows\artifacts\store\test\*.cer).FullName -CertStoreLocation Cert:\LocalMachine\TrustedPeople
+          Add-AppxPackage (Get-Item windows\artifacts\store\test\*.msixbundle).FullName
+          $package = Get-AppxPackage | Where-Object Publisher -EQ $trusted.Subject
+          if (!$package) { throw "It isn't installed." }
+          $package.PackageFullName
+          "APP=$($package.PackageFamilyName)!App" >> $env:GITHUB_ENV
       - name: Take the pictures
         shell: pwsh
         run: |
           dotnet build windows/Pictures -c Release --nologo -v quiet -clp:'NoSummary;ErrorsOnly'
           if ($LASTEXITCODE) { exit 1 }
           $tool = Get-ChildItem windows\artifacts\bin\Pictures -Recurse -Filter pictures.exe | Select-Object -First 1
-          & $tool.FullName (Get-ChildItem app -Recurse -Filter simple_video_editor.exe).FullName windows\Pictures\films pictures
+          & $tool.FullName $env:APP windows\Pictures\films pictures
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v7
         if: always()

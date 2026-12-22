@@ -1,14 +1,19 @@
 // Takes the pictures for the Microsoft Store of a finished app, which it uses from outside like a person does. The tools
 // for that are the ones of App/Tour. The window may be bigger than the screen, so the pictures are finer than the screen.
 //
-//   pictures <simple_video_editor.exe> <folder with the small films> <folder for the pictures>
+//   pictures <simple_video_editor.exe, or the id of an installed package> <folder with the small films> <folder for the pictures>
 
 using System.Buffers.Binary;
 using System.Text.Json;
 using SimpleVideoEditor.Tour;
 using static SimpleVideoEditor.Tour.Session;
 
-var (exe, films, root) = (Path.GetFullPath(args[0]), Path.GetFullPath(args[1]), Directory.CreateTempSubdirectory("pictures").FullName);
+// The app from the Microsoft Store has an id, such as “Name_code!App”, and only that one shows its name from there. It can't
+// be told to keep its things elsewhere, so it uses the usual folders. The films stay out of those that Windows redirects.
+var packaged = args[0].Contains('!');
+if (packaged) Starter = Package.Start;
+var (exe, films) = (packaged ? args[0] : Path.GetFullPath(args[0]), Path.GetFullPath(args[1]));
+var root = Directory.CreateDirectory(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), $"pictures {Guid.NewGuid():N}")).FullName;
 Out = Path.GetFullPath(args[2]);
 Directory.CreateDirectory(Out);
 Console.OutputEncoding = System.Text.Encoding.UTF8;
@@ -80,12 +85,41 @@ object[] Clips(double speed) =>
 ];
 
 var homes = 0;
-Session Open(object[] clips)
+Session Open(object[] clips, string? song = null)
 {
-    var home = Directory.CreateDirectory(Path.Combine(root, $"home {++homes}")).FullName;
-    File.WriteAllText(Path.Combine(home, "settings.json"), JsonSerializer.Serialize(new { folder = videos }));
-    File.WriteAllText(Path.Combine(home, "highlights.json"), JsonSerializer.Serialize(new { shots = clips }));
+    var home = packaged ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "simple_video_editor") : Path.Combine(root, $"home {homes}");
+    var settings = packaged ? Package.Settings(exe) : home;
+    var saved = Path.Combine(home, "highlights.json");
+    if (homes++ == 0 && File.Exists(saved)) throw new("Somebody has highlights on this PC, and this would replace them. Use one that nobody needs.");
+    Directory.CreateDirectory(Path.Combine(home, "Shots"));
+    Directory.CreateDirectory(settings);
+    File.WriteAllText(Path.Combine(settings, "settings.json"), JsonSerializer.Serialize(new { folder = videos }));
+    var list = new Dictionary<string, object> { ["shots"] = clips };
+    if (song is not null)
+    {
+        var file = $"music-{Guid.NewGuid()}.wav";
+        Compose(Path.Combine(home, "Shots", file), 12);
+        list["music"] = new { file, title = song, volume = 0.5 };
+        list["fade"] = "crossfade";
+    }
+    File.WriteAllText(saved, JsonSerializer.Serialize(list));
     return new Session(exe, home);
+}
+
+/// <summary>A song of our own: a few quiet chords.</summary>
+void Compose(string file, int seconds)
+{
+    const int rate = 44100;
+    using var to = new BinaryWriter(File.Create(file));
+    var bytes = seconds * rate * 2;
+    to.Write("RIFF"u8); to.Write(36 + bytes); to.Write("WAVEfmt "u8); to.Write(16); to.Write((short)1); to.Write((short)1);
+    to.Write(rate); to.Write(rate * 2); to.Write((short)2); to.Write((short)16); to.Write("data"u8); to.Write(bytes);
+    double[] roots = [220, 174.6, 261.6, 196];
+    for (var i = 0; i < seconds * rate; i++)
+    {
+        var (time, root) = (Math.Tau * i / rate, roots[i / rate % roots.Length]);
+        to.Write((short)(2500 * (Math.Sin(time * root) + Math.Sin(time * root * 1.25) + Math.Sin(time * root * 1.5))));
+    }
 }
 
 /// <summary>Makes what is inside the window's frame exactly this big. The upper right corner stays on the screen, with room beside it.</summary>
@@ -141,7 +175,7 @@ void Stop(Session app, double seconds)
     Go(app, seconds);
 }
 
-/// <summary>Plays the highlights and stops at this moment. The app only notices while it plays that another clip has begun.</summary>
+/// <summary>Plays the highlights and stops at this moment.</summary>
 void StopHighlights(Session app, double seconds)
 {
     app.Press("Play highlights*");
@@ -162,7 +196,7 @@ Console.WriteLine($"Scale: {Desktop.Scale(175)} %");
 const int Width = 2432, Height = 1368;
 try
 {
-    using (var app = Open(Clips(0.5)))
+    using (var app = Open(Clips(0.5), "Summer evening"))
     {
         Fit(app, Width, Height);
         app.Get("Watch video, Balloon festival*");
@@ -193,10 +227,15 @@ try
 
         StopHighlights(app, 36.5);
         app.Click("Show all 6 clips");
+        // Version 1.0 only noticed while it played that another clip had begun.
+        Go(app, 12);
+        Check(app.Has("Go back, Highlights  ·  2 of 6", 4), "a jump while it's paused marks the clip there");
+        Go(app, 36.5);
+        Check(app.Has("Go back, Highlights  ·  4 of 6", 4), "and so does the jump back");
         Take(app, "4-clips");
         app.Close();
     }
-    // Without the slow clip: the app would explain why it can't export the original quality.
+    // Without the slow clip, the song and the fades: the app would explain why it can't export the original quality.
     using (var app = Open(Clips(1)))
     {
         Fit(app, Width, Height);
