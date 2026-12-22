@@ -24,11 +24,11 @@
     <string name="fades_choose_black">Fade through black</string>
     <string name="fades_is">A crossfade overlaps your clips, so the highlights get slightly shorter.</string>
 
-    <!-- Why the export can't be an untouched copy -->
-    <string name="export_why_music">Original isn’t available because an untouched copy can’t hold music.</string>
-    <string name="export_why_fades">Original isn’t available because an untouched copy can’t hold fades.</string>
-    <string name="export_why_both">Original isn’t available because an untouched copy can’t hold music and fades.</string>
-    <string name="export_nor_music">An untouched copy can’t hold music either.</string>
-    <string name="export_nor_fades">An untouched copy can’t hold fades either.</string>
-    <string name="export_nor_both">An untouched copy can’t hold music and fades either.</string>
+    <!-- Why the export can't be in original quality -->
+    <string name="export_why_music">Original isn’t available because it can’t hold music.</string>
+    <string name="export_why_fades">Original isn’t available because it can’t hold fades.</string>
+    <string name="export_why_both">Original isn’t available because it can’t hold music and fades.</string>
+    <string name="export_nor_music">Original can’t hold music either.</string>
+    <string name="export_nor_fades">Original can’t hold fades either.</string>
+    <string name="export_nor_both">Original can’t hold music and fades either.</string>
 </resources>

@@ -36,7 +36,7 @@
     <string name="export_about">About %1$s</string>
     <string name="export_up_to">Up to %1$s</string>
     <string name="export_original">Original</string>
-    <string name="export_original_is">No quality loss</string>
+    <string name="export_original_is">Best quality</string>
     <string name="export_4k">4K</string>
     <string name="export_lines">%1$dp</string>
     <string name="export_2160_is">Sharpest</string>
@@ -61,7 +61,7 @@
     <string name="export_why_shape">Original isn’t available because “%1$s” has a different size, shape or rotation.</string>
     <string name="export_why_picture">Original isn’t available because “%1$s” was recorded with different settings.</string>
     <string name="export_why_sound">Original isn’t available because “%1$s” has a different kind of sound.</string>
-    <string name="export_why_format">Original isn’t available because “%1$s” is a kind of video that can’t be copied untouched.</string>
+    <string name="export_why_format">Original isn’t available because “%1$s” is a kind of video that can’t be copied.</string>
     <string name="export_why_adjusted">Original isn’t available because “%1$s” has a changed speed or volume.</string>
     <string name="export_why_adjusted_more">Original isn’t available because “%1$s” and %2$d more have a changed speed or volume.</string>
 

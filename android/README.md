@@ -2,7 +2,7 @@
 
 The Android version of [simple_video_editor](../README.md): pick the best moments out of long videos and join them into one growing highlights video. It is a native app for phones and tablets with Android 10 or later. Its name there is **Simple Video Highlights**, or just **Highlights** under the icon.
 
-It works like the Mac app: one tap adds the last few seconds while the video plays on, clips are trimmed to the frame, loud moments are found for you, and the result is exported untouched or at a size you choose. The app has no access to your files or the internet. You pick the videos it may read. See the [privacy policy](https://github.com/lowkeyspectator/simple_video_editor/blob/main/PRIVACY.md).
+It works like the Mac app: one tap adds the last few seconds while the video plays on, clips are trimmed to the frame, loud moments are found for you, and the result is exported in original quality or at a size you choose. The app has no access to your files or the internet. You pick the videos it may read. See the [privacy policy](https://github.com/lowkeyspectator/simple_video_editor/blob/main/PRIVACY.md).
 
 ## Using it
 
