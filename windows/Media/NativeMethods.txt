@@ -123,6 +123,7 @@ IPropertyStore
 PKEY_Media_Duration
 PropVariantClear
 GetObject
+BITMAP
 CreateCompatibleDC
 GetDIBits
 DeleteDC
