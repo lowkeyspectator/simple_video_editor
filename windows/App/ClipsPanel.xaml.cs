@@ -28,14 +28,17 @@ public sealed partial class ClipsPanel : UserControl
         switch (e.PropertyName)
         {
             case nameof(Editor.Shots) or nameof(Editor.Located) or nameof(Editor.Looking) or nameof(Editor.Showing): Update(); break;
+            case nameof(Editor.Total): Count(); break;
             case nameof(Editor.PlayingShot): Follow(); break;
             case nameof(Editor.Securing): Look.Spin(Copying, editor.Securing); break;
         }
     }
 
+    private void Count() => Summary.Text = $"{Look.Clips(editor.Shots.Count)}  ·  {Clock.Text(editor.Total)}";
+
     private void Update()
     {
-        Summary.Text = $"{Look.Clips(editor.Shots.Count)}  ·  {Clock.Text(editor.Total)}";
+        Count();
         // While a clip is in the air, the list already has the order it may end up in.
         if (lifted) return;
         // Only what differs changes, so the rest stays where it is and the list doesn't jump.
@@ -84,6 +87,8 @@ public sealed partial class ClipsPanel : UserControl
     /// <summary>The panel was opened: shows the clip that is playing, or the newest one.</summary>
     public void Arrive()
     {
+        // Only made now, which lets the window appear sooner.
+        if (editor.Finishes && Foot.Children.Count == 1) Foot.Children.Insert(0, new FinishControls());
         if (items.Count == 0) return;
         List.UpdateLayout();
         List.ScrollIntoView(items[Math.Clamp(editor.PlayingShot ?? items.Count - 1, 0, items.Count - 1)]);

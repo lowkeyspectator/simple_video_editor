@@ -24,8 +24,8 @@ public sealed partial class MainView
 
     private static bool OnMedia(Showing s) => s.Screen != Screen.Library;
     private bool Typing => FocusManager.GetFocusedElement(XamlRoot) is TextBox;
-    /// <summary>A menu needs its keys itself, though they come by here first.</summary>
-    private bool MenuOpen => VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Any(p => p.Child is MenuFlyoutPresenter);
+    /// <summary>A menu needs its keys itself, though they come by here first. So does the sheet with the volume of the music.</summary>
+    private bool MenuOpen => VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Any(p => p.Child is MenuFlyoutPresenter or FlyoutPresenter);
 
     /// <summary>A tap can leave the focus on something that has gone, or on what is around this view, and then letters wouldn't arrive here.</summary>
     private void KeepFocus()

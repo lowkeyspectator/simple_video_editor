@@ -114,6 +114,13 @@ public sealed partial class MainView
             await editor.RelinkAsync(clip, file.Path, async doubt => await AskAsync("Is this the right video?", doubt, "Use this video", "Cancel") == ContentDialogResult.Primary);
     }
 
+    public async Task PickMusicAsync()
+    {
+        var picker = new FileOpenPicker(window.AppWindow.Id) { CommitButtonText = "Use music", SuggestedStartLocation = PickerLocationId.MusicLibrary, SettingsIdentifier = "music" };
+        picker.FileTypeChoices.Add("Music", [.. Editor.MusicKinds]);
+        if (await picker.PickSingleFileAsync() is { } file) await editor.AddMusicAsync(file.Path);
+    }
+
     // MARK: Export
 
     private ExportDialog? export;

@@ -37,7 +37,7 @@ public static class Menus
     }
 
     private static string Pace(double pace) => pace == 1 ? "Normal" : Look.Rate(pace);
-    private static string Level(double level) => level == 0 ? "Muted" : Look.Percent(level);
+    public static string Level(double level) => level == 0 ? "Muted" : Look.Percent(level);
 
     /// <summary>Slow motion and sound for one clip.</summary>
     public static void AddClipChoices(IList<MenuFlyoutItemBase> items, Shot shot)

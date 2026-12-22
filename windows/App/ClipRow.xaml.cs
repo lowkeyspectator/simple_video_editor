@@ -68,7 +68,7 @@ public sealed partial class ClipRow : UserControl
         else
         {
             items.Add(Menus.Item("Trim clip", "\uE8C6", () => editor.Show(Showing.Trim(id)), "Enter"));
-            items.Add(Menus.Item("Play all from here", "\uE768", () => editor.Show(Showing.Reel, editor.Shots.Take(i).Sum(s => s.Duration), play: true)));
+            items.Add(Menus.Item("Play all from here", "\uE768", () => editor.Show(Showing.Reel, editor.StartOf(i), play: true)));
             items.Add(Menus.Item("Duplicate", "\uE8C8", () => editor.Duplicate(id)));
             items.Add(new MenuFlyoutSeparator());
             Menus.AddClipChoices(items, shot);
