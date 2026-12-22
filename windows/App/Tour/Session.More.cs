@@ -20,7 +20,7 @@ internal sealed partial class Session
         Rest(0.35);
     }
 
-    /// <summary>Closes the app and tells how it ended. Zero is how it should be.</summary>
+    /// <summary>Closes the app and tells how it ended. Zero is how it should be, and -1 means that it didn't.</summary>
     public int End()
     {
         AskToClose();

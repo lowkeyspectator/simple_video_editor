@@ -52,6 +52,7 @@ internal sealed partial class Session : IDisposable
         try { Desktop.Activate(Window); }
         catch { Dispose(); throw; }     // or the next one would only wake this one up
         if (!Desktop.Front(0)) Check(false, "the app's window comes to the front");
+        Thread.Sleep(300);      // Windows can lose a click in the first moment that the window is there
     }
 
     /// <summary>Watches the middle of the screen for some seconds, and keeps a picture whenever it has changed. Returns when that was.</summary>

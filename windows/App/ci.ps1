@@ -31,8 +31,6 @@ if ($env:GITHUB_ACTIONS) {
 $exe = Get-Item windows\artifacts\tour\simple_video_editor.exe
 $tour = Get-ChildItem windows\artifacts\bin\Tour -Recurse -Filter tour.exe | Select-Object -First 1
 Step 'Tour' { & $tour.FullName $exe.FullName windows\App\Tour\videos $out }
-# Only once: what crashes the app when it closes?
-& $tour.FullName $exe.FullName windows\App\Tour\videos $out mistakes closing
 
 $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\$arch\cdb.exe"
 Write-Host "The debugger is $(if (Test-Path $cdb) { 'there' } else { 'missing' })."

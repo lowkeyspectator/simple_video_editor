@@ -21,7 +21,7 @@ public sealed class Follower
     {
         this.next = next;
         timer.IsRepeating = false;
-        timer.Tick += (_, _) => Follow();
+        timer.Tick += (_, _) => Careful.Do(Follow);
     }
 
     /// <summary>Catches up, and works out when to do that again. Also called when playing begins or ends, and when there is more to see.</summary>

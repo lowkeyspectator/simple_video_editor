@@ -64,7 +64,7 @@ public sealed partial class Rail : Grid
             AutomationProperties.SetName(this, "Position in video");
         }
 
-        SizeChanged += (_, _) => Arrange();
+        SizeChanged += (_, _) => Careful.Do(Arrange);
         PointerPressed += Pressed;
         PointerMoved += Moved;
         PointerReleased += Released;

@@ -569,6 +569,19 @@ Part("export", () =>
     using (var picture = Desktop.Capture(Desktop.Whole)) picture.Save(Path.Combine(Out, "share.png"));
     Desktop.CloseShare(660, 440);
     app.Click("Done");
+    // The same name once more. Windows asks whether to replace that video, and then another program opens it.
+    app.Keys(Ctrl, 'E');
+    app.Get("Export highlights");
+    app.Click("480p, Smallest file");
+    app.Click("Export…", ControlType.Button);
+    Name(app, file);
+    app.Click("Yes", ControlType.Button);
+    app.Get("Exporting highlights");
+    using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read)) app.Has("Your highlights are ready", 120);
+    Rest(0.8);
+    app.Shot("exported-other-name");
+    Check(File.Exists(Path.Combine(root, "Finished highlights 2.mp4")) && app.Names().Any(n => n.Contains("“Finished highlights.mp4” is open in another app")), "a video that another program has open is kept, and the new one gets another name");
+    app.Click("Done");
     app.Close();
 });
 
@@ -787,6 +800,65 @@ Part("trouble", () =>
 });
 
 // What happens outside of the app while it is open.
+// One mistake on purpose. The app has to note it and go on.
+Part("mistakes", () =>
+{
+    foreach (var where in (string[])["a method that waited", "the queue", "an event of XAML"])
+    {
+        Environment.SetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_STUMBLE", where);
+        try
+        {
+            using var app = new Session(exe, Home("mistakes", videos));
+            app.Size(1100, 800);
+            Rest(1.5);
+            var noted = Notes("mistakes", "problems.txt").Contains($"On purpose, in {where}.");
+            app.Click("Watch video, Sunset on the lake*");
+            Check(app.Has("Pause") && noted, $"after a mistake in {where} the app goes on, and it was noted");
+            File.Delete(Path.Combine(root, "mistakes", "problems.txt"));
+        }
+        finally { Environment.SetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_STUMBLE", null); }
+    }
+});
+
+// Something is always still on its way when the app is closed. It used to crash the app then.
+Part("closing", () =>
+{
+    var files = new[] { "City*", "Beach*", "Final*" }.Select(f => Directory.GetFiles(videos, f)[0]).ToArray();
+    (string Name, Action<Session> Do)[] ends =
+    [
+        ("a clip was removed", app =>
+        {
+            app.Click("Show all 3 clips");
+            app.Click("Clip 3 of 3*");
+            app.Get("Go back, Trim clip 3");
+            app.Keys(0x2E);
+            app.Has("Show all 2 clips");
+        }),
+        ("a video was closed", app =>
+        {
+            app.Click("Watch video, Sunset on the lake*");
+            app.Get("Pause");
+            app.Keys(Alt, Left);
+            app.Has("Watch video, Sunset on the lake*");
+        }),
+        ("a video was opened", app => app.Click("Watch video, Sunset on the lake*")),
+        ("the list was opened", app => app.Click("Show all 3 clips")),
+        ("the start", _ => { }),
+        ("a search", app => { app.Keys(Ctrl, 'F'); Desktop.Type("snow"); }),
+    ];
+    var (times, wrong) = (0, new List<string>());
+    for (; times < 3 * ends.Length; times++)
+    {
+        var home = Home("closing", videos);
+        File.WriteAllText(Path.Combine(home, "highlights.json"), System.Text.Json.JsonSerializer.Serialize(new { shots = files.Select(f => Saved(f, 2, 9, 16)) }));
+        var (name, act) = ends[times % ends.Length];
+        using var app = new Session(exe, home);
+        act(app);
+        if (app.End() is not 0 and var code) wrong.Add($"0x{code:X8} after {name}");
+    }
+    Check(wrong.Count == 0, $"closed right after something else, the app ends as it should ({times - wrong.Count} of {times} times{string.Concat(wrong.Select(w => $", {w}"))})");
+});
+
 Part("outside", () =>
 {
     Desktop.Dark(false);
@@ -982,79 +1054,6 @@ if (parts.Contains("often")) Part("often", () =>
             catch (Exception e) when (!app.Running) { Console.WriteLine($"        {e.Message}"); }
         }
         Check(app.Running, $"after {done} times it still runs{(app.Running ? "" : $" ({string.Join(", ", last)}, gone at {clock.Elapsed.TotalSeconds:0.0})")}");
-    }
-});
-
-// Only once: does the app live on after a mistake in one of these places?
-if (parts.Contains("mistakes")) Part("mistakes", () =>
-{
-    foreach (var place in (string[])["a timer", "the queue", "a method that waits", "an event of XAML", "an event of the window"])
-    {
-        Environment.SetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_TRY", place);
-        var home = Home("mistakes", videos);
-        File.Delete(Path.Combine(home, "problems.txt"));
-        var began = DateTime.Now;
-        var app = new Session(exe, home);
-        app.Size(1100, 800);
-        Rest(3);
-        var alive = app.Running;
-        Console.WriteLine($"        after a mistake in {place} the app {(alive ? "goes on" : "is gone")}, it ended with 0x{app.End():X8}, and noted “{Notes("mistakes", "problems.txt").Split('\n').ElementAtOrDefault(1)?.Trim()}”");
-        if (!alive) Console.WriteLine(Crashes(began));
-    }
-    Environment.SetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_TRY", null);
-    File.Delete(Path.Combine(root, "mistakes", "problems.txt"));
-});
-
-// Only once: what crashes the app when its window closes in the usual way, and does that never happen in the other way?
-if (parts.Contains("closing")) Part("closing", () =>
-{
-    var files = new[] { "City*", "Beach*", "Final*" }.Select(f => Directory.GetFiles(videos, f)[0]).ToArray();
-    (string Name, Action<Session> Do)[] ends =
-    [
-        ("a clip was removed", app =>
-        {
-            app.Click("Show all 3 clips");
-            app.Click("Clip 3 of 3*");
-            app.Get("Go back, Trim clip 3");
-            app.Keys(0x2E);
-            app.Has("Show all 2 clips");
-        }),
-        ("a video was closed", app =>
-        {
-            app.Click("Watch video, Sunset on the lake*");
-            app.Get("Pause");
-            app.Keys(Alt, Left);
-            app.Has("Watch video, Sunset on the lake*");
-        }),
-        ("a video was opened", app => app.Click("Watch video, Sunset on the lake*")),
-        ("the list was opened", app => app.Click("Show all 3 clips")),
-        ("the start", _ => { }),
-        ("a search", app => { app.Keys(Ctrl, 'F'); Desktop.Type("snow"); }),
-    ];
-    foreach (var usual in (bool[])[true, false])
-    {
-        Environment.SetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_SLOWLY", usual ? "1" : null);
-        var (clock, told) = (Stopwatch.StartNew(), 0);
-        var (times, crashes) = (new int[ends.Length], new int[ends.Length]);
-        for (var i = 0; clock.Elapsed.TotalSeconds < 170; i++)
-        {
-            var home = Home("closing", videos);
-            File.WriteAllText(Path.Combine(home, "highlights.json"), System.Text.Json.JsonSerializer.Serialize(new { shots = files.Select(f => Saved(f, 2, 9, 16)) }));
-            File.Delete(Path.Combine(home, "thrown.txt"));
-            var began = DateTime.Now;
-            var app = new Session(exe, home);
-            var which = i % ends.Length;
-            ends[which].Do(app);
-            var code = app.End();
-            times[which]++;
-            if (code == 0) continue;
-            crashes[which]++;
-            if (told++ >= 3) continue;
-            Console.WriteLine($"        it ended with 0x{code:X8} after {ends[which].Name}. What was thrown last:");
-            foreach (var thrown in Notes("closing", "thrown.txt").Split("\n\n", StringSplitOptions.RemoveEmptyEntries).TakeLast(4)) Console.WriteLine(thrown[..Math.Min(thrown.Length, 2600)] + "\n");
-            Console.WriteLine(Crashes(began));
-        }
-        Console.WriteLine($"        closing {(usual ? "in the usual way" : "at once")}: {string.Join(", ", ends.Select((e, i) => $"{crashes[i]} crashes of {times[i]} after {e.Name}"))}");
     }
 });
 

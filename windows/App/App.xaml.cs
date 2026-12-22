@@ -40,12 +40,6 @@ public sealed partial class App : Application
             if (e.Exception is OperationCanceledException) return;
             lock (behind) { behind.Enqueue(e.Exception); if (behind.Count > 4) behind.Dequeue(); }
         };
-#if DRIVE
-        AppDomain.CurrentDomain.FirstChanceException += (_, e) =>
-        {
-            if (Slowly || e.Exception is not OperationCanceledException) Jot("thrown.txt", $"{DateTime.Now:HH:mm:ss.fff} {e.Exception.GetType()}: {e.Exception.Message}\n{Environment.StackTrace}\n\n");
-        };
-#endif
         InitializeComponent();
         UnhandledException += (_, e) =>
         {
@@ -53,6 +47,8 @@ public sealed partial class App : Application
             // Everything is saved as it happens, so carrying on is better than losing a running export.
             e.Handled = Window is not null;
         };
+        // Nothing helps on any other thread. But a bug report can say what it was.
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Note((Exception)e.ExceptionObject);
     }
 
     protected override void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
@@ -67,7 +63,7 @@ public sealed partial class App : Application
         Reached("editor");
         Window = new();
         Reached("window");
-        Editor.Start();
+        Careful.Do(Editor.Start);       // whatever happens in there, the window has to be seen
         Window.Appear();
 
         Open(Environment.GetCommandLineArgs());
@@ -80,38 +76,24 @@ public sealed partial class App : Application
                 ILaunchActivatedEventArgs launch => [.. Words().Matches(launch.Arguments).Select(m => m.Value.Trim('"'))],
                 _ => []
             };
-            Window.DispatcherQueue.TryEnqueue(() => Open(words));
+            Careful.Later(() => Open(words));
         };
 #if DRIVE
-        // Only once: does the app live on after a mistake in one of these?
-        var queue = Window.DispatcherQueue;
-        switch (Environment.GetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_TRY"))
-        {
-            case "a timer":
-                held = queue.CreateTimer();
-                held.Interval = TimeSpan.FromSeconds(1);
-                held.IsRepeating = false;
-                held.Tick += (_, _) => throw new InvalidOperationException("On purpose, in a timer.");
-                held.Start();
-                break;
-            case "the queue": Task.Delay(1000).ContinueWith(_ => queue.TryEnqueue(() => throw new InvalidOperationException("On purpose, in the queue."))); break;
-            case "a method that waits": Later(); break;
-            case "an event of XAML": Window.View.SizeChanged += (_, _) => throw new InvalidOperationException("On purpose, in an event of XAML."); break;
-            case "an event of the window": Window.AppWindow.Changed += (_, _) => throw new InvalidOperationException("On purpose, in an event of the window."); break;
-        }
-
-        static async void Later()
-        {
-            await Task.Delay(1000);
-            throw new InvalidOperationException("On purpose, after waiting.");
-        }
+        Stumble(Environment.GetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_STUMBLE"));
 #endif
     }
 
 #if DRIVE
-    private static Microsoft.UI.Dispatching.DispatcherQueueTimer? held;
-    // Only once: what crashes the app when its window closes in the usual way?
-    public static readonly bool Slowly = Environment.GetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_SLOWLY") is not null;
+    /// <summary>One mistake on purpose. The tour looks whether the app lives on.</summary>
+    private static async void Stumble(string? where)
+    {
+        var left = where is null ? 0 : 1;
+        void Fall() { if (left-- > 0) throw new InvalidOperationException($"On purpose, in {where}."); }
+        if (where == "an event of XAML") Window.View.SizeChanged += (_, _) => Fall();
+        await Task.Delay(1000);
+        if (where == "the queue") Careful.Later(Fall);
+        if (where == "a method that waited") Fall();
+    }
 #endif
 
     /// <summary>Icons grow with the text size that is chosen in Windows, but half as much, so the words keep their room.</summary>
@@ -155,9 +137,12 @@ public sealed partial class App : Application
         jotting = false;
     }
 
+    private static int noted;
+
     /// <summary>Keeps the details of something unexpected, for a bug report.</summary>
     public static void Note(Exception e)
     {
+        if (Interlocked.Increment(ref noted) > 50) return;      // the same mistake can come with every frame
         try
         {
             string causes;

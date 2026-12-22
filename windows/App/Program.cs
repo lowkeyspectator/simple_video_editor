@@ -17,7 +17,7 @@ public static class Program
         App.Reached("no other copy");
         Application.Start(_ =>
         {
-            SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
+            SynchronizationContext.SetSynchronizationContext(new Careful(DispatcherQueue.GetForCurrentThread()));
             new App();
         });
     }

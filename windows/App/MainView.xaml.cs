@@ -28,14 +28,15 @@ public sealed partial class MainView : UserControl
         // Also when a button under the pointer handles the press itself.
         Root.AddHandler(PointerPressedEvent, new PointerEventHandler(Pressed), handledEventsToo: true);
         foreach (var end in (RoutedEvent[])[PointerReleasedEvent, PointerCanceledEvent, PointerCaptureLostEvent])
-            Root.AddHandler(end, new PointerEventHandler((_, _) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, KeepFocus)), handledEventsToo: true);
+            Root.AddHandler(end, new PointerEventHandler((_, _) => Careful.Later(KeepFocus, Microsoft.UI.Dispatching.DispatcherQueuePriority.Low)), handledEventsToo: true);
         Clips.Hovers += Hint;
         editor.PropertyChanged += Changed;
         Library.Filled += () => filled.TrySetResult();
-        Look.Desktop.TextScaleFactorChanged += (_, _) => DispatcherQueue.TryEnqueue(Fit);
-        SizeChanged += (_, _) => Fit();
-        LibraryCommands.SizeChanged += (_, _) => Fit();
-        AppName.SizeChanged += (_, _) => Fit();
+        Look.Desktop.TextScaleFactorChanged += (_, _) => Careful.Later(Fit);
+        // A mistake in one of these would come back for ever, because XAML starts over with its layout.
+        SizeChanged += (_, _) => Careful.Do(Fit);
+        LibraryCommands.SizeChanged += (_, _) => Careful.Do(Fit);
+        AppName.SizeChanged += (_, _) => Careful.Do(Fit);
         Loaded += (_, _) =>
         {
             XamlRoot.Changed += (_, _) => Fit();        // the window went to a screen with another scale

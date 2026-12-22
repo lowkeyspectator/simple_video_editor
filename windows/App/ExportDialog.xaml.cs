@@ -17,7 +17,7 @@ public sealed partial class ExportDialog : ContentDialog
         this.window = window;
         InitializeComponent();
         Loaded += (_, _) => Fit();
-        SizeChanged += (_, _) => Fit();
+        SizeChanged += (_, _) => Careful.Do(Fit);
     }
 
     /// <summary>A narrow window gets a narrower dialog.</summary>

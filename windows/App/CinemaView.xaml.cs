@@ -19,7 +19,7 @@ public sealed partial class CinemaView : UserControl
         follower = new(time => Shown ? Dock.NextChange(time) : double.PositiveInfinity);
         App.Player.Screen += chain => Native.Show(Film, chain);
         Native.Show(Film, App.Player.SwapChain);
-        Film.SizeChanged += (_, _) => FitFilm();
+        Film.SizeChanged += (_, _) => Careful.Do(FitFilm);
         Film.CompositionScaleChanged += (_, _) => FitFilm();
         Collection.OverVideo = true;
         Motion.Appear(Controls, seconds: 0.23);

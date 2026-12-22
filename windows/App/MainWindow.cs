@@ -30,9 +30,9 @@ public sealed partial class MainWindow : Window
         else View.Solid();
 
         Place();
-        View.LayoutUpdated += KeepButtonsClickable;
+        View.LayoutUpdated += (_, _) => Careful.Do(KeepButtonsClickable);
         // Movement along the title bar doesn't reach the view by itself.
-        edge.PointerMoved += (_, e) => View.TitleBarMoved(e.Point);
+        edge.PointerMoved += (_, e) => Careful.Do(() => View.TitleBarMoved(e.Point));
         View.ActualThemeChanged += (_, _) => DressButtons();
         // Meanwhile a drive may have been plugged in, or a folder changed that Windows can't watch.
         Activated += (_, e) =>
@@ -40,16 +40,16 @@ public sealed partial class MainWindow : Window
             if (e.WindowActivationState == WindowActivationState.Deactivated) away = true;
             else if (away) { away = false; App.Editor.Refresh(); }
         };
-        AppWindow.Changed += (_, e) => Moved(e);
+        AppWindow.Changed += (_, e) => Careful.Do(() => Moved(e));
         AppWindow.Closing += async (_, e) =>
         {
-            Remember();
+            Careful.Do(Remember);
             if (!App.Editor.Unfinished && !App.Editor.Exporting) { End(); return; }
             e.Cancel = true;
             if (asking) return;
             asking = true;
-            if (await View.MayCloseAsync()) { End(); Close(); }
-            asking = false;
+            try { if (await View.MayCloseAsync()) End(); }
+            finally { asking = false; }
         };
 #if DRIVE
         // Once a second: how often the layout was worked out, how many frames were drawn, and how long the slowest took.
@@ -66,13 +66,7 @@ public sealed partial class MainWindow : Window
         each.Start();
         FocusManager.GotFocus += (_, e) => App.Jot("focus.txt", $"{e.NewFocusedElement?.GetType().Name ?? "nothing"} ");
 #endif
-        Closed += (_, _) =>
-        {
-#if DRIVE
-            if (App.Slowly) { PutAway(); return; }
-#endif
-            End();
-        };
+        Closed += (_, _) => End();
     }
 
 #if DRIVE
@@ -117,23 +111,13 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void End()
     {
-#if DRIVE
-        if (App.Slowly) { View.LayoutUpdated -= KeepButtonsClickable; return; }
-#endif
         Native.Hide(Handle);
-        PutAway();
+        // Whatever hangs, nothing may stay behind that nobody sees. The next start would only wake that up.
+        new Thread(() => { Thread.Sleep(5000); Native.End(); }) { IsBackground = true }.Start();
+        Careful.Do(App.Editor.Dispose);
+        Careful.Do(App.Player.Dispose);
+        Careful.Do(App.Engine.Dispose);
         Native.End();
-    }
-
-    private static void PutAway()
-    {
-        try
-        {
-            App.Editor.Dispose();
-            App.Player.Dispose();
-            App.Engine.Dispose();
-        }
-        catch (Exception e) { App.Note(e); }
     }
 
     // MARK: Where it is
@@ -220,7 +204,7 @@ public sealed partial class MainWindow : Window
     private RectInt32[] holes = [];
 
     /// <summary>The top of the window drags it around, except where our own buttons are.</summary>
-    private void KeepButtonsClickable(object? sender, object e)
+    private void KeepButtonsClickable()
     {
         var k = View.XamlRoot?.RasterizationScale ?? 1;
         var next = View.InTitleBar.Where(b => b.ActualWidth > 0 && b.IsLoaded && Shown(b)).Select(b =>
@@ -229,8 +213,8 @@ public sealed partial class MainWindow : Window
             return new RectInt32((int)(r.X * k), (int)(r.Y * k), (int)Math.Ceiling(r.Width * k), (int)Math.Ceiling(r.Height * k));
         }).ToArray();
         if (next.SequenceEqual(holes)) return;
-        holes = next;
         edge.SetRegionRects(NonClientRegionKind.Passthrough, next);
+        holes = next;
     }
 
     /// <summary>Whether neither it nor anything around it is hidden.</summary>
