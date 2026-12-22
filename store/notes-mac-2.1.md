@@ -1,0 +1,47 @@
+<!--
+DRAFT, written on 22 December 2026 from commit 3b77a0f. Before publishing:
+1. Decide the places in [BRACKETS].
+2. Compare every line with the finished app.
+3. Update PRIVACY.md on main first, because the app now keeps a copy of the music.
+4. Delete this comment.
+Title of the release: simple_video_editor 2.1 for Mac. Tag: mac-v2.1
+-->
+Pick the best moments out of long videos and join them into one highlights video.
+
+**Needs:** a Mac with Apple silicon and macOS 15 or later. Tested on macOS 27.3.
+
+## New in 2.1
+
+- **"Original" exports now play correctly on Windows [and Android].** Files made with 2.0 don't change, so export those videos again if they're meant for Windows.
+- **Music.** Click **Add music** under your clips. The song plays under the whole video, repeats if it's shorter, and fades out at the end.
+- **Fades between clips:** a crossfade, or a fade through black.
+- **The sound shows along the trim strip**, so you can see where it's quiet.
+- **Finds videos that were moved.** If a video with the same name and size is in the folder you chose, the app uses it by itself. Otherwise, click **Find video…** on the clip.
+
+## Install
+
+1. Download `simple_video_editor-2.1-mac.zip` below, open it, and move **simple_video_editor** to your Applications folder. If you have version 2.0, replace it. Your highlights stay.
+2. Open the app. macOS asks once if you want to open something downloaded from the internet. Click **Open**.
+3. The app lists the videos in your Downloads folder, so macOS asks for permission. You can choose another folder from the **…** menu.
+
+The app is signed, and Apple has checked it for malware (notarized).
+
+## What it does
+
+- **Keeps a moment in one click.** Watch until just after it, then click **Add last 8 seconds**. Trim, split and reorder clips afterwards.
+- **Finds loud moments**, such as cheers, and lets you jump between them.
+- **Exports without quality loss.** "Original" copies the recorded picture and sound. Only the few pictures right after a cut are encoded again. You can also choose 1080p, 720p or 480p, or 4K for 4K footage.
+- **Fits any shape:** wide, upright, square or 4:5, as HEVC or as H.264 for older devices.
+- **Changes the speed and volume of each clip.**
+- **Keeps its own copy of the footage each clip uses**, so you can delete the original videos.
+
+Your videos stay on your Mac. The app doesn't connect to the internet or collect anything.
+
+## Known problems
+
+- **"Original" can't hold music, fades, or clips with their own speed or volume.** Choose 1080p or another quality for those.
+- **"Original" is new inside.** [It was tested with footage from Apple's encoders, but not yet with footage from many different cameras and phones.] If a video looks wrong, choose 1080p and tell us which camera it came from.
+- **The Windows tests ran on virtual machines**, not on an ordinary PC.
+- **HDR footage loses its HDR colours** in every quality except "Original", so it can look different.
+
+More details are in the [review](https://github.com/lowkeyspectator/simple_video_editor/blob/mac-v2.1/docs/REVIEW.md). Please report anything else under [Issues](https://github.com/lowkeyspectator/simple_video_editor/issues).
