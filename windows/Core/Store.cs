@@ -13,6 +13,9 @@ public sealed partial class Store(string home)
     public string Copies { get; } = Path.Combine(home, "Shots");
     private string List => Path.Combine(Home, "highlights.json");
     private string Backup => Path.Combine(Home, "highlights-backup.json");
+    private const string Unreadable = "highlights-unreadable-*.json";
+    /// <summary>An empty file that says: the list had no clips when the app was opened the last time, and they are only in the backup.</summary>
+    private string Mark => Path.Combine(Home, "highlights-emptied");
 
     // MARK: The list
 
@@ -32,6 +35,7 @@ public sealed partial class Store(string home)
         {
             (opened, kept) = (data, project.Other);
             Finish = Finish.From(kept);
+            emptied = project.Shots.Count == 0 && Empty(data);
             return (project.Shots, null);
         }
         unread = true;
@@ -50,6 +54,8 @@ public sealed partial class Store(string home)
 
     // The list as it was read. Without one, nobody knows which copies are still needed.
     private byte[]? opened;
+    // It says itself that there are no clips. That is something else than clips nobody understands, or no word about them.
+    private bool emptied;
     // What the list had besides its clips. Written back untouched, but for music and fades that someone changed.
     private Dictionary<string, JsonElement>? kept;
     // There is a list nobody has read. It must never be written over.
@@ -92,8 +98,7 @@ public sealed partial class Store(string home)
     private static Project? Read(byte[] data)
     {
         Project project;
-        // Some editors begin a file with three bytes that only say it is UTF-8.
-        try { project = JsonSerializer.Deserialize(data.AsSpan(data.AsSpan().StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]) ? 3 : 0), Json.Saved.Project) ?? new(); }
+        try { project = JsonSerializer.Deserialize(Text(data).Span, Json.Saved.Project) ?? new(); }
         catch (Exception e) when (e is JsonException or NotSupportedException) { return null; }
         var ids = new HashSet<Guid>();
         return project with { Shots = [.. (project.Shots ?? []).Select(Mended).OfType<Shot>().Select(s => ids.Add(s.Id) ? s : s with { Id = Guid.NewGuid() })] };
@@ -111,6 +116,20 @@ public sealed partial class Store(string home)
                 Volume = s.Volume is { } volume && double.IsFinite(volume) ? volume : null,
             };
         }
+    }
+
+    /// <summary>Without the three bytes that some editors begin a file with. They only say that it is UTF-8.</summary>
+    private static ReadOnlyMemory<byte> Text(byte[] data) => data.AsMemory(data.AsSpan().StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]) ? 3 : 0);
+
+    /// <summary>Whether the list says itself that it has no clips.</summary>
+    private static bool Empty(byte[] data)
+    {
+        try
+        {
+            using var all = JsonDocument.Parse(Text(data), new() { AllowTrailingCommas = Json.Saved.Options.AllowTrailingCommas, CommentHandling = Json.Saved.Options.ReadCommentHandling });
+            return all.RootElement is { ValueKind: JsonValueKind.Object } list && list.TryGetProperty("shots", out var shots) && shots.ValueKind == JsonValueKind.Array && shots.GetArrayLength() == 0;
+        }
+        catch (JsonException) { return false; }
     }
 
     /// <param name="finish">Without one, music and fades stay as they were read.</param>
@@ -297,20 +316,30 @@ public sealed partial class Store(string home)
 
     /// <summary>
     /// Keeps the list as it was when the app opened, in case something goes wrong later, and removes copies that neither
-    /// it nor the one before it uses any more. Never touches files it didn't make, and does nothing if there was no list.
+    /// it nor the one before it uses any more. An empty list doesn't replace the one before it, but at the second start
+    /// without any clips that one goes, too. Never touches files it didn't make, and does nothing if there was no list.
     /// </summary>
     /// <param name="tunes">Songs that nobody uses any more go, too. A version that does nothing with music leaves them all alone.</param>
     public void Tidy(IReadOnlyCollection<Shot> shots, bool tunes = false)
     {
-        if (opened is null) return;
         try
         {
+            // While a damaged list lies here, the backup may be the only one that still has its clips.
+            if (emptied && File.Exists(Backup) && !Directory.EnumerateFiles(Home, Unreadable).Any())
+            {
+                // If another program has the backup, the mark stays, and the next start tries again.
+                if (File.Exists(Mark)) { File.Delete(Backup); File.Delete(Mark); }
+                else File.Create(Mark).Dispose();
+            }
+            else Delete(Mark);
+
+            if (opened is null) return;
             var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             Use(shots, kept);
             // An unreadable one means nobody can tell what is still needed, so everything stays.
             var sure = !File.Exists(Backup) || Read(Backup) is { } before && Use(before.Shots, before.Other);
             // Somebody may still want to rescue what is in a damaged list.
-            foreach (var old in Directory.EnumerateFiles(Home, "highlights-unreadable-*.json")) used.UnionWith(Mentioned().Matches(File.ReadAllText(old)).Select(m => m.Value));
+            foreach (var old in Directory.EnumerateFiles(Home, Unreadable)) used.UnionWith(Mentioned().Matches(File.ReadAllText(old)).Select(m => m.Value));
             if (shots.Count > 0) Write(Backup, opened);
             if (!sure || !Directory.Exists(Copies)) return;
             foreach (var file in Directory.EnumerateFiles(Copies))

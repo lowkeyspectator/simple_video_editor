@@ -403,6 +403,116 @@ public class StoreTests
     }
 
     [Fact]
+    public void FreesTheCopiesOnceTheListHasBeenEmptyTwice()
+    {
+        using var bench = new Bench();
+        var (shot, copy) = Kept(bench, "a", "0123456789abcdef.mp4");
+        new Store(bench.Home).Save([shot]);
+        string backup = Path.Combine(bench.Home, "highlights-backup.json"), mark = Path.Combine(bench.Home, "highlights-emptied");
+        void Use(params Shot[] then) { var store = new Store(bench.Home); store.Tidy(store.Load().Shots); store.Save(then); }
+
+        Use();
+        // The first start after everything was removed still keeps the copy.
+        Use();
+        Assert.True(File.Exists(copy) && File.Exists(backup) && File.Exists(mark));
+        Use();
+        Assert.False(File.Exists(copy));
+        Assert.False(File.Exists(backup));
+        Assert.False(File.Exists(mark));
+    }
+
+    [Fact]
+    public void AClipAddedBeforeTheNextStartBecomesTheBackup()
+    {
+        using var bench = new Bench();
+        var (a, copyOfA) = Kept(bench, "a", "0123456789abcdef.mp4");
+        var (b, copyOfB) = Kept(bench, "b", $"{Guid.NewGuid():D}-100-900.mp4");
+        new Store(bench.Home).Save([a]);
+        string backup = Path.Combine(bench.Home, "highlights-backup.json"), mark = Path.Combine(bench.Home, "highlights-emptied");
+        void Use(params Shot[] then) { var store = new Store(bench.Home); store.Tidy(store.Load().Shots); store.Save(then); }
+
+        Use();
+        Use();
+        Assert.True(File.Exists(mark));
+        new Store(bench.Home).Save([b]);
+        var list = File.ReadAllBytes(bench.List);
+        var store = new Store(bench.Home);
+        store.Tidy(store.Load().Shots);
+        Assert.Equal(list, File.ReadAllBytes(backup));
+        Assert.False(File.Exists(mark));
+        Assert.True(File.Exists(copyOfA) && File.Exists(copyOfB));
+    }
+
+    // {}, a null shots entry, a clip with no path, a damaged file, and no list at all.
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"shots":null}""")]
+    [InlineData("""{"shots":[{"path":""}]}""")]
+    [InlineData("""{"shots":[""")]
+    [InlineData(null)]
+    public void NeverFreesCopiesWhenTheListIsNotEmpty(string? text)
+    {
+        using var bench = new Bench();
+        var (shot, copy) = Kept(bench, "a", "0123456789abcdef.mp4");
+        new Store(bench.Home).Save([shot]);
+        var backup = Path.Combine(bench.Home, "highlights-backup.json");
+        void Use() { var store = new Store(bench.Home); store.Tidy(store.Load().Shots); }
+        Use();
+        var kept = File.ReadAllBytes(backup);
+
+        for (var start = 0; start < 3; start++)
+        {
+            // A damaged list is set aside by Load, so it has to be written again. Its name only changes once a millisecond.
+            if (start > 0 && !File.Exists(bench.List)) Thread.Sleep(15);
+            if (text is null) { if (File.Exists(bench.List)) File.Delete(bench.List); }
+            else File.WriteAllText(bench.List, text);
+            Use();
+            Assert.True(File.Exists(copy));
+            Assert.Equal(kept, File.ReadAllBytes(backup));
+        }
+    }
+
+    [Fact]
+    public void KeepsMusicAnEmptyListStillNames()
+    {
+        using var bench = new Bench();
+        var (shot, copy) = Kept(bench, "a", "0123456789abcdef.mp4");
+        const string file = "music-6F9619FF-8B86-D011-B42D-00CF4FC964FF.m4a";
+        var song = Path.Combine(bench.Home, "Shots", file);
+        File.WriteAllText(song, "la la la");
+        new Store(bench.Home).Save([shot], new(Music: new() { File = file, Title = "Song" }));
+        // Tunes are on, so this song stays only because the empty list still names it.
+        void Use(params Shot[] then) { var store = new Store(bench.Home); store.Tidy(store.Load().Shots, tunes: true); store.Save(then); }
+
+        Use();
+        Use();
+        Assert.True(File.Exists(song) && File.Exists(copy));
+        Use();
+        Assert.True(File.Exists(song));
+        Assert.False(File.Exists(copy));
+    }
+
+    [Fact]
+    public void KeepsTheBackupWhileAListIsSetAside()
+    {
+        using var bench = new Bench();
+        var (shot, copy) = Kept(bench, "a", "0123456789abcdef.mp4");
+        new Store(bench.Home).Save([shot]);
+        string backup = Path.Combine(bench.Home, "highlights-backup.json"), mark = Path.Combine(bench.Home, "highlights-emptied");
+        void Use(params Shot[] then) { var store = new Store(bench.Home); store.Tidy(store.Load().Shots); store.Save(then); }
+
+        var store = new Store(bench.Home);
+        store.Tidy(store.Load().Shots);
+        File.AppendAllText(bench.List, "}");
+        store = new Store(bench.Home);
+        store.Load();
+        store.Save([]);
+        for (var i = 0; i < 5; i++) Use();
+        Assert.True(File.Exists(copy) && File.Exists(backup));
+        Assert.False(File.Exists(mark));
+    }
+
+    [Fact]
     public void ADamagedListComesBackFromTheBackup()
     {
         using var bench = new Bench();
