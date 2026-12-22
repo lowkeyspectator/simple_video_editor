@@ -516,13 +516,11 @@ public sealed partial class Editor : Observable, IDisposable
         var last = from[^1];
         from.RemoveAt(from.Count - 1);
         to.Add(new(Shots, finish));
-        // Copies made since then don't count. The clips are the same ones.
-        var same = last.Shots.Select(s => s with { Copy = null }).SequenceEqual(Shots.Select(s => s with { Copy = null }));
         // The list may be from before its footage was copied.
         Replace(last with { Shots = [.. last.Shots.Select(s => s.Copy?.Covers(s) != true && made.TryGetValue(s.Id, out var all) && all.FindLast(c => c.Covers(s)) is { } copy ? s with { Copy = copy } : s)] });
         Toast = null;
         foreach (var s in Shots) if (s.Copy?.Covers(s) != true) Protect(s.Id);
-        if (Showing.Screen == Screen.Reel) Replay(same ? null : to[^1]);
+        if (Showing.Screen == Screen.Reel) Replay(to[^1]);
         else if (Showing.Screen == Screen.Clip)
         {
             if (Editing is not { } shot) Close();

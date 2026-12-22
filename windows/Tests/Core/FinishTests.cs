@@ -199,13 +199,13 @@ public class FinishTests
         Assert.Equal([0, 9.5], editor.ReelStarts);
         Assert.Equal((new Song(SongFile(bench), "Song", 0.5), Fade.Crossfade), (player.Arrangement!.Song, player.Arrangement.Fade));
 
-        // They go on from the same place, even after several changes in a hurry.
+        // They go on from the same moment of the same clip, even after several changes in a hurry.
         player.Time = 12;
         editor.Tick();
         editor.SetMusicLevel(1);
         editor.SetFade(Fade.Black);
         await Ui.Until(() => editor.Ready && player.Arrangement is { Fade: Fade.Black, Song.Volume: 1 });
-        Assert.Equal((Screen.Reel, 12, true, 20), (editor.Showing.Screen, player.Time, player.Playing, editor.Duration));
+        Assert.Equal((Screen.Reel, 12.5, true, 20), (editor.Showing.Screen, player.Time, player.Playing, editor.Duration));
         Assert.True(await editor.FinishAsync(TimeSpan.FromSeconds(10)));
         Assert.Equal("black", (string?)Saved(bench)["fade"]);
         Assert.Equal("""{"file":"music-6F9619FF-8B86-D011-B42D-00CF4FC964FF.m4a","title":"Song"}""", Saved(bench)["music"]!.ToJsonString());
@@ -238,7 +238,7 @@ public class FinishTests
     });
 
     [Fact]
-    public void AClipThatMovesTakesItsMomentAlongInACrossfade() => Ui.Run(async () =>
+    public void TheMomentStaysTheSameWithFades() => Ui.Run(async () =>
     {
         using var bench = new Bench();
         bench.Media.Finishes = true;
@@ -260,9 +260,27 @@ public class FinishTests
         editor.Seek(9.7);
         await Is(0.2, editor.Redo);
         await Is(9.7, editor.Undo);
-        // Without fades, the first one is still on then.
-        await Is(9.7, () => editor.SetFade(Fade.None));
-        await Is(19.7, () => editor.Move(second, 0));
+        // Without the crossfade, it begins at 10 s.
+        await Is(10.2, () => editor.SetFade(Fade.None));
+        await Is(10.2, () => editor.SetFade(Fade.Black));
+        await Is(9.7, () => editor.SetFade(Fade.Crossfade));
+        await Is(10.2, editor.Undo);
+        await Is(9.7, editor.Redo);
+        await Is(9.7, () => editor.SetMusicLevel(0.2));
+        await Is(10.2, () => { editor.Undo(); editor.Undo(); });
+        // The end of the first one, which is on together with the second one after this.
+        editor.Seek(9.8);
+        await Is(9.8, () => editor.SetFade(Fade.Crossfade));
+
+        // The end stays the end, and playing begins again from the start.
+        player.Time = editor.Duration;
+        editor.Tick();
+        await Is(20, () => editor.SetFade(Fade.Black));
+        await Is(20, () => editor.SetMusicLevel(0.4));
+        await Is(15, () => editor.SetPace(second, 2));
+        await Is(14.5, () => editor.SetFade(Fade.Crossfade));
+        editor.TogglePlay();
+        Assert.Equal((0, true), (editor.Head.Time, player.Playing));
     });
 
     [Fact]

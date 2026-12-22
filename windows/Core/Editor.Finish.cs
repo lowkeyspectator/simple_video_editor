@@ -73,24 +73,25 @@ public sealed partial class Editor
         if (!Finishes || next == finish) return;
         Remember();
         Replace(new(Shots, next));
-        if (Showing.Screen == Screen.Reel) Replay();
+        if (Showing.Screen == Screen.Reel) Replay(undo[^1]);
     }
 
     // Where the highlights were opened the last time, and whether they were to play.
     private (double Time, bool Play) reelPlace;
 
     /// <summary>
-    /// Everything can be changed while the highlights play. They go on from the same place. After a change to the clips,
-    /// that is the same moment of the same clip, wherever it is now, or the beginning of the next one if it was removed.
+    /// Everything can be changed while the highlights play. They go on from the same moment of the same clip, wherever it
+    /// is now, or from the beginning of the next one if it was removed.
     /// </summary>
-    /// <param name="old">What there was before, if the clips were changed.</param>
-    private void Replay(Saved? old = null)
+    /// <param name="old">What there was before.</param>
+    private void Replay(Saved old)
     {
         if (Shots.Count == 0) { Show(Showing.Library); return; }
         // They may still be opening after the last change.
         var (time, play) = Duration > 0 ? (Now, Head.Playing) : reelPlace;
         var clip = PlayingShot;
-        if (old is { Shots.Count: > 0 })
+        // Music doesn't move anything. Neither do copies made meanwhile.
+        if (old.Shots.Count > 0 && (old.Finish.Fade != finish.Fade || !old.Shots.Select(Bare).SequenceEqual(Shots.Select(Bare))))
         {
             var starts = Arrangement.Lay([.. old.Shots.Select(s => s.Duration)], Finishes ? old.Finish.Fade : Fade.None).Starts;
             var i = ClipAt(starts, time);
@@ -101,11 +102,15 @@ public sealed partial class Editor
             if (at >= 0)
             {
                 var now = Shots[at];
-                into = Math.Clamp((was.Start + (time - starts[i]) * was.Pace - now.Start) / now.Pace, 0, Math.Max(0, now.Duration - 0.1));
+                // What was cut off can't be shown. But the end stays the end, so that playing begins again from the start.
+                var most = at == Shots.Count - 1 ? now.Duration : Math.Max(0, now.Duration - 0.1);
+                into = Math.Clamp((was.Start + (time - starts[i]) * was.Pace - now.Start) / now.Pace, 0, most);
             }
             time = StartOf(clip.Value) + into;
         }
         Show(Showing.Reel, time, play);
         PlayingShot = clip;
+
+        static Shot Bare(Shot s) => s with { Copy = null };
     }
 }

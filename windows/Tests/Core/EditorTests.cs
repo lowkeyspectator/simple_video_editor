@@ -678,7 +678,7 @@ public class EditorTests
         var file = await Open(bench);
         editor.Select(10, 20);
         editor.AddSelection();
-        editor.Select(590, 599.9);
+        editor.Select(599, 599.9);
         editor.AddSelection();
         Assert.True(await editor.FinishAsync(TimeSpan.FromSeconds(10)));
         editor.GoHome();
@@ -692,6 +692,10 @@ public class EditorTests
         var answer = false;
         Task<bool> Ask(string text) { asked.Add(text); return Task.FromResult(answer); }
 
+        await editor.RelinkAsync(ids[0], Make("Too short.mkv", 599.05), Ask);
+        Assert.Equal("“Too short.mkv” ends before one of the clips begins, so it can't be used.", editor.Problem?.Text);
+        editor.Dismiss();
+        Assert.Empty(asked);
         await editor.RelinkAsync(ids[0], Make("Shorter.mkv", 599.5), Ask);
         Assert.Contains("almost as long", Assert.Single(asked));
         Assert.Equal(ids, editor.Shots.Select(s => s.Id));

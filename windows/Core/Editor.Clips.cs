@@ -302,6 +302,8 @@ public sealed partial class Editor
             var family = Shots.Where(Family).ToList();
             var found = (await Task.Run(() => store.Locate(family))).Found;
             var same = video.Bytes == lost.SourceSize;
+            if (!same && family.Exists(s => !found.ContainsKey(s.Id) && s.Start > video.Duration - 0.1))
+                throw new EditorException($"“{Path.GetFileName(file)}” ends before one of the clips begins, so it can't be used.");
             if (!same && await Doubt(video, apart, family.Where(s => found.ContainsKey(s.Id)).Select(s => found[s.Id].File)) is { } doubt && sure is not null && !await sure(doubt)) return;
 
             // The same file fits all of its clips. Another version is only for those that have nothing else, and they become
@@ -312,8 +314,7 @@ public sealed partial class Editor
                 if (!Family(s)) return s;
                 if (same) return s with { Path = file };
                 if (found.ContainsKey(s.Id)) return s;
-                var end = Math.Min(s.End, video.Duration);
-                return s with { Id = fresh[s.Id] = Guid.NewGuid(), Path = file, SourceSize = video.Bytes, SourceDuration = video.Duration, Start = Math.Min(s.Start, Math.Max(0, end - 0.1)), End = end, Copy = null };
+                return s with { Id = fresh[s.Id] = Guid.NewGuid(), Path = file, SourceSize = video.Bytes, SourceDuration = video.Duration, End = Math.Min(s.End, video.Duration), Copy = null };
             }).ToList();
             var count = list.Zip(Shots).Count(p => p.First != p.Second);
             if (count == 0)
