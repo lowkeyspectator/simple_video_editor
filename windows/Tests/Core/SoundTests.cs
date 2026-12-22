@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using SimpleVideoEditor.Sound;
 
 namespace SimpleVideoEditor.Tests;
@@ -162,12 +163,28 @@ public class SoundTests
         var shots = clips.Select(c => new Shot { Path = c.File, Title = c.File, Start = c.Start, End = c.End, SourceDuration = 100, Speed = c.Pace, Volume = c.Volume }).ToList();
         var files = clips.Select(c => c.File).Distinct().ToDictionary(f => f, f => new MediaInfo { File = f, Frames = new(30, 100), Duration = 100, Width = 1920, Height = 1080, HasSound = f != "silent", Bytes = 1000 });
         var reel = new Reel(shots, shots.ToDictionary(s => s.Id, s => new Footage(s.Path, 0)), files);
+        return Join(Mixdown.Render(reel, Open), reel.Duration);
+    }
+
+    private static ISoundSource? Open(string file) => file switch
+    {
+        "low" => new Recording(400, 44100, 1, 0, 100),
+        "high" => new Recording(1000, 48000, 2, 0, 100),
+        "late" => new Recording(1000, 48000, 2, 5, 7),
+        _ => null,
+    };
+
+    private static float[] Join(IEnumerable<ReadOnlyMemory<float>> blocks, double duration)
+    {
         var all = new List<float>();
-        foreach (var block in Mixdown.Render(reel, f => f switch { "low" => new Recording(400, 44100, 1, 0, 100), "high" => new Recording(1000, 48000, 2, 0, 100), "late" => new Recording(1000, 48000, 2, 5, 7), _ => null }))
-            all.AddRange(block.Span);
-        Assert.Equal((int)Math.Round(reel.Duration * 48000) * 2, all.Count);
+        foreach (var block in blocks) all.AddRange(block.Span);
+        Assert.Equal((int)Math.Round(duration * 48000) * 2, all.Count);
         return [.. all];
     }
+
+    /// <summary>What is heard when playing begins at a moment, at any speed.</summary>
+    private static float[] Play(double from, double rate, params Part[] parts) =>
+        Join(Mixdown.Render(parts, Open, from, rate), (parts.Sum(p => p.Duration) - from) / rate);
 
     [Fact]
     public void PlaysEveryClipAtItsSpeedAndVolume()
@@ -191,5 +208,143 @@ public class SoundTests
         Assert.Equal(0, Level(0, 0.98), 3);
         Assert.InRange(Level(1.02, 2.98), 0.49, 0.51);
         Assert.Equal(0, Level(3.02, 5), 3);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(0.7)]
+    [InlineData(2.9999)]
+    [InlineData(3.2)]
+    [InlineData(4.5)]
+    [InlineData(8.9)]
+    public void StartsAnywhere(double from)
+    {
+        // The last one begins while its recording is still silent.
+        Part[] parts = [new("low", 10.03, 13.03), new("high", 20, 21, 1, 0.5), new("late", 4, 9)];
+        var whole = Play(0, 1, parts);
+        var rest = Play(from, 1, parts);
+        // Without a click, and after that the same wave as when playing from the beginning, not just the same pitch.
+        Assert.InRange(Math.Abs(rest[0]), 0, 0.01);
+        var skipped = (int)Math.Round(from * 48000) * 2;
+        for (var i = 400; i < rest.Length; i++) Assert.InRange(rest[i] - whole[skipped + i], -0.015f, 0.015f);
+    }
+
+    [Theory]
+    [InlineData(0.5)]
+    [InlineData(1.25)]
+    [InlineData(2)]
+    public void PlaysPartsAtTheirOwnPaceAndTheChosenOne(double rate)
+    {
+        // Two seconds each, and playing starts one second into the first.
+        var sound = Play(1, rate, new("low", 10, 11, 0.5), new("high", 20, 22), new("low", 30, 34, 2, 0.5));
+        void Hears(double from, double to, double pitch, double level)
+        {
+            for (var at = from; at < to - 0.001; at += 0.1)
+            {
+                var (tone, noise) = Listen(sound.AsSpan((int)(at * 48000) * 2, 9600), pitch);
+                Assert.InRange(tone, level * 0.93, level * 1.02);
+                Assert.InRange(noise, 0, level * 0.1);
+            }
+        }
+        Hears(0.02, 0.92 / rate - 0.1, 400, 0.5);
+        Hears(1.02 / rate + 0.02, 2.92 / rate - 0.1, 1000, 0.5);
+        Hears(3.02 / rate + 0.02, 4.92 / rate - 0.1, 400, 0.25);
+        // Half speed of something twice as fast is what was recorded, untouched.
+        if (rate == 0.5)
+            for (var i = 400; i < 95000; i++) Assert.InRange(sound[2 * (288000 + i)] - 0.25 * Math.Sin(2 * Math.PI * 400 * (30 + i / 48000.0)), -0.004, 0.004);
+    }
+}
+
+public class ClockTests
+{
+    private static long Ticks(double seconds) => 1_000_000_000 + (long)(seconds * Stopwatch.Frequency);
+
+    /// <summary>What it says at a moment about that moment.</summary>
+    private static double Now(Clock clock, double seconds) => clock.At(Ticks(seconds), Ticks(seconds));
+
+    [Fact]
+    public void WaitsForTheFirstSound()
+    {
+        var clock = new Clock();
+        clock.Start(5, 100, 2, wait: true, Ticks(0));
+        Assert.Equal(5, clock.At(Ticks(0.4), Ticks(0.3)));
+        // A hundredth of a second had been heard five thousandths ago.
+        clock.Heard(5.02, Ticks(0.3), Ticks(0.305));
+        Assert.Equal(5.03, Now(clock, 0.305), 4);
+        Assert.Equal(5.42, clock.At(Ticks(0.5), Ticks(0.305)), 4);
+        Assert.Equal(5, clock.At(Ticks(0.2), Ticks(0.305)));
+        Assert.Equal(100, clock.At(Ticks(100), Ticks(0.305)));
+    }
+
+    [Fact]
+    public void DoesntNeedSound()
+    {
+        var clock = new Clock();
+        Assert.False(clock.Running);
+        clock.Start(3, 10, 1, wait: false, Ticks(0));
+        Assert.Equal(4, Now(clock, 1), 6);
+        // Sound that never comes only holds it up for a moment, and not at all once that is known.
+        clock.Start(3, 10, 1, wait: true, Ticks(0));
+        Assert.Equal(4, Now(clock, 1.5), 6);
+        clock.Start(3, 10, 1, wait: true, Ticks(0));
+        clock.Go(Ticks(0.1));
+        Assert.Equal(4, Now(clock, 1.1), 6);
+        clock.Stop(Ticks(1.2));
+        Assert.False(clock.Running);
+        Assert.Equal(4.1, Now(clock, 5), 6);
+    }
+
+    [Theory]
+    [InlineData(1.002, 1)]
+    [InlineData(0.998, 2)]
+    [InlineData(1.0001, 0.5)]
+    public void FollowsTheSoundDevice(double speed, double rate)
+    {
+        var random = new Random(1);
+        var clock = new Clock();
+        clock.Start(0, 1000, rate, wait: true, Ticks(0));
+        double before = 0;
+        for (var i = 1; i < 3000; i++)
+        {
+            // It says how far it is every hundredth of a second, and is up to two thousandths off.
+            var now = i * 0.01;
+            var heard = Math.Max(0, now - 0.02) * speed;
+            if (heard > 0) clock.Heard((heard + (random.NextDouble() - 0.5) * 0.004) * rate, Ticks(now), Ticks(now));
+            var shown = clock.At(Ticks(now + 0.02), Ticks(now));
+            if (i > 200)
+            {
+                Assert.InRange(shown / rate - now * speed, -0.002, 0.002);
+                Assert.InRange((shown - before) / rate, 0.0098, 0.0102);
+            }
+            before = shown;
+        }
+    }
+
+    [Fact]
+    public void NeverGoesBack()
+    {
+        var clock = new Clock();
+        clock.Start(0, 1000, 1, wait: true, Ticks(0));
+        double before = 0, shown = 0;
+        for (var i = 1; i < 400; i++)
+        {
+            // The device stumbles for a moment, and the pictures wait for it.
+            double now = i * 0.01, heard = now < 1 ? now : now < 1.3 ? 1 : now - 0.3;
+            clock.Heard(heard, Ticks(now), Ticks(now));
+            shown = clock.At(Ticks(now + 0.02), Ticks(now));
+            Assert.InRange(shown - before, 0, 0.03);
+            before = shown;
+        }
+        Assert.Equal(3.99 - 0.3 + 0.02, shown, 3);
+    }
+
+    [Fact]
+    public void GoesOnWhereItWasWhenThePCWakesUp()
+    {
+        var clock = new Clock();
+        clock.Start(0, 1000, 1, wait: false, Ticks(0));
+        for (var i = 0; i <= 100; i++) Now(clock, i * 0.01);
+        Assert.Equal(1, Now(clock, 3600), 4);
+        Assert.Equal(2, Now(clock, 3601), 4);
     }
 }

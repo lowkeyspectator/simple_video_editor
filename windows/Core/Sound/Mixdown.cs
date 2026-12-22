@@ -22,30 +22,43 @@ public static class Mixdown
 
     public static IEnumerable<ReadOnlyMemory<float>> Render(Reel reel, Func<string, ISoundSource?> open, CancellationToken cancel = default)
     {
+        var silent = reel.Pieces.Where(p => !p.Source.HasSound).Select(p => p.Source.File).ToHashSet();
+        return Render([.. reel.Pieces.Select(p => p.Part)], file => silent.Contains(file) ? null : open(file), cancel: cancel);
+    }
+
+    /// <summary>The same for parts that are being played: from any moment on, and at any speed.</summary>
+    /// <param name="open">Finds the sound of a file. Null when it has none.</param>
+    /// <param name="from">The first moment to be heard, in seconds of all parts laid end to end.</param>
+    /// <param name="rate">How fast to play them, on top of their own pace.</param>
+    public static IEnumerable<ReadOnlyMemory<float>> Render(IReadOnlyList<Part> parts, Func<string, ISoundSource?> open, double from = 0, double rate = 1, CancellationToken cancel = default)
+    {
         ISoundSource? source = null;
         string? file = null;
         try
         {
-            for (var i = 0; i < reel.Pieces.Count; i++)
+            double end = 0;
+            foreach (var part in parts)
             {
-                var piece = reel.Pieces[i];
-                var end = i + 1 < reel.Pieces.Count ? reel.Pieces[i + 1].At : reel.Duration;
-                // Counted from the start of the video, so rounding never adds up.
-                var frames = Frames(end) - Frames(piece.At);
-                if (piece.Source.File != file)
+                var begin = end;
+                end += part.Duration;
+                var first = Math.Max(begin, from);
+                // Counted from the first moment of all, so rounding never adds up.
+                var frames = Frames(end) - Frames(first);
+                if (frames <= 0) continue;
+                if (part.File != file)
                 {
                     source?.Dispose();
                     source = null;
-                    file = piece.Source.File;
-                    source = piece.Source.HasSound ? open(file) : null;
+                    file = part.File;
+                    source = open(file);
                 }
                 long done = 0;
-                foreach (var block in source is null || piece.Shot.Loudness == 0 ? [] : Clip(source, piece))
+                foreach (var block in source is null || part.Volume == 0 ? [] : Clip(source, part.Start + (first - begin) * part.Pace, part.End, part.Pace * rate))
                 {
                     cancel.ThrowIfCancellationRequested();
                     var n = (int)Math.Min(block.Length / 2, frames - done);
                     if (n == 0) break;
-                    Shape(block.Span[..(n * 2)], done, frames, (float)piece.Shot.Loudness);
+                    Shape(block.Span[..(n * 2)], done, frames, (float)part.Volume);
                     yield return block[..(n * 2)];
                     done += n;
                 }
@@ -61,57 +74,53 @@ public static class Mixdown
         }
         finally { source?.Dispose(); }
 
-        static long Frames(double seconds) => (long)Math.Round(seconds * Resample.Rate);
+        long Frames(double seconds) => (long)Math.Round((seconds - from) / rate * Resample.Rate);
     }
 
-    /// <summary>One clip's sound from its start, for as long as the file has any. A fresh block each time.</summary>
-    private static IEnumerable<Memory<float>> Clip(ISoundSource source, Piece piece)
+    /// <summary>The sound of a range of a file, for as long as the file has any. A fresh block each time.</summary>
+    private static IEnumerable<Memory<float>> Clip(ISoundSource source, double start, double end, double pace)
     {
         var resample = new Resample(source.Rate, source.Channels);
-        var stretch = piece.Shot.Pace == 1 ? null : new Stretch(piece.Shot.Pace, Resample.Channels);
+        var stretch = Math.Abs(pace - 1) < 1e-9 ? null : new Stretch(pace, Resample.Channels);
         var buffer = new float[Block * 2];
-        source.Seek(piece.Start);
+        source.Seek(start);
         // Where the next sound should begin, in source frames.
-        var place = (long)Math.Round(piece.Start * source.Rate);
+        var place = (long)Math.Round(start * source.Rate);
         // A little past the end, for the filters to work with.
-        var stop = piece.End + 0.2;
-        var open = true;
-        while (open)
+        while (source.Read() is var (at, samples) && at < end + 0.2)
         {
-            if (source.Read() is { } next && next.At < stop)
+            var gap = (long)Math.Round(at * source.Rate) - place;
+            // Decoders report times rounded to their own clock; that isn't a real gap.
+            if (Math.Abs(gap) <= source.Rate / 500) gap = 0;
+            if (gap < 0) samples = samples[((int)Math.Min(-gap, samples.Length / source.Channels) * source.Channels)..];
+            for (int n; gap > 0; gap -= n)
             {
-                var samples = next.Samples;
-                var gap = (long)Math.Round(next.At * source.Rate) - place;
-                // Decoders report times rounded to their own clock; that isn't a real gap.
-                if (Math.Abs(gap) <= source.Rate / 500) gap = 0;
-                if (gap < 0)
-                {
-                    var skip = Math.Min(-gap, samples.Length / source.Channels);
-                    samples = samples[(int)(skip * source.Channels)..];
-                    if (samples.IsEmpty) continue;
-                }
-                for (; gap > 0; gap -= Math.Min(gap, Block)) Push(new float[Math.Min(gap, Block) * source.Channels], (int)Math.Min(gap, Block));
-                Push(samples.Span, samples.Length / source.Channels);
+                n = (int)Math.Min(gap, Block);
+                Push(new float[n * source.Channels]);
+                foreach (var block in Pull()) yield return block;
             }
-            else
-            {
-                resample.Finish();
-                open = false;
-            }
+            Push(samples.Span);
+            foreach (var block in Pull()) yield return block;
+        }
+        resample.Finish();
+        foreach (var block in Pull(last: true)) yield return block;
+
+        void Push(ReadOnlySpan<float> samples)
+        {
+            resample.Push(samples);
+            place += samples.Length / source.Channels;
+        }
+
+        IEnumerable<Memory<float>> Pull(bool last = false)
+        {
             for (int n; (n = resample.Pull(buffer)) > 0;)
             {
                 if (stretch is null) yield return buffer.AsMemory(0, n * 2).ToArray();
                 else stretch.Push(buffer.AsSpan(0, n * 2));
             }
-            if (stretch is null) continue;
-            if (!open) stretch.Finish();
+            if (stretch is null) yield break;
+            if (last) stretch.Finish();
             for (int n; (n = stretch.Pull(buffer)) > 0;) yield return buffer.AsMemory(0, n * 2).ToArray();
-        }
-
-        void Push(ReadOnlySpan<float> samples, int frames)
-        {
-            resample.Push(samples);
-            place += frames;
         }
     }
 
