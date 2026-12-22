@@ -13,6 +13,10 @@ public sealed partial class Editor
     public Finish Finish => Finishes ? finish : Finish.None;
     private Finish finish = Finish.None;
 
+    /// <summary>When a clip begins in the highlights. In a crossfade that is before the last one is over.</summary>
+    /// <param name="clip">Counted from 0.</param>
+    public double StartOf(int clip) => Arrangement.Lay([.. Shots.Select(s => s.Duration)], Finish.Fade).Starts[clip];
+
     /// <summary>A song is being copied.</summary>
     public bool AddingMusic { get; private set => Set(ref field, value); }
 

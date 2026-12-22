@@ -165,7 +165,7 @@ public class FinishTests
         editor.Start();
         Assert.False(editor.Finishes);
         Assert.Equal(Finish.None, editor.Finish);
-        Assert.Equal(20, editor.Total);
+        Assert.Equal((20, 10), (editor.Total, editor.StartOf(1)));
         editor.SetFade(Fade.Black);
         editor.SetMusicLevel(1);
         editor.RemoveMusic();
@@ -194,7 +194,7 @@ public class FinishTests
         FromAMac(bench);
         editor.Start();
         Assert.Equal((Fade.Crossfade, "Song", 0.5), (editor.Finish.Fade, editor.Finish.Music?.Title, editor.Finish.Music?.Loudness));
-        Assert.Equal(19.5, editor.Total);
+        Assert.Equal((19.5, 0, 9.5), (editor.Total, editor.StartOf(0), editor.StartOf(1)));
         await editor.ShowAsync(Showing.Reel, 3, play: true);
         Assert.Equal([0, 9.5], editor.ReelStarts);
         Assert.Equal((new Song(SongFile(bench), "Song", 0.5), Fade.Crossfade), (player.Arrangement!.Song, player.Arrangement.Fade));
