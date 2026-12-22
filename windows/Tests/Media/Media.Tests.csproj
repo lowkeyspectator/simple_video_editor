@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <!-- An ordinary program that checks the media engine on a real Windows PC:
-         dotnet run -c Release -- <folder made by Tests/videos/make.sh> [part of a test's name] -->
+    <!-- An ordinary program that checks the media engine on a real Windows PC. Run it with "dotnet run", and give it the
+         folder made by Tests/videos/make.sh and, if you like, part of a check's name. -->
     <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
     <OutputType>Exe</OutputType>
