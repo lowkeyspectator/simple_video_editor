@@ -346,6 +346,9 @@ public class EditorTests
         editor.PlaySelection();
         await Ui.Until(() => bench.Player.Time == 100);
         Assert.True(editor.Head.Playing);
+        Assert.Equal((2, 10), (editor.Until(102), editor.Until(double.PositiveInfinity)));
+        editor.SetRate(2);
+        Assert.Equal((1, 5, 0), (editor.Until(102), editor.Until(500), editor.Until(90)));
         bench.Player.Time = 109.99;
         editor.Tick();
         Assert.True(editor.Head.Playing);

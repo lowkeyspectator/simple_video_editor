@@ -160,7 +160,10 @@ public sealed partial class Editor
         if (!Head.Playing) Tick();
     }
 
-    /// <summary>Called for each frame the screen draws while something plays.</summary>
+    /// <summary>How many seconds it takes until playing gets to this moment, or has to stop before it.</summary>
+    public double Until(double time) => Math.Max(0, (Math.Min(time, stopAt ?? time) - Now) / Speed);
+
+    /// <summary>Called now and then while something plays: as often as the screen has to show where, and right when it has to stop.</summary>
     public void Tick()
     {
         if (seeking || Duration <= 0) return;
