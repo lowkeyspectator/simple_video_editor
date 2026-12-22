@@ -196,12 +196,20 @@ func table(_ trak: Data) -> Table {
     }
     return t
 }
+/// The bytes of a slice, without escapes, and naming settings number 0 again if the join gave it another number.
+func plain(_ u: Data) -> Data {
+    var b: [UInt8] = [], zeros = 0
+    for v in u { if zeros >= 2, v == 3 { zeros = 0; continue }; zeros = v == 0 ? zeros + 1 : 0; b.append(v) }
+    let type = b[0] >> 1 & 63, flags: UInt8 = (16...23).contains(type) ? 2 : 1, rest: UInt8 = 8 - flags       // the number is 0000 1xxxx
+    if type < 32, (b[2] << flags) >> 4 == 0 { b[2] = (b[2] & ~(0xff >> flags)) | (1 << (rest - 1)) | (b[3] & (0xff >> (flags + 1))); b.remove(at: 3) }
+    return Data(b)
+}
 /// A packet without the settings in front, and with a key picture's mark as it was recorded.
 func bare(_ d: Data, hevc: Bool) -> Data {
     var out = Data(), at = 0
     while at + 4 < d.count {
         let n = int(d, at), type = hevc ? Int(d[d.startIndex + at + 4] >> 1) & 63 : Int(d[d.startIndex + at + 4]) & 31
-        if !(hevc ? [32, 33, 34] : [7, 8]).contains(type) { var u = Data(d[d.startIndex + at..<d.startIndex + at + 4 + n]); if hevc, type == 18 { u[4] = u[4] & 0x81 | 21 << 1 }; out += u }
+        if !(hevc ? [32, 33, 34] : [7, 8]).contains(type) { var u = Data(d[d.startIndex + at..<d.startIndex + at + 4 + n]); if hevc, type == 18 { u[4] = u[4] & 0x81 | 21 << 1 }; out += hevc && type < 32 ? plain(u.dropFirst(4)) : u }
         at += 4 + n
     }
     return out
@@ -217,10 +225,10 @@ func limits(_ r: Recipe) async throws {
     _ = try await source(r)
     let f = try await AVURLAsset(url: r.url).loadTracks(withMediaType: .video)[0].load(.formatDescriptions)[0], sets = try Joiner.Look(f, name: r.name).sets
     var same = 0, right = 0, found: [Joiner.Needs] = []
-    for u in sets { if let n = Joiner.HEVCLimits.read(u) {
-        found.append(n); if Joiner.HEVCLimits.raised(u, n) == u { same += 1 }
-        let more = Joiner.Needs(level: n.level + 3, kept: n.kept + 5, reordered: n.reordered + 4), v = Joiner.HEVCLimits.raised(u, more)
-        if Joiner.HEVCLimits.read(v) == more { right += 1 }
+    for u in sets { if let n = Joiner.Variant.limits(u) {
+        found.append(n); if try Joiner.Variant(needs: n, vps: nil).adapted(u) == u { same += 1 }
+        let more = Joiner.Needs(level: n.level + 3, kept: n.kept + 5, reordered: n.reordered + 4), v = try Joiner.Variant(needs: more, vps: nil).adapted(u)
+        if Joiner.Variant.limits(v) == more { right += 1 }
     } }
     expect(found.count == 2 && same == 2 && right == 2, r.name + ": limits are read, kept and raised", "\(found)")
 }
@@ -311,7 +319,7 @@ func check(_ name: String, _ cuts: [Cut], sound: Bool = true, output: String? = 
         let p = Data(data[v.offsets[i]..<v.offsets[i] + v.sizes[i]]), t = types(p, hevc: hevc)
         let isKey = v.keys.contains(i)
         if isKey { t.filter { hevc ? $0 < 32 : $0 < 6 }.forEach { kinds.insert($0) }; if !t.contains(hevc ? 33 : 7) || !t.contains(hevc ? 34 : 8) { noSettings += 1 } }
-        if many.contains(p) { same += 1 } else if isKey, bareOnes.contains(bare(p, hevc: hevc)) { settings += 1 } else {
+        if many.contains(p) { same += 1 } else if isKey || hevc, bareOnes.contains(bare(p, hevc: hevc)) { settings += 1 } else {
             made += 1
             if want[n].copied { missed.append(want[n].number) }
             for c in cuts { if let s = try await source(c.clip).seen[got[n].number] { let q = psnr(got[n].luma, s.luma); worst = min(worst, q); sum += q; break } }
@@ -327,7 +335,7 @@ func check(_ name: String, _ cuts: [Cut], sound: Bool = true, output: String? = 
         let f = try await AVURLAsset(url: out).loadTracks(withMediaType: .video)[0].load(.formatDescriptions)[0]
         var sets = try Joiner.Look(f, name: "out").sets
         for i in v.keys { let p = Data(data[v.offsets[i]..<v.offsets[i] + v.sizes[i]]); var at = 0; while at + 4 < p.count { sets.append(Data(p[at + 4..<at + 4 + int(p, at)])); at += 4 + int(p, at) } }
-        let limits = sets.compactMap(Joiner.HEVCLimits.read)
+        let limits = sets.compactMap(Joiner.Variant.limits)
         expect(limits.count >= 2 * (v.keys.count + 1) && limits.allSatisfy { $0 == limits[0] }, name + ": the same limits everywhere", "\(limits.count) of \(Set(limits.map { "\($0)" }))")
     }
 
@@ -422,6 +430,44 @@ if only == nil || "split clip".contains(only!) {
     expect(v.sizes.indices.allSatisfy { mine.contains(Data(file[v.offsets[$0]..<v.offsets[$0] + v.sizes[$0]])) }, "split clip: every packet is copied untouched")
 }
 if only == nil || "limits".contains(only!) { for r in [e, f, t, u] { try await limits(r) } }
+// Footage from other encoders than the one that joins it. Apple's decoder reads only the header's settings, so
+// this fails if theirs aren't all in there. These videos are part of macOS; where they are missing, nothing is checked.
+func luma(_ u: URL, _ r: CMTimeRange?) async throws -> [(Double, [UInt8])] {
+    let a = AVURLAsset(url: u), rd = try AVAssetReader(asset: a), o = AVAssetReaderTrackOutput(track: try await a.loadTracks(withMediaType: .video)[0], outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange])
+    if let r { rd.timeRange = r }; rd.add(o); rd.startReading()
+    var l: [(Double, [UInt8])] = []
+    while let b = o.copyNextSampleBuffer() { autoreleasepool { if let p = b.imageBuffer {
+        CVPixelBufferLockBaseAddress(p, .readOnly); defer { CVPixelBufferUnlockBaseAddress(p, .readOnly) }
+        let q = CVPixelBufferGetBaseAddressOfPlane(p, 0)!.assumingMemoryBound(to: UInt8.self), n = CVPixelBufferGetBytesPerRowOfPlane(p, 0), h = CVPixelBufferGetHeightOfPlane(p, 0), w = CVPixelBufferGetWidthOfPlane(p, 0)
+        l.append((b.presentationTimeStamp.seconds, (0..<64).flatMap { y in (0..<64).map { x in q[y * h / 64 * n + x * w / 64] } }))
+    } } }
+    if let e = rd.error { throw e }
+    return l
+}
+func others() async {
+    let walls = "/System/Library/Desktop Pictures/.wallpapers/Sonoma/Sonoma Graphic "
+    for (name, files) in [("one", ["/System/Library/PrivateFrameworks/AuthKitUI.framework/Versions/A/Resources/ProximityPairingLoop.mov"]), ("two", [walls + "Light Landscape.mov", walls + "Dark Landscape.mov"])]
+        where files.allSatisfy(FileManager.default.fileExists) {
+        let out = file("other-\(name).mp4"); remove(out)
+        let parts: [Joiner.Part] = [0.7, 2.3, 1.45, 0.31].enumerated().map { (URL(fileURLWithPath: files[$0 % files.count]), CMTimeRange(start: cm($1), duration: cm(0.8))) }
+        do {
+            try await Joiner.join(parts, to: out) { _ in }
+            let got = try await luma(out, nil); var worst = 99.0, place = 0.0, seen = 0
+            for p in parts {
+                let src = try await luma(p.url, CMTimeRange(start: p.range.start - cm(0.1), duration: p.range.duration + cm(0.2)))
+                for g in got where g.0 >= place - 0.0001 && g.0 < place + 0.7999 {
+                    let t = p.range.start.seconds + g.0 - place
+                    worst = min(worst, src.filter { abs($0.0 - t) < 0.0012 || (g.0 - place < 0.0001 && abs($0.0 - t) < 0.02) }.map { psnr($0.1, g.1) }.max() ?? 0); seen += 1
+                }
+                place += 0.8
+            }
+            expect(seen == got.count && got.count > 150 && worst > 38, "other encoders, \(name): every picture is right", String(format: "%d pictures, PSNR worst %.1f dB", got.count, worst))
+            let v = try await AVURLAsset(url: out).loadTracks(withMediaType: .video)[0].load(.formatDescriptions)
+            expect(v.count == 1, "other encoders, \(name): one sample entry", "\(try Joiner.Look(v[0], name: "out").sets.count) settings in it")
+        } catch { expect(false, "other encoders, \(name): joins and plays", "\(error.localizedDescription)") }
+    }
+}
+if only == nil || "other encoders".contains(only!) { await others() }
 if only == nil || "settle".contains(only!) {
     // The app's usual exports start late on some Windows versions. Rewriting them mustn't change a picture.
     for (name, k) in [("h264", ExportSettings(height: 480, compatible: true)), ("hevc", ExportSettings(height: 480))] {

@@ -15,6 +15,6 @@ for part in main speeds; do
   open -n -g --env SIMPLE_VIDEO_EDITOR_HOME="$T/home$RANDOM" --env DRIVE_LOG="$T/log-$part.txt" --env DRIVE_PART=$part "$APP" --args -folder "$T/videos"
 done
 # macOS can take a while to check a freshly built app before it starts.
-for i in {1..210}; do sleep 1; [ "$(cat "$T"/log-*.txt(N) | grep -c '^DONE')" = 2 ] && break; done
+for i in {1..210}; do sleep 1; [ "$(cat /dev/null "$T"/log-*.txt(N) | grep -c '^DONE')" = 2 ] && break; done
 sleep 1; for part in main speeds; do echo "== $part"; cat "$T/log-$part.txt"; echo; done
 pkill -f "$APP/Contents/MacOS" || true

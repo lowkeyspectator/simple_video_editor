@@ -42,7 +42,7 @@ An "Original" export shows the wrong picture on Windows when a clip starts betwe
 
 ## "Original" exports of mixed footage on Android
 
-**Changed after version 2.0, on 22 December 2026.** The new files have a single `stsd` entry. On emulators with Android 10 and 17, H.264 joined from two encoders now plays correctly in both players. In the first HEVC test file, 24 pictures were missing after the first one: Android's decoder can't change `sps_max_num_reorder_pics` or `sps_max_dec_pic_buffering` before it has shown a picture. So the joiner now writes the same, highest limits into every VPS and SPS. That version has not been checked on Android yet. What follows is about version 2.0.
+**Changed after version 2.0, on 22 December 2026.** The new files have a single `stsd` entry. On emulators with Android 10 and 17, H.264 joined from two encoders now plays correctly in both players. In the first HEVC test file, 24 pictures were missing after the first one: Android's decoder can't change `sps_max_num_reorder_pics` or `sps_max_dec_pic_buffering` before it has shown a picture. So the joiner now writes the same, highest limits into every VPS and SPS. With that, all 294 pictures of the test file were right on both emulators, and on Windows 11. What follows is about version 2.0.
 
 An "Original" export that joins clips from different cameras or encoders can show some of its clips as black or broken on Android.
 
@@ -72,6 +72,8 @@ An "Original" export that joins clips from different cameras or encoders can sho
 - `apple/` builds for Mac, iPhone and iPad (`apple/SimpleVideoEditor.xcodeproj`, or `apple/build.sh` for the Mac alone).
   - Tested on 21 December 2026: the Mac interaction, lossless and feature checks all pass. On iPhone and iPad simulators, playback, trimming, adding, reordering, exporting, adding from Photos and saving to Photos were tried by hand.
   - Tested on 22 December 2026: music, fades, the sound along the trim strip and finding moved videos pass their checks on the Mac. On the iPhone simulator, a missing clip was found again and a video with music and crossfades was exported. Nobody has listened to the result yet.
-  - The new joiner passes its checks on the Mac with footage from Apple's encoders, and made a correct file on the iPhone simulator. Footage from real cameras and phones has not been tried.
+  - Apple's HEVC decoder reads only the settings in the file's header, and ignores those in front of key pictures. So HEVC recordings whose settings differ, from each other or from the encoder that fills in around the cuts, each get numbers of their own there. Files written this way have not been checked on Android and Windows yet.
+  - The new joiner passes its checks with footage from Apple's encoders. It also joined 36 videos that come with macOS, made with other settings, from 168×168 to 4K at 240 frames a second, with every picture right. It refused the 47 HEVC videos with a see-through background, and one H.264 video of 256×255.
+  - It has not been tried with recordings from real phones, cameras or YouTube. There were none to test with.
   - Not tested yet: real devices, adding videos from Files, sharing, deleting a video, large text and VoiceOver on iOS, and performance measurements.
 - `android/` and `windows/` are being built on their own branches.
