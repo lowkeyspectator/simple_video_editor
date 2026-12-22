@@ -1,0 +1,128 @@
+using Windows.Win32;
+using Windows.Win32.Graphics.Direct3D;
+using Windows.Win32.Graphics.Direct3D11;
+using Windows.Win32.Graphics.Dxgi;
+using Windows.Win32.Graphics.Dxgi.Common;
+using Windows.Win32.Media.MediaFoundation;
+
+namespace SimpleVideoEditor.Media;
+
+/// <summary>Draws with the PC's graphics chip, or with Windows' own stand-in when there is none.</summary>
+internal sealed unsafe class Gpu : IDisposable
+{
+    public Com<ID3D11Device> Device { get; }
+    public Com<ID3D11DeviceContext> Context { get; }
+    /// <summary>Lets Windows decode and compress video on the chip. Null when it can't do that.</summary>
+    public Com<IMFDXGIDeviceManager>? Manager { get; }
+
+    private readonly Com<ID3D11Multithread> gate;
+
+    /// <param name="software">Leave the graphics chip alone.</param>
+    public Gpu(bool software = false)
+    {
+        Mf.Start();
+        const D3D11_CREATE_DEVICE_FLAG colours = D3D11_CREATE_DEVICE_FLAG.D3D11_CREATE_DEVICE_BGRA_SUPPORT, video = D3D11_CREATE_DEVICE_FLAG.D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
+        var made = (software ? null : Create(D3D_DRIVER_TYPE.D3D_DRIVER_TYPE_HARDWARE, colours | video) ?? Create(D3D_DRIVER_TYPE.D3D_DRIVER_TYPE_HARDWARE, colours))
+            ?? Create(D3D_DRIVER_TYPE.D3D_DRIVER_TYPE_WARP, colours)
+            ?? throw new EditorException("Windows can't draw pictures on this PC. Installing its updates may help.");
+        (Device, Context) = made;
+        // Windows' decoders use the same device from their own threads.
+        gate = Context.As<ID3D11Multithread>()!;
+        gate.Ptr->SetMultithreadProtected(true);
+
+        using var decoder = Device.As<ID3D11VideoDevice>();
+        if (decoder is null || !Supports(DXGI_FORMAT.DXGI_FORMAT_NV12)) return;
+        IMFDXGIDeviceManager* manager;
+        PInvoke.MFCreateDXGIDeviceManager(out var token, &manager).ThrowOnFailure();
+        Manager = new(manager);
+        manager->ResetDevice(Device.Unknown, token);
+    }
+
+    private static Tuple<Com<ID3D11Device>, Com<ID3D11DeviceContext>>? Create(D3D_DRIVER_TYPE kind, D3D11_CREATE_DEVICE_FLAG flags)
+    {
+        ReadOnlySpan<D3D_FEATURE_LEVEL> levels = [D3D_FEATURE_LEVEL.D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL.D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL.D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL.D3D_FEATURE_LEVEL_10_0];
+        ID3D11Device* device = null;
+        ID3D11DeviceContext* context = null;
+        var result = PInvoke.D3D11CreateDevice(null, kind, default, flags, levels, PInvoke.D3D11_SDK_VERSION, &device, out _, &context);
+        return result.Succeeded ? new(new(device), new(context)) : null;
+    }
+
+    public bool Supports(DXGI_FORMAT format)
+    {
+        const uint needed = (uint)(D3D11_FORMAT_SUPPORT.D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT.D3D11_FORMAT_SUPPORT_SHADER_SAMPLE | D3D11_FORMAT_SUPPORT.D3D11_FORMAT_SUPPORT_RENDER_TARGET);
+        return Device.Ptr->CheckFormatSupport(format, out var support).Succeeded && (support & needed) == needed;
+    }
+
+    /// <summary>Its driver was updated or gave up, so nothing made with it works any more.</summary>
+    public bool Lost => Device.Ptr->GetDeviceRemovedReason().Failed;
+
+    /// <summary>Keeps other threads out while several steps belong together.</summary>
+    public void Enter() => gate.Ptr->Enter();
+    public void Leave() => gate.Ptr->Leave();
+
+    public string Name
+    {
+        get
+        {
+            using var device = Device.As<IDXGIDevice>();
+            if (device is null) return "";
+            IDXGIAdapter* found;
+            device.Ptr->GetAdapter(&found);
+            using var adapter = new Com<IDXGIAdapter>(found);
+            return found->GetDesc().Description.ToString();
+        }
+    }
+
+    // MARK: Making things
+
+    /// <param name="readable">For reading back what was drawn. Such a texture can't be drawn into itself.</param>
+    public Com<ID3D11Texture2D> Texture(int width, int height, DXGI_FORMAT format, D3D11_BIND_FLAG use, bool readable = false)
+    {
+        var d = new D3D11_TEXTURE2D_DESC
+        {
+            Width = (uint)width, Height = (uint)height, MipLevels = 1, ArraySize = 1, Format = format, SampleDesc = new() { Count = 1 },
+            Usage = readable ? D3D11_USAGE.D3D11_USAGE_STAGING : D3D11_USAGE.D3D11_USAGE_DEFAULT, BindFlags = use,
+            CPUAccessFlags = readable ? D3D11_CPU_ACCESS_FLAG.D3D11_CPU_ACCESS_READ : 0,
+        };
+        ID3D11Texture2D* texture;
+        Device.Ptr->CreateTexture2D(d, null, &texture);
+        return new(texture);
+    }
+
+    /// <summary>For taking colours from a texture. Pictures that keep brightness and colour apart need two of these.</summary>
+    public Com<ID3D11ShaderResourceView> Source(ID3D11Texture2D* texture, DXGI_FORMAT format)
+    {
+        var d = new D3D11_SHADER_RESOURCE_VIEW_DESC { Format = format, ViewDimension = D3D_SRV_DIMENSION.D3D_SRV_DIMENSION_TEXTURE2D };
+        d.Texture2D.MipLevels = 1;
+        ID3D11ShaderResourceView* view;
+        Device.Ptr->CreateShaderResourceView((ID3D11Resource*)texture, d, &view);
+        return new(view);
+    }
+
+    /// <summary>For drawing into a texture.</summary>
+    public Com<ID3D11RenderTargetView> Target(ID3D11Texture2D* texture, DXGI_FORMAT format)
+    {
+        var d = new D3D11_RENDER_TARGET_VIEW_DESC { Format = format, ViewDimension = D3D11_RTV_DIMENSION.D3D11_RTV_DIMENSION_TEXTURE2D };
+        ID3D11RenderTargetView* view;
+        Device.Ptr->CreateRenderTargetView((ID3D11Resource*)texture, d, &view);
+        return new(view);
+    }
+
+    public void Dispose()
+    {
+        Manager?.Dispose();
+        gate.Dispose();
+        Context.Dispose();
+        Device.Dispose();
+    }
+}
+
+/// <summary>The ones that everything but exporting shares. They live as long as the app does.</summary>
+internal sealed class Gpus
+{
+    private Gpu? fast, slow;
+
+    public Gpu Fast { get { lock (this) return fast is null or { Lost: true } ? fast = new() : fast; } }
+    /// <summary>For what the graphics chip can't manage.</summary>
+    public Gpu Slow { get { lock (this) return slow ??= new(software: true); } }
+}

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- An ordinary program that checks the media engine on a real Windows PC:
+         dotnet run -c Release -- <folder made by Tests/videos/make.sh> [part of a test's name] -->
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>SimpleVideoEditor.Media.Tests</AssemblyName>
+    <RootNamespace>SimpleVideoEditor.Media.Tests</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Media/Media.csproj" />
+  </ItemGroup>
+</Project>

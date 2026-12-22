@@ -8,7 +8,14 @@
       "IMFSourceReader.SetCurrentMediaType",
       "IMFSourceReader.SetStreamSelection",
       "IMFSourceReader.GetNativeMediaType",
-      "IMFSourceReader.GetPresentationAttribute"
+      "IMFSourceReader.GetPresentationAttribute",
+      "IMFAttributes.GetUINT32",
+      "IMFAttributes.GetUINT64",
+      "IMFAttributes.GetGUID",
+      "IMFAttributes.GetBlob",
+      "IMFAttributes.GetAllocatedString",
+      "IMFVideoSampleAllocatorEx.AllocateSample",
+      "ID3D11Device.CheckFormatSupport"
     ]
   }
 }

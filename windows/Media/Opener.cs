@@ -1,0 +1,209 @@
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using SimpleVideoEditor.Mp4;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.Media.MediaFoundation;
+
+namespace SimpleVideoEditor.Media;
+
+/// <summary>Finds out what a video file holds, and what Windows makes of its timeline.</summary>
+/// <param name="cache">A folder for copies of videos that Windows can't follow.</param>
+internal sealed unsafe class Opener(string cache)
+{
+    /// <summary>Nobody notices sound that is off by less than this many seconds.</summary>
+    private const double InStep = 0.045;
+
+    public MediaInfo Open(string file, Gpu gpu, CancellationToken cancel)
+    {
+        var name = new ClipName(file).Title;
+        if (!File.Exists(file)) throw EditorException.Missing([name]);
+        try
+        {
+            var known = Movie.Knows(file) && Movie.TryRead(file) is { } movie ? MediaInfo.From(movie) : null;
+            var info = known is null ? Ask(file, name) : Follow(known, cancel);
+            // Decoding some of it is the only sure sign that this PC can play it.
+            using var pictures = new PictureReader(info, gpu);
+            if (pictures.At(0, cancel: cancel) is null) throw EditorException.NoVideo(name);
+            return info.HasSound && !Plays(info) ? info with { HasSound = false } : info;
+        }
+        catch (Exception e) when (e is not OperationCanceledException) { throw Explain(e, file); }
+    }
+
+    private static bool Plays(MediaInfo info)
+    {
+        try { using var sound = new SoundReader(info.Playable, info.SoundLead); return true; }
+        catch (Exception e) when (e is COMException or EditorException) { return false; }
+    }
+
+    // MARK: Files with an index
+
+    /// <summary>Compares the times in the file's index with the ones Windows gives.</summary>
+    private MediaInfo Follow(MediaInfo info, CancellationToken cancel)
+    {
+        var movie = info.Movie!;
+        info = Measure(info, movie);
+        if (movie.Video!.Timeline.Length == 1 && movie.Sound is null or { Timeline.Length: 1 } && Math.Abs(info.Lead - info.SoundLead) < InStep) return info;
+        // Windows garbles videos that are put together from several parts of a file. A plain copy plays right everywhere.
+        try
+        {
+            var copy = Copy(info, cancel);
+            return Measure(info with { Playable = copy }, Movie.Read(copy));
+        }
+        catch (Exception e) when (e is EditorException or IOException or UnauthorizedAccessException) { return info; }
+    }
+
+    private static MediaInfo Measure(MediaInfo info, Movie movie)
+    {
+        var lead = Lead(info.Playable, Mf.Video, movie.Video!) ?? 0;
+        return info with { Lead = lead, SoundLead = movie.Sound is { } sound ? Lead(info.Playable, Mf.Sound, sound) ?? lead : lead };
+    }
+
+    /// <summary>How much later than its index says Windows plays a track.</summary>
+    private static double? Lead(string file, uint stream, Track track)
+    {
+        // Some versions of Windows move whatever comes before the beginning to zero, so the first packets don't tell.
+        var found = Compare(file, stream, track, 48).Where(t => t.Own > 0.05).Select(t => t.Windows - t.Own).Order().ToList();
+        return found.Count == 0 ? null : found[found.Count / 2];
+    }
+
+    /// <summary>When the first packets play, according to Windows and according to the file's index.</summary>
+    internal static List<(double Windows, double Own)> Compare(string file, uint stream, Track track, int count)
+    {
+        var times = new List<(double, double)>();
+        if (track.Timeline.Length == 0) return times;
+        var start = track.Timeline[0];
+        using var reader = Mf.Open(file);
+        if (!Mf.Only(reader, stream)) return times;
+        for (var i = 0; i < track.Count && times.Count < count; i++)
+        {
+            using var packet = Mf.Read(reader, stream, out var ticks, out _);
+            if (packet is null) break;
+            times.Add((ticks / 1e7, start.At + (track.ShownAt(i) - start.Media) / (double)track.Timescale));
+        }
+        return times;
+    }
+
+    /// <summary>A copy with the same pictures and sounds at the same times, but one plain run of them.</summary>
+    private string Copy(MediaInfo info, CancellationToken cancel)
+    {
+        Directory.CreateDirectory(cache);
+        var id = $"{info.File}|{info.Bytes}|{File.GetLastWriteTimeUtc(info.File).Ticks}";
+        var copy = Path.Combine(cache, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(id)))[..24] + ".mp4");
+        if (File.Exists(copy)) { File.SetLastAccessTimeUtc(copy, DateTime.UtcNow); return copy; }
+        var part = copy + ".part";
+        try
+        {
+            Splicer.Join([new Cut(info.File, 0, info.Duration)], part, null, cancel);
+            File.Move(part, copy, overwrite: true);
+            return copy;
+        }
+        finally { File.Delete(part); }
+    }
+
+    /// <summary>Deletes copies that nobody has needed for a while.</summary>
+    public void Clean()
+    {
+        try
+        {
+            if (!Directory.Exists(cache)) return;
+            long kept = 0;
+            foreach (var copy in new DirectoryInfo(cache).EnumerateFiles().OrderByDescending(f => f.LastAccessTimeUtc))
+            {
+                kept += copy.Length;
+                if (kept < 20_000_000_000 && copy.LastAccessTimeUtc > DateTime.UtcNow.AddDays(-7) && copy.Extension != ".part") continue;
+                try { copy.Delete(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    // MARK: Other kinds of files
+
+    /// <summary>Everything Windows can tell about a file whose index we can't read.</summary>
+    private static MediaInfo Ask(string file, string name)
+    {
+        using var reader = Mf.Open(file);
+        using var type = Mf.Native(reader, Mf.Video) ?? throw EditorException.NoVideo(name);
+        using var sound = Mf.Native(reader, Mf.Sound);
+        var (width, height) = Mf.Pair(type, PInvoke.MF_MT_FRAME_SIZE) ?? throw EditorException.NoVideo(name);
+        MFVideoArea area;
+        if (((IMFAttributes*)type.Ptr)->GetBlob(PInvoke.MF_MT_MINIMUM_DISPLAY_APERTURE, new Span<byte>(&area, sizeof(MFVideoArea))).Succeeded) (width, height) = (area.Area.cx, area.Area.cy);
+        if (Mf.Pair(type, PInvoke.MF_MT_PIXEL_ASPECT_RATIO) is ( > 0, > 0) and var (x, y)) width = (int)Math.Round(width * (double)x / y);
+        if ((Mf.Number(type, PInvoke.MF_MT_VIDEO_ROTATION) ?? 0) % 180 != 0) (width, height) = (height, width);
+
+        // A second or two of pictures tell the frame rate better than the header does, and when the first one is shown.
+        Mf.Only(reader, Mf.Video);
+        var times = new List<double>();
+        while (times.Count < 60)
+        {
+            using var picture = Mf.Read(reader, Mf.Video, out var ticks, out _);
+            if (picture is null) break;
+            times.Add(ticks / 1e7);
+        }
+        if (times.Count == 0) throw EditorException.NoVideo(name);
+        times.Sort();
+        var rate = times.Count > 8 && times[^1] > times[0] ? (times.Count - 1) / (times[^1] - times[0])
+            : Mf.Pair(type, PInvoke.MF_MT_FRAME_RATE) is ( > 0, > 0) and var (n, d) ? n / (double)d : 30;
+        rate = Usual(rate);
+        var duration = Mf.Duration(reader) ?? 0;
+        if (duration <= 0) duration = Last(reader) + 1 / rate;
+        duration -= times[0];
+        return new()
+        {
+            File = file, Bytes = new FileInfo(file).Length, Duration = duration, Width = width, Height = height, HasSound = sound is not null,
+            Frames = new(rate, duration), Lead = times[0], SoundLead = times[0],
+        };
+    }
+
+    /// <summary>Times in some files are rounded to a thousandth of a second, so what is measured is a little off.</summary>
+    private static double Usual(double rate)
+    {
+        foreach (var usual in new[] { 24000 / 1001.0, 24, 25, 30000 / 1001.0, 30, 48, 50, 60000 / 1001.0, 60, 120000 / 1001.0, 120 })
+            if (Math.Abs(rate - usual) < usual * 0.0006) return usual;
+        return rate;
+    }
+
+    /// <summary>When the last picture is shown, for files that don't say how long they are.</summary>
+    private static double Last(IMFSourceReader* reader)
+    {
+        long last = 0;
+        while (true)
+        {
+            using var picture = Mf.Read(reader, Mf.Video, out var ticks, out _);
+            if (picture is null) return last / 1e7;
+            last = Math.Max(last, ticks);
+        }
+    }
+
+    // MARK: What stands in the way
+
+    /// <summary>Says in plain words why a video can't be opened.</summary>
+    private static EditorException Explain(Exception problem, string file)
+    {
+        var name = new ClipName(file).Title;
+        if (Lacking(file) is { } codec) return new MissingCodecException(name, codec.Name, codec.Store);
+        if (problem is IOException or UnauthorizedAccessException) return new($"“{name}” can't be read. {problem.Message}", problem);
+        return problem as EditorException ?? EditorException.NoVideo(name);
+    }
+
+    /// <summary>The add-on this video needs, if Windows has no decoder for it.</summary>
+    private static (string Name, string Store)? Lacking(string file)
+    {
+        try
+        {
+            using var reader = Mf.Open(file);
+            using var type = Mf.Native(reader, Mf.Video);
+            if (type is null) return null;
+            var kind = Mf.Kind(type);
+            if (Mf.Has(PInvoke.MFT_CATEGORY_VIDEO_DECODER, kind, input: true)) return null;
+            if (kind == PInvoke.MFVideoFormat_HEVC || kind == PInvoke.MFVideoFormat_HEVC_ES || kind == PInvoke.MFVideoFormat_H265) return ("HEVC", "https://apps.microsoft.com/detail/9nmzlz57r3t7");
+            if (kind == PInvoke.MFVideoFormat_AV1) return ("AV1", "https://apps.microsoft.com/detail/9mvzqvxjbq9v");
+            if (kind == PInvoke.MFVideoFormat_VP90 || kind == PInvoke.MFVideoFormat_VP80) return ("VP9", "https://apps.microsoft.com/detail/9n4d0msmp0pt");
+            if (kind == PInvoke.MFVideoFormat_MPEG2) return ("MPEG-2", "https://apps.microsoft.com/detail/9n95q1zzpmh4");
+            return null;
+        }
+        catch (Exception e) when (e is COMException or EditorException) { return null; }
+    }
+}
