@@ -2,14 +2,25 @@ import SwiftUI
 
 struct CollectionControls: View {
     @EnvironmentObject private var m: Model
+    @Environment(\.compact) private var compact
     @Binding var browsing: Bool
 
     var body: some View {
         HStack(spacing: 8) {
+            #if os(iOS)
+            if m.showing == .nothing, !m.videos.isEmpty {
+                if m.importing > 0 { ProgressView().padding(.horizontal, 6).accessibilityLabel("Adding videos") }
+                AddVideosMenu { Image(systemName: "plus").frame(width: 32, height: 36).contentShape(Rectangle()) }
+                    .accessibilityLabel("Add videos")
+            }
+            #endif
             if !m.shots.isEmpty {
                 if m.showing != .reel {
                     Button { m.show(.reel, play: true) } label: {
-                        Label("Highlights", systemImage: "play.fill")
+                        Group {
+                            if compact { Image(systemName: "play.fill") }
+                            else { Label("Highlights", systemImage: "play.fill") }
+                        }
                             .padding(.horizontal, 6).frame(height: 36)
                             .contentShape(Rectangle())
                     }
@@ -23,7 +34,8 @@ struct CollectionControls: View {
                 Button { browsing.toggle() } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "rectangle.stack.fill")
-                        Text("\(m.shots.count)").monospacedDigit()
+                            .symbolEffect(.bounce, value: m.justAdded)
+                        Text("\(m.shots.count)").monospacedDigit().contentTransition(.numericText())
                     }
                     .frame(height: 36).padding(.horizontal, 6).contentShape(Rectangle())
                 }
@@ -34,6 +46,24 @@ struct CollectionControls: View {
         }
         .font(.system(size: 14, weight: .semibold))
         .buttonStyle(.plain).padding(.horizontal, 10).padding(.vertical, 5).floating()
+    }
+}
+
+/// Slow motion and sound for one clip.
+struct ClipChoices: View {
+    @EnvironmentObject private var m: Model
+    let shot: Shot
+    var body: some View {
+        Picker("Clip speed", selection: Binding(get: { shot.pace }, set: { m.setPace(shot.id, $0) })) {
+            ForEach(Model.paces, id: \.self) { Text($0 == 1 ? "Normal" : $0.formatted() + "×").tag($0) }
+        }
+        .pickerStyle(.menu)
+        Picker("Clip volume", selection: Binding(get: { shot.loudness }, set: { m.setLevel(shot.id, $0) })) {
+            ForEach(Model.levels, id: \.self) {
+                Text($0 == 0 ? "Muted" : $0.formatted(.percent)).tag($0)
+            }
+        }
+        .pickerStyle(.menu)
     }
 }
 
@@ -66,24 +96,32 @@ struct MoreMenu: View {
                     Button("Zoom in") { m.zoomIn() }
                     Button("Zoom out") { m.zoomOut() }
                 }
+                if m.isVideo {
+                    Button("Next loud moment") { m.moment(1) }
+                    Button("Previous loud moment") { m.moment(-1) }
+                }
                 if let shot = m.editing {
+                    ClipChoices(shot: shot)
                     Button("Split here") { m.split() }
                     Button("Remove clip", role: .destructive) { m.remove(shot.id) }
                 }
                 Divider()
             }
             if m.canUndo { Button("Undo") { m.undo() } }
+            if m.canRedo { Button("Redo") { m.redo() } }
             if !m.shots.isEmpty {
                 Button("Play highlights") { m.show(.reel, play: true) }
                 Button("Play the ending") { m.playEnding() }
-                Button("Export highlights…") { m.export() }
+                Button("Export highlights…") { m.startExport() }
                 Divider()
             }
+            #if os(macOS)
             if m.shots.isEmpty, let url = m.suggested {
                 Button("Use \(url.lastPathComponent)") { m.addWhole([url]) }
             }
             Button(m.shots.isEmpty ? "Use existing highlights…" : "Add whole videos…") { m.pickExisting() }
             Button("Choose video folder…") { chooseFolder(m) }
+            #endif
         } label: {
             Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
                 .frame(width: 32, height: 36).contentShape(Rectangle())
@@ -126,14 +164,12 @@ struct Storyboard: View {
                     m.show(.reel, play: true)
                 } label: { Label("Play all", systemImage: "play.fill") }
                 Spacer()
-                Button { m.export() } label: { Label("Export…", systemImage: "square.and.arrow.up") }
+                Button { m.startExport() } label: { Label("Export…", systemImage: "square.and.arrow.up") }
                     .buttonStyle(ActionStyle())
             }
             .font(.headline).buttonStyle(.plain)
         }
         .padding(18)
-        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 24))
-        .shadow(color: .black.opacity(0.28), radius: 20, y: 6)
         .onDrop(of: [.fileURL], isTargeted: nil) { items in droppedFiles(items) { m.addWhole($0) } }
     }
 
@@ -142,7 +178,7 @@ struct Storyboard: View {
             ScrollView {
                 LazyVStack(spacing: 8) {
                     ForEach(Array(m.shots.enumerated()), id: \.element.id) { i, shot in
-                        ShotRow(shot: shot, index: i)
+                        ShotRow(shot: shot, index: i, reorder: AnyGesture(drag(shot.id).map { _ in () }))
                             .id(shot.id)
                             .overlay(alignment: .top) {
                                 if target == shot.id { Rectangle().fill(Color.accentColor).frame(height: 3) }
@@ -150,7 +186,9 @@ struct Storyboard: View {
                             .offset(y: displacement(i, shot.id))
                             .zIndex(lifted == shot.id ? 1 : 0)
                             .animation(still || lifted == shot.id ? nil : .easeOut(duration: 0.15), value: landing)
+                            #if os(macOS)
                             .highPriorityGesture(drag(shot.id))
+                            #endif
                             .onDrop(of: [.fileURL], isTargeted: Binding(
                                 get: { target == shot.id },
                                 set: { flag in
@@ -161,10 +199,12 @@ struct Storyboard: View {
                                 return droppedFiles(items) { m.addWhole($0, at: i) }
                             }
                     }
+                    #if os(macOS)
                     Button { m.pickExisting() } label: {
                         Label("Add video…", systemImage: "plus").frame(height: 34)
                     }
                     .buttonStyle(.link)
+                    #endif
                 }
             }
             .onAppear {
@@ -210,6 +250,7 @@ private struct ShotRow: View {
     @EnvironmentObject private var m: Model
     let shot: Shot
     let index: Int
+    let reorder: AnyGesture<Void>
     @ViewState private var hover = false
 
     private var active: Bool { m.showing == .reel && m.playingShot == index }
@@ -224,13 +265,16 @@ private struct ShotRow: View {
 
     private var detail: String {
         guard m.located[shot.id] != nil else { return "Missing" }
-        return String(format: "%.1f s", shot.duration)
+        var parts = [String(format: "%.1f s", shot.duration)]
+        if shot.pace != 1 { parts.append(shot.pace.formatted() + "×") }
+        if shot.loudness == 0 { parts.append("Muted") } else if shot.loudness < 1 { parts.append(shot.loudness.formatted(.percent)) }
+        return parts.joined(separator: "  ·  ")
     }
 
     @ViewBuilder private var artwork: some View {
         if let source = m.located[shot.id] {
-            let moment = max(0, shot.start - source.offset + min(4, shot.duration / 2))
-            Thumbnail(request: FrameRequest(url: source.url, time: moment, tolerance: min(1, shot.duration / 3)))
+            let moment = max(0, shot.start - source.offset + min(4, shot.length / 2))
+            Thumbnail(request: FrameRequest(url: source.url, time: moment, tolerance: min(1, shot.length / 3)))
         } else {
             Image(systemName: "exclamationmark.triangle").accessibilityLabel("Missing")
         }
@@ -244,7 +288,14 @@ private struct ShotRow: View {
                 Text(detail).monospacedDigit()
             }
             Spacer()
-            Image(systemName: active ? "speaker.wave.2.fill" : "line.3.horizontal").padding(.trailing, 6)
+            Image(systemName: active ? "speaker.wave.2.fill" : "line.3.horizontal")
+                #if os(iOS)
+                // Dragging the row itself scrolls the list, so only the handle reorders.
+                .frame(width: 44, height: 60).contentShape(Rectangle())
+                .highPriorityGesture(reorder)
+                #else
+                .padding(.trailing, 6)
+                #endif
         }
         .padding(6)
         .background(active ? trimYellow : Color.primary.opacity(hover ? 0.09 : 0),
@@ -273,6 +324,7 @@ private struct ShotRow: View {
         .accessibilityAction(named: Text("Move later")) { later() }
         .accessibilityAction(named: Text("Play from here")) { play() }
         .accessibilityAction(named: Text("Remove")) { m.remove(shot.id) }
+        .accessibilityAction(named: Text("Duplicate")) { m.duplicate(shot.id) }
         .help("\(shot.title)\nClick to trim. Drag to reorder.")
         .contextMenu { actions }
     }
@@ -280,6 +332,9 @@ private struct ShotRow: View {
     @ViewBuilder private var actions: some View {
         Button("Edit clip", action: edit)
         Button("Play all from here", action: play)
+        Button("Duplicate") { m.duplicate(shot.id) }
+        Divider()
+        ClipChoices(shot: shot)
         Divider()
         Button("Move to start") { move(0) }.disabled(index == 0)
         Button("Move earlier", action: earlier).disabled(index == 0)

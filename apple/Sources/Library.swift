@@ -24,7 +24,22 @@ private actor Catalogue {
 
 struct Library: View {
     @EnvironmentObject private var m: Model
+    @Environment(\.compact) private var compact
     @ViewState private var featured: Video?
+    @ViewState private var search = ""
+    @ViewState private var order = Order.newest
+    enum Order: String, CaseIterable { case newest = "Newest", oldest = "Oldest", name = "Name" }
+
+    private func listed(besides featured: Video) -> [Video] {
+        let words = search.trimmingCharacters(in: .whitespaces)
+        let list = words.isEmpty ? m.videos.filter { $0.id != featured.id }
+            : m.videos.filter { $0.name.title.localizedStandardContains(words) }
+        switch order {
+        case .newest: return list       // the order they come in
+        case .oldest: return list.reversed()
+        case .name: return list.sorted { $0.name.title.localizedStandardCompare($1.name.title) == .orderedAscending }
+        }
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -35,23 +50,43 @@ struct Library: View {
             } else if let featured {
                 ScrollView {
                     Poster(video: featured, hero: true)
-                        .frame(height: max(418, geometry.size.height * 0.62))
+                        .frame(height: max(compact ? 380 : 418, geometry.size.height * (compact ? 0.56 : 0.62)))
                     if m.videos.count > 1 {
                         VStack(alignment: .leading, spacing: 18) {
-                            Text("More videos")
-                                .font(.system(size: 26, weight: .bold))
-                                .accessibilityAddTraits(.isHeader)
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 254), spacing: 18)], spacing: 18) {
-                                ForEach(m.videos.filter { $0.id != featured.id }) { video in
+                            HStack(spacing: 14) {
+                                Text(search.isEmpty ? "More videos" : "Results")
+                                    .font(.system(size: compact ? 22 : 26, weight: .bold))
+                                    .accessibilityAddTraits(.isHeader)
+                                Spacer(minLength: 8)
+                                if m.videos.count > 4 {
+                                    TextField("Search", text: $search)
+                                        .textFieldStyle(.roundedBorder).frame(maxWidth: 220)
+                                    Menu {
+                                        Picker("Sort by", selection: $order) {
+                                            ForEach(Order.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                                        }
+                                        .pickerStyle(.inline)
+                                    } label: { Image(systemName: "arrow.up.arrow.down") }
+                                    .menuIndicator(.hidden).fixedSize().accessibilityLabel("Sort videos")
+                                }
+                            }
+                            let list = listed(besides: featured)
+                            if list.isEmpty {
+                                ContentUnavailableView.search(text: search).frame(maxWidth: .infinity)
+                            }
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: compact ? 158 : 254), spacing: compact ? 12 : 18)],
+                                      spacing: compact ? 12 : 18) {
+                                ForEach(list) { video in
                                     Poster(video: video, hero: false)
                                         .aspectRatio(16 / 9, contentMode: .fit)
                                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                                 }
                             }
                         }
-                        .padding(.horizontal, 34).padding(.top, 20).padding(.bottom, 40)
+                        .padding(.horizontal, compact ? 16 : 34).padding(.top, 20).padding(.bottom, 40)
                     }
                 }
+                .ignoresSafeArea(edges: .top)
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -69,6 +104,8 @@ private struct Poster: View {
     @Environment(\.accessibilityReduceTransparency) private var solid
     let video: Video
     let hero: Bool
+    @Environment(\.compact) private var compact
+    @ViewState private var deleting = false
     @ViewState private var duration: Double?
     @ViewState private var hovering = false
 
@@ -103,7 +140,7 @@ private struct Poster: View {
                 }
                 .overlay(alignment: .bottomLeading) {
                     caption
-                        .padding(hero ? 40 : 16)
+                        .padding(hero ? (compact ? 20 : 40) : (compact ? 10 : 16))
                         .background(solid ? Color.black : .clear)
                 }
                 .contentShape(Rectangle())
@@ -116,8 +153,18 @@ private struct Poster: View {
             Button(action, action: open)
             Button("Add whole video to highlights") { m.addWhole([video.url]) }
             Divider()
+            #if os(macOS)
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([video.url]) }
+            #else
+            ShareLink(item: video.url)
+            Button("Delete video…", systemImage: "trash", role: .destructive) { deleting = true }
+            #endif
         }
+        #if os(iOS)
+        .confirmationDialog("Delete “\(video.name.title)”?", isPresented: $deleting, titleVisibility: .visible) {
+            Button("Delete video", role: .destructive) { m.deleteVideo(video.url) }
+        } message: { Text("This removes the app's copy and can't be undone. Clips already in your highlights stay.") }
+        #endif
         .task(id: video.modified) {
             let value = await Catalogue.shared.length(video)
             if !Task.isCancelled { duration = value }
@@ -127,11 +174,11 @@ private struct Poster: View {
     private var caption: some View {
         VStack(alignment: .leading, spacing: hero ? 12 : 5) {
             Text(video.name.title)
-                .font(.system(size: hero ? 44 : 17, weight: hero ? .bold : .semibold))
+                .font(.system(size: hero ? (compact ? 30 : 44) : (compact ? 14 : 17), weight: hero ? .bold : .semibold))
                 .lineLimit(2).multilineTextAlignment(.leading)
                 .frame(maxWidth: hero ? 760 : .infinity, alignment: .leading)
             Text(metadata)
-                .font(.system(size: hero ? 16 : 13, weight: .medium))
+                .font(.system(size: hero ? 16 : (compact ? 11 : 13), weight: .medium))
                 .monospacedDigit().lineLimit(1)
             if hero {
                 Label(action, systemImage: short ? "scissors" : "play.fill")
@@ -157,6 +204,17 @@ private struct Welcome: View {
                     .font(.system(size: 74, weight: .medium)).foregroundStyle(trimYellow)
             }
             .frame(width: 186, height: 146).accessibilityHidden(true)
+            #if os(iOS)
+            Text("Add your videos").font(.system(size: 36, weight: .bold))
+            Text("Pick long videos from Photos or Files, then keep the best moments with one tap.")
+                .font(.system(size: 16)).multilineTextAlignment(.center).frame(maxWidth: 420)
+            if m.importing > 0 {
+                ProgressView("Adding \(m.importing) \(m.importing == 1 ? "video" : "videos")…").padding(.top, 8)
+            } else {
+                AddVideosMenu { Label("Add videos", systemImage: "plus") }
+                    .buttonStyle(ActionStyle()).padding(.top, 8)
+            }
+            #else
             Text("Choose your videos").font(.system(size: 40, weight: .bold))
             Text("No videos in “\(m.folder.lastPathComponent)”. Choose the folder where you keep your videos.")
                 .font(.system(size: 16)).multilineTextAlignment(.center).frame(maxWidth: 420)
@@ -167,7 +225,9 @@ private struct Welcome: View {
             if m.shots.isEmpty {
                 Button("Use existing highlights…") { m.pickExisting() }.buttonStyle(.link)
             }
+            #endif
         }
+        .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

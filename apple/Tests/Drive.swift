@@ -106,13 +106,35 @@ import SwiftUI
         m.seek(496); await wait(); await key("s"); ok("S splits", m.shots.count == 2, m.shots.count)
         await key("\u{7F}", 51); ok("Delete removes the open shot", m.shots.count == 1 && m.showing == .video(long), m.shots.count)
         m.show(.shot(m.shots[0].id)); await wait(1); await key("\u{1B}", 53); await wait(0.6); ok("Esc returns to the same place in the match", m.showing == .video(long) && near(m.head.time, 500, 0.1), m.head.time)
-        for (k, c) in [("e", UInt16(14)), ("o", UInt16(31))] {
+        do {
             var opened = false
             let timer = Timer(timeInterval: 1.2, repeats: false) { _ in MainActor.assumeIsolated {
                 opened = NSApp.modalWindow != nil; if opened { (NSApp.modalWindow as? NSSavePanel)?.cancel(nil) } } }
             RunLoop.main.add(timer, forMode: .common)
-            await key(k, c, .command, pause: 2.5); ok("Cmd-\(k.uppercased()) opens its window", opened)
+            await key("o", 31, .command, pause: 2.5); ok("Cmd-O opens its window", opened)
         }
+        await key("e", 14, .command, pause: 1.5)
+        if case .options(let c)? = m.export { ok("Cmd-E opens the export options", c.allowsOriginal && w.attachedSheet != nil, c.heights) } else { ok("Cmd-E opens the export options", false) }
+        m.export = nil; await wait(0.8)
+        // Clip speed and volume, and redo.
+        let id = m.shots[0].id, was = m.shots[0].duration
+        m.setPace(id, 0.5); ok("Half speed doubles the clip", near(m.shots[0].duration, was * 2) && near(m.total, was * 2), m.shots[0].duration)
+        m.show(.shot(id)); await wait(1); m.seek(m.selection!.lowerBound); await wait(); m.togglePlay(); await wait(0.4)
+        let p0 = m.head.time, d0 = Date(); await wait(1.2); let slow = (m.head.time - p0) / Date().timeIntervalSince(d0); m.togglePlay()
+        ok("The clip plays at half speed while trimming", abs(slow - 0.5) < 0.1, String(format: "measured %.2fx", slow))
+        m.setLevel(id, 0); ok("Muting the clip mutes the preview", m.player.volume == 0 && m.shots[0].loudness == 0)
+        await key("z", 6, .command); ok("Undo brings the sound back", m.shots[0].loudness == 1 && m.player.volume == 1)
+        await key("z", 6, [.command, .shift]); ok("Redo mutes it again", m.shots[0].loudness == 0 && !m.canRedo)
+        m.show(.nothing); await wait(); m.startExport(); await wait(1.2)
+        if case .options(let c)? = m.export { ok("A changed clip can't be exported untouched", !c.allowsOriginal && c.settings.height == 1080) } else { ok("A changed clip can't be exported untouched", false) }
+        m.export = nil; await wait(0.8); m.undo(); m.undo(); ok("Undo restores the clip", near(m.shots[0].duration, was) && !m.shots[0].adjusted)
+        // Loud moments: the sample video is louder for one second in every ten.
+        m.show(.video(long)); await wait(1.2); let listen = Date(); await key("n", 45)
+        for _ in 0..<80 where m.findingMoments { await wait() }
+        ok("N finds loud moments", !m.moments.isEmpty && m.selection != nil && m.head.playing, "\(m.moments.count) in \(String(format: "%.1f", Date().timeIntervalSince(listen))) s")
+        let first = m.selection?.lowerBound ?? 0; await key("n", 45); ok("N again moves on", (m.selection?.lowerBound ?? 0) > first + 5, m.selection as Any)
+        await key("b", 11); ok("B goes back", near(m.selection?.lowerBound ?? 0, first, 0.05), m.selection as Any)
+        m.selection = nil; m.show(.nothing)
         m.show(.video(long)); await wait(1.2); m.seek(700); await wait(); m.grab(); m.seek(800); await wait(0.1); m.grab(); await wait(2)
         m.undo(); let a = m.shots.last!; ok("Undo keeps footage that was already secured", a.copy?.covers(a) == true && near(a.start, 692), a.copy as Any)
         m.undo(); m.show(.nothing)

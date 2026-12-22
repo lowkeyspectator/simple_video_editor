@@ -1,4 +1,3 @@
-import AppKit
 import AVFoundation
 import Combine
 import SwiftUI
@@ -7,12 +6,17 @@ struct PositionBar: View {
     @EnvironmentObject private var m: Model
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @ViewState private var spokenTime = ""
+    #if os(macOS)
+    private let height: CGFloat = 26
+    #else
+    private let height: CGFloat = 44     // room for a finger
+    #endif
 
     var body: some View {
         HStack(spacing: 12) {
             Elapsed(head: m.head).frame(width: m.duration >= 3600 ? 90 : 67, height: 20)
             Rail(model: m, origin: 0, span: m.duration, trimming: false)
-                .frame(minWidth: 90, maxWidth: .infinity).frame(height: 26)
+                .frame(minWidth: 90, maxWidth: .infinity).frame(height: height)
             Text(clock(m.duration)).fixedSize()
         }
         .font(.system(size: 13, weight: .medium)).monospacedDigit()
@@ -28,48 +32,54 @@ struct PositionBar: View {
 
 /// Fixed bounds: neither the changing number nor the moving cursor participates
 /// in SwiftUI layout. Show hundredths for precise moves, whole seconds in play.
-private struct Elapsed: NSViewRepresentable {
+private struct Elapsed: View {
     let head: Playhead
-    final class Readout: NSView {
+    final class Readout: PlatformView {
         let text = CATextLayer()
         var subscription: AnyCancellable?
-        override func viewDidChangeBackingProperties() {
-            super.viewDidChangeBackingProperties()
-            text.contentsScale = window?.backingScaleFactor ?? 2
+
+        init(_ head: Playhead) {
+            super.init(frame: .zero)
+            root.addSublayer(text)
+            text.contentsScale = 3
+            text.foregroundColor = CGColor(gray: 1, alpha: 1)
+            text.font = PlatformFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+            text.fontSize = 13
+            text.alignmentMode = .center
+            subscription = head.$time.combineLatest(head.$playing)
+                .map { time, playing in playing ? -Int(time) - 1 : Int((time * 100).rounded()) }
+                .removeDuplicates()
+                .sink { [weak self] number in
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    self?.text.string = number < 0 ? clock(Double(-number - 1)) :
+                        clock(Double(number / 100)) + String(format: ".%02d", number % 100)
+                    CATransaction.commit()
+                }
         }
-        override func layout() {
-            super.layout()
+        required init?(coder: NSCoder) { fatalError() }
+
+        private func place() {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             text.frame = bounds
+            CATransaction.commit()
         }
+        #if os(macOS)
+        override func layout() { super.layout(); place() }
+        #else
+        override func layoutSubviews() { super.layoutSubviews(); place() }
+        #endif
     }
-    func makeNSView(context: Context) -> Readout {
-        let view = Readout()
-        view.wantsLayer = true
-        view.layer?.addSublayer(view.text)
-        view.text.contentsScale = 2
-        view.text.foregroundColor = NSColor.white.cgColor
-        view.text.font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium)
-        view.text.fontSize = 13
-        view.text.alignmentMode = .center
-        view.subscription = head.$time.combineLatest(head.$playing)
-            .map { time, playing in playing ? -Int(time) - 1 : Int((time * 100).rounded()) }
-            .removeDuplicates()
-            .sink { [weak view] number in
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                view?.text.string = number < 0 ? clock(Double(-number - 1)) :
-                    clock(Double(number / 100)) + String(format: ".%02d", number % 100)
-                CATransaction.commit()
-            }
-        return view
-    }
-    func updateNSView(_ view: Readout, context: Context) {}
+    var body: some View { Hosted { Readout(head) } }
 }
 
 struct Filmstrip: View {
     @EnvironmentObject private var m: Model
+    @Environment(\.compact) private var compact
     @ViewState private var focus: Double?
-    private let samples = 10
+    @ViewState private var pinching: Double?
+    private var samples: Int { compact ? 7 : 10 }
 
     var body: some View {
         VStack(spacing: 2) {
@@ -95,8 +105,17 @@ struct Filmstrip: View {
                         .accessibilityAction(named: "Set start here") { m.markStart() }
                         .accessibilityAction(named: "Set end here") { m.markEnd() }
                 }
-                .frame(height: 54)
+                .frame(height: compact ? 60 : 54)
                 .clipShape(RoundedRectangle(cornerRadius: 9))
+                #if os(iOS)
+                .simultaneousGesture(MagnifyGesture()
+                    .onChanged { value in
+                        let from = pinching ?? min(m.stripSpan, m.duration)
+                        pinching = from
+                        m.zoom(to: from / max(0.05, value.magnification))
+                    }
+                    .onEnded { _ in pinching = nil })
+                #endif
                 .onAppear { focus = (s.lowerBound + s.upperBound) / 2 }
                 .onChange(of: m.stripSpan) { focus = m.head.time }
                 .onChange(of: m.showing) { focus = nil }
@@ -116,38 +135,45 @@ struct Filmstrip: View {
     }
 }
 
-private struct Rail: NSViewRepresentable {
+private struct Rail: View {
     let model: Model
     let origin: Double
     let span: Double
     let trimming: Bool
     var focusEdge: ((Double) -> Void)?
-    func makeNSView(context: Context) -> RailView { RailView(model, trimming: trimming) }
-    func updateNSView(_ view: RailView, context: Context) {
-        view.focusEdge = focusEdge
-        view.configure(origin: origin, span: span)
+    var body: some View {
+        Hosted(make: { RailView(model, trimming: trimming) }, update: { view in
+            view.focusEdge = focusEdge
+            view.configure(origin: origin, span: span)
+        })
     }
 }
 
 /// Static paths are built on geometry/project changes only. Time samples move
 /// two layers; handle samples update only the shade, outline and grips.
-@MainActor private final class RailView: NSView {
+@MainActor private final class RailView: PlatformView {
+    #if os(macOS)
     static let grip: CGFloat = 16
+    private let reach: CGFloat = 13
+    #else
+    static let grip: CGFloat = 20
+    private let reach: CGFloat = 26
+    #endif
     private let model: Model
     private let trimming: Bool
     private var subscriptions = Set<AnyCancellable>()
     private var origin = 0.0
     private var span = 1.0
     private let track = CALayer(), progress = CALayer(), cursor = CALayer()
-    private let marks = CAShapeLayer(), selection = CALayer()
+    private let marks = CAShapeLayer(), noise = CAShapeLayer(), selection = CALayer()
     private let left = CALayer(), right = CALayer()
     private let start = CALayer(), end = CALayer()
-    private let yellow = NSColor(srgbRed: 1, green: 0.82, blue: 0.19, alpha: 1).cgColor
+    private let yellow = CGColor(srgbRed: 1, green: 0.82, blue: 0.19, alpha: 1)
     private var inset: CGFloat { trimming ? Self.grip : 0 }
     private var width: CGFloat { max(1, bounds.width - 2 * inset) }
     private enum Drag { case start, end, cursor }
     private var dragging: Drag = .cursor
-    private var down = 0.0
+    private var down: CGFloat = 0
     private var initial: ClosedRange<Double>?
     private var lastSeek = 0.0
     var focusEdge: ((Double) -> Void)?
@@ -156,36 +182,39 @@ private struct Rail: NSViewRepresentable {
         self.model = model
         self.trimming = trimming
         super.init(frame: .zero)
-        wantsLayer = true
-        cursor.backgroundColor = .white
+        let white = CGColor(gray: 1, alpha: 1), shaded = CGColor(gray: 0, alpha: 0.65)
+        cursor.backgroundColor = white
+        #if os(iOS)
+        backgroundColor = .clear
+        #endif
         if trimming {
             for shade in [left, right] {
-                shade.backgroundColor = NSColor.black.withAlphaComponent(0.65).cgColor
-                layer?.addSublayer(shade)
+                shade.backgroundColor = shaded
+                root.addSublayer(shade)
             }
             selection.borderWidth = 3
             selection.borderColor = yellow
-            layer?.addSublayer(selection)
+            root.addSublayer(selection)
             for handle in [start, end] {
                 handle.backgroundColor = yellow
                 handle.cornerRadius = 4
                 let bar = CALayer()
-                bar.backgroundColor = NSColor.black.withAlphaComponent(0.65).cgColor
+                bar.backgroundColor = shaded
                 bar.cornerRadius = 1.5
                 handle.addSublayer(bar)
-                layer?.addSublayer(handle)
+                root.addSublayer(handle)
             }
         } else {
-            track.backgroundColor = NSColor.white.withAlphaComponent(0.3).cgColor
-            progress.backgroundColor = .white
+            track.backgroundColor = CGColor(gray: 1, alpha: 0.3)
+            progress.backgroundColor = white
             selection.backgroundColor = yellow
-            for item in [track, progress, marks, selection] {
+            for item in [track, progress, marks, noise, selection] {
                 item.cornerRadius = 2
-                layer?.addSublayer(item)
+                root.addSublayer(item)
             }
             cursor.cornerRadius = 6
         }
-        layer?.addSublayer(cursor)
+        root.addSublayer(cursor)
         model.head.$time.sink { [weak self] time in
             self?.withoutAnimation { self?.position(time) }
         }.store(in: &subscriptions)
@@ -198,11 +227,20 @@ private struct Rail: NSViewRepresentable {
     func configure(origin: Double, span: Double) {
         self.origin = origin
         self.span = max(span, 0.001)
+        #if os(macOS)
         needsLayout = true
+        #else
+        setNeedsLayout()
+        #endif
     }
 
-    override func layout() {
-        super.layout()
+    #if os(macOS)
+    override func layout() { super.layout(); arrange() }
+    #else
+    override func layoutSubviews() { super.layoutSubviews(); arrange() }
+    #endif
+
+    private func arrange() {
         withoutAnimation {
             if !trimming {
                 track.frame = CGRect(x: 0, y: bounds.midY - 2, width: width, height: 4)
@@ -211,17 +249,24 @@ private struct Rail: NSViewRepresentable {
                     let name = url.path
                     for shot in model.shots where shot.path == name {
                         path.addRect(CGRect(x: x(shot.start), y: bounds.midY - 3,
-                                            width: max(3, shot.duration / span * width), height: 6))
+                                            width: max(3, shot.length / span * width), height: 6))
                     }
-                    marks.fillColor = NSColor.systemGreen.cgColor
+                    marks.fillColor = PlatformColor.systemGreen.cgColor
                 } else {
                     for time in model.reelStarts.dropFirst() {
                         path.addRect(CGRect(x: x(time), y: bounds.midY - 5, width: 1, height: 10))
                     }
-                    marks.fillColor = NSColor.white.cgColor
+                    marks.fillColor = CGColor(gray: 1, alpha: 1)
                 }
                 marks.frame = bounds
                 marks.path = path
+                let dots = CGMutablePath()
+                for time in model.moments {
+                    dots.addEllipse(in: CGRect(x: x(time) - 2.5, y: bounds.midY - 11, width: 5, height: 5))
+                }
+                noise.frame = bounds
+                noise.fillColor = yellow
+                noise.path = dots
             }
             highlight(model.selection)
             position(model.head.time)
@@ -269,15 +314,37 @@ private struct Rail: NSViewRepresentable {
         }
     }
 
-    override func mouseDown(with event: NSEvent) {
-        down = convert(event.locationInWindow, from: nil).x
+    #if os(macOS)
+    override func mouseDown(with event: NSEvent) { begin(convert(event.locationInWindow, from: nil).x) }
+    override func mouseDragged(with event: NSEvent) { update(convert(event.locationInWindow, from: nil).x, final: false) }
+    override func mouseUp(with event: NSEvent) { finish(convert(event.locationInWindow, from: nil).x) }
+    #else
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let t = touches.first { begin(t.location(in: self).x) }
+    }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let t = touches.first { update(t.location(in: self).x, final: false) }
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let t = touches.first { finish(t.location(in: self).x) }
+    }
+    /// A pinch or a system gesture took over: put the edges back.
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if dragging != .cursor, let initial { model.previewSelection(initial.lowerBound, initial.upperBound) }
+        initial = nil
+        dragging = .cursor
+    }
+    #endif
+
+    private func begin(_ point: CGFloat) {
+        down = point
         initial = model.selection
         dragging = .cursor
         lastSeek = 0
         if trimming {
             model.player.pause()
             let da = abs(down - start.frame.midX), db = abs(down - end.frame.midX)
-            if min(da, db) <= 13, let initial {
+            if min(da, db) <= reach, let initial {
                 dragging = da <= db ? .start : .end
                 // If zoom pinned the far edge, bring its frames under the
                 // handle first. Use relative motion so the cut never jumps.
@@ -291,12 +358,8 @@ private struct Rail: NSViewRepresentable {
         update(down, final: false)
     }
 
-    override func mouseDragged(with event: NSEvent) {
-        update(convert(event.locationInWindow, from: nil).x, final: false)
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        update(convert(event.locationInWindow, from: nil).x, final: true)
+    private func finish(_ point: CGFloat) {
+        update(point, final: true)
         if dragging != .cursor, let s = model.selection {
             model.setSelection(s.lowerBound, s.upperBound)
         }

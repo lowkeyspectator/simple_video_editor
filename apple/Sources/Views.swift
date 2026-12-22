@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -7,6 +6,12 @@ typealias ViewState<Value> = SwiftUI.State<Value>
 
 let trimYellow = Color(red: 1, green: 0.82, blue: 0.19)
 
+extension EnvironmentValues {
+    /// A phone held upright, or a narrow window on iPad.
+    @Entry var compact = false
+}
+
+#if os(macOS)
 @MainActor func chooseFolder(_ m: Model) {
     let panel = NSOpenPanel()
     panel.canChooseDirectories = true
@@ -18,6 +23,7 @@ let trimYellow = Color(red: 1, green: 0.82, blue: 0.19)
         m.goHome()
     }
 }
+#endif
 
 @MainActor func droppedFiles(_ items: [NSItemProvider], _ done: @escaping @MainActor ([URL]) -> Void) -> Bool {
     Task {
@@ -37,14 +43,16 @@ let trimYellow = Color(red: 1, green: 0.82, blue: 0.19)
 struct ActionStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var still
+    var wide = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 15, weight: .semibold))
             .lineLimit(1)
-            .fixedSize()
+            .fixedSize(horizontal: !wide, vertical: true)
             .foregroundStyle(.black)
             .padding(.horizontal, 19)
-            .frame(height: 42)
+            .frame(maxWidth: wide ? .infinity : nil)
+            .frame(height: wide ? 52 : 44)
             .background(trimYellow, in: Capsule())
             .opacity(enabled ? configuration.isPressed ? 0.78 : 1 : 0.48)
             .scaleEffect(configuration.isPressed && !still ? 0.97 : 1)
@@ -56,14 +64,20 @@ struct FloatingSurface: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var solid
     var radius: CGFloat
     func body(content: Content) -> some View {
-        content
-            .foregroundStyle(.white)
-            .background {
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(Color(white: 0.075).opacity(solid ? 1 : 0.89))
-                    .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
-            }
-            .environment(\.colorScheme, .dark)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        if #available(macOS 26, iOS 26, *), !solid {
+            // Tinted, so white text stays readable over snow or a bright sky.
+            content.foregroundStyle(.white)
+                .glassEffect(.regular.tint(Color(white: 0.06).opacity(0.62)), in: shape)
+                .environment(\.colorScheme, .dark)
+        } else {
+            content.foregroundStyle(.white)
+                .background {
+                    shape.fill(Color(white: 0.075).opacity(solid ? 1 : 0.89))
+                        .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
+                }
+                .environment(\.colorScheme, .dark)
+        }
     }
 }
 
@@ -78,32 +92,47 @@ struct ContentView: View {
     @ViewState private var browsing = false
 
     var body: some View {
+        GeometryReader { window in
+            screen(compact: window.size.width < 640).environment(\.compact, window.size.width < 640)
+        }
+    }
+
+    private func screen(compact: Bool) -> some View {
         ZStack {
             if m.showing == .nothing {
                 Library()
                     .overlay(alignment: .topTrailing) {
                         CollectionControls(browsing: $browsing)
-                            .padding(.trailing, 26).padding(.top, 32)
+                            .padding(.trailing, compact ? 16 : 26).padding(.top, topGap)
                     }
+                    .transition(still ? .opacity : .opacity.combined(with: .scale(scale: 1.04)))
             } else {
                 Cinema(browsing: $browsing)
+                    .transition(still ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .animation(still ? nil : .easeInOut(duration: 0.22), value: m.showing == .nothing)
+        .background(Color.window.ignoresSafeArea())
+        .animation(still ? nil : .smooth(duration: 0.3), value: m.showing == .nothing)
         .overlay {
-            if browsing && !m.shots.isEmpty {
+            if browsing && !m.shots.isEmpty && !compact {
                 Color.clear.contentShape(Rectangle()).onTapGesture { browsing = false }
                     .accessibilityHidden(true)
                 Storyboard(close: { browsing = false })
-                    .frame(width: 310)
+                    .frame(width: 330)
+                    .background(Color.window, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .shadow(color: .black.opacity(0.28), radius: 20, y: 6)
                     .padding(.top, 90).padding(.bottom, 24).padding(.trailing, 24)
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .transition(still ? .identity : .move(edge: .trailing).combined(with: .opacity))
             }
         }
         .animation(still ? nil : .snappy(duration: 0.26), value: browsing)
+        .sheet(isPresented: Binding(get: { browsing && compact && !m.shots.isEmpty }, set: { browsing = $0 })) {
+            Storyboard(close: { browsing = false })
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
         .onChange(of: m.showing) { browsing = false }
         .onChange(of: m.shots.isEmpty) { if m.shots.isEmpty { browsing = false } }
         .onDrop(of: [.fileURL], isTargeted: $receiving) { items in
@@ -126,17 +155,22 @@ struct ContentView: View {
                     if let id = m.justAdded, m.shots.contains(where: { $0.id == id }) {
                         Button("Trim") { m.show(.shot(id)) }
                         Button("Undo") { m.undo() }
+                    } else if m.toastUndoes, m.canUndo {
+                        Button("Undo") { m.undo() }
                     }
                 }
                 .font(.system(size: 14, weight: .semibold)).buttonStyle(.plain)
                 .padding(.horizontal, 20).frame(minHeight: 44).floating()
-                .frame(maxWidth: 500).padding(.top, 94)
+                .frame(maxWidth: 500).padding(.horizontal, 16).padding(.top, topGap + 62)
                 .onAppear { AccessibilityNotification.Announcement(message).post() }
-                .transition(.opacity)
+                .transition(still ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
-        .animation(still ? nil : .easeOut(duration: 0.18), value: m.toast)
+        .animation(still ? nil : .snappy(duration: 0.28), value: m.toast)
+        .sensoryFeedback(.success, trigger: m.justAdded) { _, new in new != nil }
+        #if os(macOS)
         .ignoresSafeArea()
+        #endif
         .alert("Something went wrong", isPresented: Binding(
             get: { m.error != nil }, set: { if !$0 { m.error = nil } }
         )) {
@@ -146,17 +180,17 @@ struct ContentView: View {
                 }
             }
         } message: { Text(m.error ?? "") }
-        .sheet(isPresented: Binding(get: { m.exportProgress != nil }, set: { _ in })) {
-            VStack(alignment: .leading, spacing: 18) {
-                Text("Exporting highlights").font(.title2.bold())
-                ProgressView(value: m.exportProgress ?? 0).accessibilityLabel("Export progress")
-                HStack {
-                    Text((m.exportProgress ?? 0).formatted(.percent.precision(.fractionLength(0))))
-                    Spacer()
-                    Button("Cancel") { m.cancelExport() }.keyboardShortcut(.cancelAction)
-                }
-            }
-            .padding(28).frame(width: 390).interactiveDismissDisabled()
+        .sheet(isPresented: Binding(get: { m.export != nil }, set: { if !$0, m.exportProgress == nil { m.export = nil } })) {
+            if let stage = m.export { ExportSheet(stage: stage).environmentObject(m) }
         }
+    }
+
+    // A Mac window has no title bar to stay clear of, only its three buttons.
+    private var topGap: CGFloat {
+        #if os(macOS)
+        32
+        #else
+        8
+        #endif
     }
 }

@@ -45,8 +45,5 @@ It picks the best moments out of long videos and joins them into one highlights 
 
 ## Status of this branch
 
-Work in progress, and **the Apple app does not compile yet**.
-
-- Done, not yet compiled or tested: `Engine.swift` (speed, volume, shapes, H.264, loud moments), `Model.swift` (redo, moments, export stages, iOS storage), `Import.swift` and `ExportSheet.swift`.
-- To do: make `App`, `Views`, `Library`, `Cinema`, `Timeline` and `Highlights` build for iOS as well as macOS; add phone layouts; add an Xcode project; rename callers of `model.export()` to `startExport()`; show `export` as a sheet; bring the tests up to date and add new ones.
-- `build.sh` and `Tests/run.sh` now live in `apple/`.
+- `apple/` builds for Mac, iPhone and iPad (`apple/SimpleVideoEditor.xcodeproj`, or `apple/build.sh` for the Mac alone). Testing is in progress.
+- `android/` and `windows/` are being built on their own branches.

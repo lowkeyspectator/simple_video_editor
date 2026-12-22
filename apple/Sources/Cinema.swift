@@ -1,22 +1,7 @@
 import AVFoundation
 import SwiftUI
 
-private struct PlayerSurface: NSViewRepresentable {
-    let player: AVPlayer
-    final class Surface: NSView {
-        override func makeBackingLayer() -> CALayer { AVPlayerLayer() }
-    }
-    func makeNSView(context: Context) -> Surface {
-        let view = Surface()
-        view.wantsLayer = true
-        let layer = view.layer as? AVPlayerLayer
-        layer?.videoGravity = .resizeAspect
-        layer?.player = player
-        return view
-    }
-    func updateNSView(_ view: Surface, context: Context) {}
-}
-
+#if os(macOS)
 /// Observe the entire picture, even when a SwiftUI control owns the hit.
 struct ScrollCatcher: NSViewRepresentable {
     let action: (NSEvent) -> Bool
@@ -43,6 +28,8 @@ struct ScrollCatcher: NSViewRepresentable {
     func updateNSView(_ view: Area, context: Context) { view.action = action }
 }
 
+#endif
+
 /// Mouse movement updates a deadline, not view state or a new timer per event.
 @MainActor private final class Chrome: ObservableObject {
     @Published private(set) var idle = false
@@ -65,15 +52,17 @@ struct ScrollCatcher: NSViewRepresentable {
         deadline = .now + .seconds(2.6)
         guard timer == nil, over.isEmpty, !keyboard else { return }
         timer = Task { [weak self] in
-            while let until = self?.deadline, until > .now {
+            while !Task.isCancelled, let until = self?.deadline, until > .now {
                 try? await Task.sleep(until: until, clock: .continuous)
             }
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             self.timer = nil
             guard self.over.isEmpty, !self.keyboard else { return }
+            #if os(macOS)
             // A native menu can consume the mouse-up inside its own event loop.
-            if NSEvent.pressedMouseButtons != 0 { self.reveal() }
-            else { self.idle = true }
+            if NSEvent.pressedMouseButtons != 0 { return self.reveal() }
+            #endif
+            self.idle = true
         }
     }
 
@@ -83,6 +72,12 @@ struct ScrollCatcher: NSViewRepresentable {
         reveal()
     }
 
+    /// A tap on the picture shows the controls, or puts them away.
+    func toggle() {
+        if idle { reveal() } else { timer?.cancel(); timer = nil; idle = true }
+    }
+
+    #if os(macOS)
     func event(_ event: NSEvent) {
         switch event.type {
         case .keyDown:
@@ -92,6 +87,7 @@ struct ScrollCatcher: NSViewRepresentable {
         }
         reveal()
     }
+    #endif
 }
 
 private extension View {
@@ -107,6 +103,8 @@ struct Cinema: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @StateObject private var chrome = Chrome()
     @ViewState private var playing = false
+    @Environment(\.compact) private var compact
+    @ViewState private var dragged = 0
     @Binding var browsing: Bool
 
     private var trimming: Bool { m.selection != nil || m.editing != nil }
@@ -116,12 +114,31 @@ struct Cinema: View {
 
     var body: some View {
         ZStack {
-            Color.black
-            PlayerSurface(player: m.player).accessibilityHidden(true)
+            Color.black.ignoresSafeArea()
+            Hosted { PlayerSurface.showing(m.player) }
+                .ignoresSafeArea(edges: compact ? [] : .all).accessibilityHidden(true)
+            #if os(macOS)
             Color.clear.contentShape(Rectangle())
                 .onTapGesture { m.togglePlay() }
                 .contextMenu { pictureMenu }
                 .accessibilityHidden(true)
+            #else
+            GeometryReader { area in
+                Color.clear.contentShape(Rectangle())
+                    .gesture(SpatialTapGesture(count: 2).onEnded { tap in
+                        m.skip(tap.location.x < area.size.width / 2 ? -5 : 5)
+                        chrome.reveal()
+                    }.exclusively(before: TapGesture().onEnded { if playing { chrome.toggle() } else { chrome.reveal() } }))
+                    // Dragging across the picture moves frame by frame.
+                    .simultaneousGesture(DragGesture(minimumDistance: 12)
+                        .onChanged { drag in
+                            let frames = Int(drag.translation.width / 8)
+                            if frames != dragged { m.step(frames - dragged); dragged = frames }
+                        }
+                        .onEnded { _ in dragged = 0 })
+            }
+            .accessibilityHidden(true)
+            #endif
             if m.duration == 0 {
                 ProgressView().controlSize(.large).environment(\.colorScheme, .dark)
                     .accessibilityLabel(m.showing == .reel ? "Preparing highlights" : "Opening video")
@@ -141,6 +158,7 @@ struct Cinema: View {
         }
         .onChange(of: trimming) { chrome.reveal() }
         .onChange(of: browsing) { chrome.reveal() }
+        #if os(macOS)
         .background {
             ScrollCatcher { event in
                 chrome.event(event)
@@ -153,6 +171,7 @@ struct Cinema: View {
                 return true
             }
         }
+        #endif
     }
 
     private var controls: some View {
@@ -167,16 +186,25 @@ struct Cinema: View {
                     }
                     .keepVisible(chrome, "menu")
                 }
+                #if os(macOS)
                 .padding(.top, 32)
+                #else
+                .padding(.top, 8)
+                #endif
                 Spacer()
                 if m.duration > 0 {
-                    Dock(playing: playing)
-                        .frame(maxWidth: 1020)
-                        .keepVisible(chrome, "dock")
-                        .padding(.bottom, 28)
+                    Group {
+                        if compact { PhoneDock(playing: playing) } else { Dock(playing: playing).frame(maxWidth: 1020) }
+                    }
+                    .keepVisible(chrome, "dock")
+                    #if os(macOS)
+                    .padding(.bottom, 28)
+                    #else
+                    .padding(.bottom, 8)
+                    #endif
                 }
             }
-            if m.duration > 0 {
+            if m.duration > 0, !compact {
                 HStack {
                     StepButton(direction: -1).keepVisible(chrome, "backward")
                     Spacer()
@@ -184,7 +212,7 @@ struct Cinema: View {
                 }
             }
         }
-        .padding(.horizontal, 26)
+        .padding(.horizontal, compact ? 12 : 26)
     }
 
     @ViewBuilder private var pictureMenu: some View {
@@ -253,12 +281,14 @@ private struct Dock: View {
             Button { m.togglePlay() } label: {
                 Image(systemName: playing ? "pause.fill" : "play.fill")
                     .font(.system(size: 21, weight: .semibold))
+                    .contentTransition(.symbolEffect(.replace))
                     .frame(width: 38, height: 42).contentShape(Rectangle())
             }
             .accessibilityLabel(playing ? "Pause" : "Play").help(playing ? "Pause (Space)" : "Play (Space)")
             if m.selection != nil {
                 Filmstrip()
                 PreviewButton()
+                if m.isVideo, !m.moments.isEmpty { MomentButton() }
                 Button(m.editing == nil ? "Add clip" : "Done") {
                     if m.editing == nil { m.addSelection() } else { m.close() }
                 }
@@ -273,9 +303,10 @@ private struct Dock: View {
                 .accessibilityLabel("Playback speed").accessibilityValue(m.rate.formatted() + " times")
                 .help("Playback speed ([ or ])")
                 if m.showing == .reel {
-                    Button { m.export() } label: { Label("Export…", systemImage: "square.and.arrow.up") }
+                    Button { m.startExport() } label: { Label("Export…", systemImage: "square.and.arrow.up") }
                         .buttonStyle(ActionStyle()).help("Save your highlights (⌘E)")
                 } else {
+                    MomentButton()
                     Button("Start here") { m.markStart() }.fixedSize().help("Start a clip here (I)")
                     CaptureButton()
                 }
@@ -288,8 +319,88 @@ private struct Dock: View {
     }
 }
 
+/// Everything within reach of a thumb: position on top, moving in the middle, the main action below.
+private struct PhoneDock: View {
+    @EnvironmentObject private var m: Model
+    @Environment(\.accessibilityReduceMotion) private var still
+    let playing: Bool
+
+    var body: some View {
+        VStack(spacing: 10) {
+            if m.selection != nil { Filmstrip() } else { PositionBar() }
+            HStack {
+                if m.selection != nil { PreviewButton() }
+                else {
+                    Menu { SpeedChoices() } label: {
+                        Text(m.rate.formatted() + "×").frame(width: 52, height: 44)
+                    }
+                    .accessibilityLabel("Playback speed").accessibilityValue(m.rate.formatted() + " times")
+                }
+                Spacer()
+                round("chevron.left", "Back \(m.jump.formatted()) seconds") { m.nudge(-1) }.buttonRepeatBehavior(.enabled)
+                Button { m.togglePlay() } label: {
+                    Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 30))
+                        .contentTransition(.symbolEffect(.replace))
+                        .frame(width: 64, height: 52).contentShape(Rectangle())
+                }
+                .accessibilityLabel(playing ? "Pause" : "Play")
+                round("chevron.right", "Forward \(m.jump.formatted()) seconds") { m.nudge(1) }.buttonRepeatBehavior(.enabled)
+                Spacer()
+                if m.isVideo { MomentButton(short: true) } else { Color.clear.frame(width: 52, height: 44) }
+            }
+            if m.selection != nil {
+                Button(m.editing == nil ? "Add clip" : "Done") {
+                    if m.editing == nil { m.addSelection() } else { m.close() }
+                }
+                .buttonStyle(ActionStyle(wide: true))
+            } else if m.showing == .reel {
+                Button { m.startExport() } label: { Label("Export", systemImage: "square.and.arrow.up") }
+                    .buttonStyle(ActionStyle(wide: true))
+            } else {
+                HStack(spacing: 10) {
+                    Button("Start here") { m.markStart() }
+                        .padding(.horizontal, 14).frame(height: 52)
+                        .background(.white.opacity(0.14), in: Capsule())
+                    CaptureButton(wide: true)
+                }
+            }
+        }
+        .font(.system(size: 15, weight: .semibold)).buttonStyle(.plain)
+        .padding(14).floating(30)
+        .animation(still ? nil : .snappy(duration: 0.26), value: m.selection != nil)
+    }
+
+    private func round(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 21, weight: .semibold))
+                .frame(width: 48, height: 52).contentShape(Rectangle())
+        }
+        .accessibilityLabel(label)
+    }
+}
+
+/// Listens to the video for cheers and other loud moments, then steps through them.
+private struct MomentButton: View {
+    @EnvironmentObject private var m: Model
+    var short = false
+    var body: some View {
+        Button { m.moment(1) } label: {
+            Group {
+                if m.findingMoments { ProgressView().controlSize(.small) }
+                else if short { Image(systemName: "waveform.badge.magnifyingglass").font(.system(size: 20)) }
+                else { Label(m.moments.isEmpty ? "Find moments" : "Next", systemImage: "waveform.badge.magnifyingglass") }
+            }
+            .frame(width: short ? 52 : nil, height: 44).contentShape(Rectangle())
+        }
+        .fixedSize().disabled(m.findingMoments)
+        .accessibilityLabel(m.findingMoments ? "Listening for loud moments" : "Next loud moment")
+        .help("Go to the next loud moment, such as a cheer (N)")
+    }
+}
+
 private struct CaptureButton: View {
     @EnvironmentObject private var m: Model
+    var wide = false
     @ViewState private var seconds = 0
     private var title: String {
         seconds == 1 ? "Add last second" : "Add last \(seconds == 0 ? Int(m.quick) : seconds) seconds"
@@ -298,7 +409,7 @@ private struct CaptureButton: View {
         Button { m.grab() } label: {
             Label(title, systemImage: "plus").monospacedDigit()
         }
-        .buttonStyle(ActionStyle()).disabled(seconds == 0)
+        .buttonStyle(ActionStyle(wide: wide)).disabled(seconds == 0)
         .accessibilityHint("Adds to the end of highlights without pausing")
         .help("Add the last few seconds and keep watching (G)")
         .onReceive(m.head.$time.combineLatest(m.$quick).map { Int(min($1, $0)) }.removeDuplicates()) { seconds = $0 }
