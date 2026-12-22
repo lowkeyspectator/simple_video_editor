@@ -156,6 +156,7 @@ class ExportsTest {
         until("it has failed") { Exports.stage is Exports.Stage.Failed }
         val lost = app.getString(R.string.missing_footage, "nowhere.mp4")
         assertEquals(lost, (Exports.stage as Exports.Stage.Failed).message)
+        assertEquals("file:///nowhere.mp4", (Exports.stage as Exports.Stage.Failed).missing?.path)
         until("a notification says so") { notice(2) != null }
         assertEquals(app.getString(R.string.export_failed), notice(2)!!.says(Notification.EXTRA_TITLE))
         assertEquals(lost, notice(2)!!.says(Notification.EXTRA_TEXT))

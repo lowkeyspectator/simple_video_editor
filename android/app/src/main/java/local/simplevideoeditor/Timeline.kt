@@ -172,6 +172,13 @@ fun FilmStrip(editor: Editor, height: Dp, modifier: Modifier = Modifier, touchin
         }
     }
 
+    // The sound under the frames, to cut by ear as well.
+    val sound = remember(deck.uri) { deck.uri?.let { Waveform(editor.waves, it) } }
+    if (sound != null && trimming && inner > 0 && deck.duration > 0) LaunchedEffect(sound, inner, deck.duration) {
+        val least = with(density) { Waveform.LEAST.toPx() }
+        sound.follow(deck.duration, { if (editor.close) editor.view else Span(0.0, deck.duration) }) { Levels.grain(inner / (lens.now.length * Levels.RATE), least) }
+    }
+
     fun x(t: Double) = edge + ((t - lens.now.start) / lens.now.length * inner).toFloat()
     fun time(x: Float) = lens.now.start + (x - edge) / inner * lens.now.length
 
@@ -210,6 +217,7 @@ fun FilmStrip(editor: Editor, height: Dp, modifier: Modifier = Modifier, touchin
                     if (cell == null || cell.shown.value < 1) loaded.filter { it.value !== cell && it.value.shown.value == 1f }.minByOrNull { abs(it.key - i * step * 1000) }?.let { fill(it.value.image, place, 1f) }
                     if (cell != null) fill(cell.image, place, cell.shown.value)
                 }
+                sound?.run { draw(lens.now, edge, size.width - edge, top + tall, framed) }
                 // What is already in the highlights.
                 for (r in editor.taken) {
                     val a = x(r.start)

@@ -74,6 +74,7 @@ class Editor(
     // Finishes writing even when the screen is closed right after a change.
     private val disk = CoroutineScope(SupervisorJob() + inOrder)
     val frames = Frames(app)
+    val waves = Waves(app)
 
     private val player = lazy { Deck(app, ::stopped) }
     /** Made when the first video opens, or as soon as there is nothing better to do. */
@@ -109,6 +110,9 @@ class Editor(
     /** Something went wrong, in words for the person. */
     var trouble by mutableStateOf<String?>(null)
         private set
+    /** A clip whose footage is missing, if that is the [trouble]. */
+    val missing get() = absent?.takeIf { it.message == trouble }?.shots?.first()
+    private var absent by mutableStateOf<Missing?>(null)
     var canUndo by mutableStateOf(false)
         private set
     var canRedo by mutableStateOf(false)
@@ -169,6 +173,7 @@ class Editor(
     private val made = HashMap<String, ArrayList<SafeCopy>>()       // every copy so far, so undo can find them again
     private val hopeless = HashSet<String>()                        // clips whose footage can't be copied
     private val facts = ConcurrentHashMap<Uri, Facts>()
+    val finder = Finder(app, viewModelScope, this, store.copies, saved)
 
     init {
         val place = saved.get<android.os.Bundle>("place")
@@ -191,6 +196,7 @@ class Editor(
             }
             Looper.myQueue().addIdleHandler { deck; false }
         }
+        finder.resume()
     }
 
     override fun onCleared() { if (player.isInitialized()) deck.release(); frames.rest() }
@@ -214,6 +220,7 @@ class Editor(
 
     fun hush() { talking?.cancel(); message = null; added = null }
     fun problem(text: String?) { trouble = text }
+    private fun problem(e: Missing) { absent = e; trouble = e.message; find() }
 
     // The library
 
@@ -254,7 +261,10 @@ class Editor(
                         failed += withContext(Dispatchers.IO) { Media.name(app, uri) } + (e as? Trouble)?.message?.let { "\n$it" }.orEmpty()
                     }
                 }
-            } finally { importing = null }
+            } finally {
+                importing = null
+                find()      // this may be what some clips were waiting for
+            }
             if (failed.isNotEmpty()) trouble = text(R.string.not_added, failed.joinToString("\n\n"))
             else if (open && uris.size == 1) last?.let { trail.clear(); if (screen != Screen.Watch(it.uri)) screen = Screen.Library; watch(it) }
         }
@@ -394,7 +404,7 @@ class Editor(
                 val f = place?.let { runCatching { withContext(Dispatchers.IO) { facts.getOrPut(it.uri) { Media.facts(app, it.uri) } } }.getOrNull() }
                 val size = place?.let { if (it.uri.toString() == s.path) s.sourceSize else withContext(Dispatchers.IO) { Media.size(app, it.uri) } }
                 ensureActive()
-                if (f == null) { trouble = text(R.string.missing_footage, s.title); return@launch back() }
+                if (f == null) { problem(Missing(app, listOf(s))); return@launch back() }
                 offset = place.offset
                 val now = Marks.clamp(s.start - offset, s.end - offset, f.duration)
                 selection = now
@@ -405,10 +415,10 @@ class Editor(
             Screen.Reel -> opening = viewModelScope.launch {
                 val list = shots
                 val where = withContext(Dispatchers.IO) { locate(app, list, store.copies) }
-                val missing = list.filter { it.id !in where }.map { it.title }.distinct()
+                val missing = list.filter { it.id !in where }
                 ensureActive()
                 if (missing.isNotEmpty() || list.isEmpty()) {
-                    if (missing.isNotEmpty()) trouble = text(R.string.missing_footage, missing.joinToString(", "))
+                    if (missing.isNotEmpty()) problem(Missing(app, missing))
                     return@launch back()
                 }
                 var start = 0.0
@@ -444,6 +454,7 @@ class Editor(
     /** The app is out of sight. */
     fun rest() {
         frames.rest()
+        waves.rest()
         if (screen == Screen.Library) return
         remember()
         deck.rest()
@@ -732,7 +743,27 @@ class Editor(
             found = where
             gone = withContext(Dispatchers.IO) { shelf.filter { Media.size(app, it.uri.toUri()) == null }.map { it.uri }.toSet() }
             for (s in list) if (where[s.id]?.safe == false && s.id !in securing && s.id !in hopeless) protect(s.id)
+            finder.sweep(where)     // last, because finding something begins all of this again
         }
+    }
+
+    // What the finder needs
+
+    internal suspend fun settled() = loading.join()
+
+    /** Gets hold of a video as if it was added, but only tells about it. */
+    internal suspend fun adopt(uri: Uri, progress: (Float) -> Unit) = withContext(Dispatchers.IO) { take(uri, System.currentTimeMillis(), progress) }
+
+    internal fun shelve(list: List<Video>) { videos = list; keepVideos() }
+
+    /** Puts clips and videos in the place of others, one for one. With [step], that can be undone. */
+    internal fun mend(list: List<Shot>, shelf: List<Video>, step: Boolean) {
+        val open = shots.indexOfFirst { it.id == editing?.id }
+        if (shelf != videos) shelve(shelf)
+        if (list == shots) return find()
+        if (step) history.changed(shots)
+        put(list)
+        if (open >= 0 && editing == null) show(Screen.Trim(list[open].id))
     }
 
     /** Copies the footage of a clip into the app, so the reel survives the original video being deleted. */
@@ -806,6 +837,7 @@ class Editor(
         viewModelScope.launch {
             try { options = Exporter(app, store.copies).options(list) }
             catch (e: CancellationException) { throw e }
+            catch (e: Missing) { exporting = false; problem(e) }
             catch (e: Exception) { exporting = false; trouble = (e as? Trouble)?.message ?: text(R.string.export_failed) }
         }
     }
@@ -817,6 +849,7 @@ class Editor(
 
     fun closeExport() {
         exporting = false
+        if ((Exports.stage as? Exports.Stage.Failed)?.missing != null) find()
         Exports.clear()
         if (screen != Screen.Library) deck.wake()
     }

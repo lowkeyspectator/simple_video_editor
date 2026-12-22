@@ -79,7 +79,6 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -223,7 +222,6 @@ private fun Videos(editor: Editor, spots: Spots, adding: Adding, sides: PaddingV
     val grid = rememberLazyGridState()
     val words = rememberTextFieldState()
     var searching by rememberSaveable { mutableStateOf(false) }
-    var lost by remember { mutableStateOf<Video?>(null) }
     val looking = searching && words.text.isNotBlank()
     fun search(on: Boolean) { searching = on; if (!on) words.clearText() }
     BackHandler(searching && editor.screen == Screen.Library) { search(false) }
@@ -249,7 +247,7 @@ private fun Videos(editor: Editor, spots: Spots, adding: Adding, sides: PaddingV
     val around = WindowInsets(if (rtl) end else start, sides.calculateTopPadding() + BAR + 8.dp, if (rtl) start else end, sides.calculateBottomPadding())
         .union(WindowInsets.ime).add(WindowInsets(bottom = 24.dp)).asPaddingValues()
 
-    fun open(v: Video) { focus.clearFocus(); if (v.uri in editor.gone) lost = v else editor.watch(v) }
+    fun open(v: Video) { focus.clearFocus(); if (v.uri in editor.gone) editor.finder.seek(v) else editor.watch(v) }
 
     // Shows whatever was just added, wherever it went.
     val newest = remember(editor.videos) { editor.videos.maxOfOrNull { it.added } ?: 0 }
@@ -273,7 +271,6 @@ private fun Videos(editor: Editor, spots: Spots, adding: Adding, sides: PaddingV
         }
         TopBar(editor, adding, grid, searching, words, start, end, sides.calculateTopPadding(), wide = room.width >= 600.dp, ::search)
     }
-    lost?.let { v -> Lost(v, { lost = null }) { editor.forget(v) } }
 }
 
 private fun max(a: Dp, b: Dp) = if (a > b) a else b
@@ -469,7 +466,7 @@ private fun Modifier.opens(editor: Editor, v: Video, interaction: MutableInterac
     val restart = stringResource(R.string.video_restart)
     val whole = stringResource(R.string.video_whole)
     val forget = stringResource(R.string.video_forget)
-    return combinedClickable(interaction, null, onClickLabel = if (gone) stringResource(R.string.video_lost_why) else doing(v),
+    return combinedClickable(interaction, null, onClickLabel = if (gone) stringResource(R.string.find_video) else doing(v),
         onLongClickLabel = stringResource(R.string.more), onLongClick = hold, onClick = open).pointerInput(v.uri) {
         // The other button of a mouse.
         awaitPointerEventScope {
@@ -499,14 +496,9 @@ private fun VideoMenu(editor: Editor, v: Video, open: Boolean, close: () -> Unit
         Item(if (v.short) Icons.Cut else Icons.Play, doing(v)) { editor.watch(v) }
         if (v.watched > 0) Item(Icons.Skip, stringResource(R.string.video_restart)) { editor.watch(v, 0.0) }
         Item(Icons.Clips, stringResource(R.string.video_whole)) { editor.addWhole(v) }
-    }
+    } else Item(Icons.Search, stringResource(R.string.find_video)) { editor.finder.seek(v) }
     Item(Icons.Delete, stringResource(R.string.video_forget)) { editor.forget(v) }
 }
-
-@Composable
-private fun Lost(v: Video, close: () -> Unit, forget: () -> Unit) = AlertDialog(close, { TextButton(close) { Text(stringResource(R.string.ok)) } },
-    dismissButton = { TextButton({ close(); forget() }) { Text(stringResource(R.string.video_forget)) } },
-    icon = { Icon(Icons.Alert, null) }, title = { Text(stringResource(R.string.video_lost_title)) }, text = { Text(stringResource(R.string.video_lost_text, v.title)) })
 
 // Words about a video
 

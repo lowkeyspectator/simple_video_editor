@@ -30,7 +30,7 @@ import kotlin.math.min
 import kotlin.math.roundToLong
 
 /** The person sees [message], so it says what happened in plain words. */
-class Trouble(message: String, cause: Throwable? = null) : IOException(message, cause)
+open class Trouble(message: String, cause: Throwable? = null) : IOException(message, cause)
 
 /** Seconds to the microseconds media files count in. */
 val Double.micros get() = (this * C.MICROS_PER_SECOND).roundToLong()

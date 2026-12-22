@@ -14,8 +14,8 @@ android {
         applicationId = "io.github.lowkeyspectator.simplevideoeditor"
         minSdk = 29
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     // The key for releases is kept outside this repository. Without it a release stays unsigned.

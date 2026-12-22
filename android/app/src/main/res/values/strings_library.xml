@@ -35,7 +35,4 @@
     <string name="video_more">More for “%1$s”</string>
     <string name="video_added">%1$d added</string>
     <string name="video_lost">Can\'t be found</string>
-    <string name="video_lost_title">This video can\'t be found</string>
-    <string name="video_lost_text">“%1$s” was moved or deleted after you added it here. Clips you made from it stay in your highlights.</string>
-    <string name="video_lost_why">Why can\'t it be found?</string>
 </resources>

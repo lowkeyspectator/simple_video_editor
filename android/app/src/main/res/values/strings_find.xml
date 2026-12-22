@@ -1,0 +1,37 @@
+<resources>
+    <!-- Looking for a video that was moved or renamed, or that has another address on this device -->
+    <string name="find_video">Find video…</string>
+    <string name="find_where">Where is this video now?</string>
+    <string name="find_lost">It was moved, renamed or deleted, or it came from another device.</string>
+    <plurals name="find_needed">
+        <item quantity="one">%1$d clip can\'t be played without it.</item>
+        <item quantity="other">%1$d clips can\'t be played without it.</item>
+    </plurals>
+    <string name="find_unneeded">The clips you made from it still play.</string>
+    <string name="find_checking">Checking the video…</string>
+    <string name="find_copying">Copying the video into the app…</string>
+
+    <!-- It may be another one -->
+    <string name="find_right">Is this the right video?</string>
+    <string name="find_use">Use this video</string>
+    <string name="find_other_file">“%1$s” is as long as the missing video, but it isn\'t the same file. It may be another version, or a different video.</string>
+    <string name="find_other_picture">“%1$s” is as long as the missing video, but its picture is %2$s instead of %3$s. It may be another version, or a different video.</string>
+    <string name="find_picture">%1$d × %2$d</string>
+    <string name="find_roughly">“%1$s” is almost as long as the missing video, but not exactly.</string>
+    <string name="find_roughly_clips">The clips may be slightly off.</string>
+
+    <!-- It surely is another one, or it can't be played -->
+    <string name="find_different">This is a different video</string>
+    <string name="find_unusable">This video can\'t be used</string>
+    <string name="find_another">Choose another</string>
+    <string name="find_other_length">“%1$s” is %2$s long, but the missing video was %3$s. It isn\'t the same video.</string>
+    <string name="find_other_length_clips">The clips would show the wrong moments.</string>
+    <string name="find_too_short">“%1$s” ends before one of the clips begins, so it can\'t be used.</string>
+
+    <!-- Found -->
+    <plurals name="find_footage">
+        <item quantity="one">Footage found</item>
+        <item quantity="other">Footage found for %1$d clips</item>
+    </plurals>
+    <string name="find_found">Video found</string>
+</resources>

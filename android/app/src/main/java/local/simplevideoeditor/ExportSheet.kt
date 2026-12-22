@@ -159,7 +159,7 @@ fun ExportSheet(editor: Editor) {
             when (it) {
                 0 -> Looking()
                 1 -> if (options != null && choice != null) Choosing(options, choice, low, { c -> picked = c.written }, leave, ::go) else Looking()
-                else -> Making(stage, low, leave) {
+                else -> Making(stage, low, leave, { s -> leave(); editor.finder.seek(s) }) {
                     // Another size may be what helps, so this leads back to the choices.
                     if (options != null) Exports.clear() else { editor.closeExport(); editor.openExport() }
                 }
@@ -401,7 +401,7 @@ private fun Notes(o: Options, c: Choice, modifier: Modifier = Modifier) {
 // Making it
 
 @Composable
-private fun Making(stage: Exports.Stage, low: Boolean, leave: () -> Unit, again: () -> Unit) {
+private fun Making(stage: Exports.Stage, low: Boolean, leave: () -> Unit, find: (Shot) -> Unit, again: () -> Unit) {
     // Once the export is over for good, the last picture of it stays while the sheet goes away.
     var last by remember { mutableStateOf(stage) }
     if (stage != Exports.Stage.None) last = stage
@@ -412,7 +412,7 @@ private fun Making(stage: Exports.Stage, low: Boolean, leave: () -> Unit, again:
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 when (it) {
                     is Exports.Stage.Done -> Finished(it.video, leave)
-                    is Exports.Stage.Failed -> Failed(it.message, leave, again)
+                    is Exports.Stage.Failed -> Failed(it, leave, find, again)
                     else -> Running()
                 }
             }
@@ -494,12 +494,13 @@ private fun opening(context: Context, uri: Uri): Intent = Intent.createChooser(
     .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(context, MainActivity::class.java))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
 @Composable
-private fun Failed(message: String, leave: () -> Unit, again: () -> Unit) {
+private fun Failed(why: Exports.Stage.Failed, leave: () -> Unit, find: (Shot) -> Unit, again: () -> Unit) {
     val title = stringResource(R.string.export_failed)
     Title(title)
-    if (message != title) Below(message)
+    if (why.message != title) Below(why.message)
     Row(Modifier.padding(top = 24.dp).fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
         QuietButton(stringResource(R.string.close), leave, Modifier.weight(1f))
-        MainButton(stringResource(R.string.export_again), again, Modifier.weight(1f))
+        if (why.missing != null) MainButton(stringResource(R.string.find_video), { find(why.missing) }, Modifier.weight(1f))
+        else MainButton(stringResource(R.string.export_again), again, Modifier.weight(1f))
     }
 }

@@ -10,7 +10,7 @@ import android.content.Context
 fun press(editor: Editor, e: KeyEvent): Boolean {
     val deck = editor.deck
     val again = e.repeatCount > 0
-    if (editor.exporting || editor.trouble != null) return false
+    if (editor.exporting || editor.trouble != null || editor.finder.search != null) return false
     if (e.isCtrlPressed || e.isMetaPressed) {
         when (e.keyCode) {
             KEYCODE_Z -> if (e.isShiftPressed) editor.redo() else editor.undo()

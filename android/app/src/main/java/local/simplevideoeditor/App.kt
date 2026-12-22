@@ -119,9 +119,13 @@ fun App(editor: Editor) = HighlightsTheme {
     }
     ExportSheet(editor)
     editor.trouble?.let { text ->
-        AlertDialog({ editor.problem(null) }, { TextButton({ editor.problem(null) }) { Text(stringResource(R.string.ok)) } },
+        val missing = editor.missing
+        val close = @Composable { TextButton({ editor.problem(null) }) { Text(stringResource(if (missing == null) R.string.ok else R.string.close)) } }
+        val find = @Composable { TextButton({ editor.problem(null); editor.finder.seek(missing!!) }) { Text(stringResource(R.string.find_video)) } }
+        AlertDialog({ editor.problem(null) }, if (missing == null) close else find, dismissButton = if (missing == null) null else close,
             icon = { Icon(Icons.Alert, null) }, text = { Text(text, style = MaterialTheme.typography.bodyLarge) })
     }
+    FindVideo(editor)
 }
 
 /** A picture of a new clip flies from the video to its place among the others, to show where it went. */

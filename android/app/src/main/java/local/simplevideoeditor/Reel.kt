@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -222,10 +223,11 @@ private fun Strip(editor: Editor, spots: Spots, playing: Boolean, sides: Dp, mod
                 LaunchedEffect(Unit) { pop.animateTo(1f, bounce) }
                 Box(Modifier.animateItem(null, MaterialTheme.motionScheme.defaultSpatialSpec(), MaterialTheme.motionScheme.fastEffectsSpec())
                     .graphicsLayer { scaleX = pop.value; scaleY = pop.value; alpha = if (mover.held == s.id) 0f else 1f }) {
-                    val edit = stringResource(R.string.clip_edit)
+                    val edit = stringResource(if (s.id in gone) R.string.find_video else R.string.clip_edit)
                     Small(editor, s, i, s.id == now, s.id in gone, Modifier.spot(spots, "clip:${s.id}")
-                        .clip(corner).clickable(onClickLabel = edit) { editor.trim(s.id) }.told(editor, s, i, shots.size, s.id == now, s.id in gone, mover))
-                    ClipMenu(editor, s, i, shots.size, mover) { it() }
+                        .clip(corner).clickable(onClickLabel = edit) { if (s.id in gone) editor.finder.seek(s) else editor.trim(s.id) }
+                        .told(editor, s, i, shots.size, s.id == now, s.id in gone, mover))
+                    ClipMenu(editor, s, i, shots.size, s.id in gone, mover) { it() }
                 }
             }
         }
@@ -422,18 +424,23 @@ private fun ClipRow(
     val back by animateColorAsState(if (now) colors.primaryContainer else if (mover == null) colors.surfaceContainerHighest else colors.surfaceContainerHighest.copy(alpha = 0f),
         MaterialTheme.motionScheme.fastEffectsSpec(), label = "row")
     val quiet = if (now) colors.onPrimaryContainer else colors.onSurfaceVariant
-    val edit = stringResource(R.string.clip_edit)
+    val edit = stringResource(if (gone) R.string.find_video else R.string.clip_edit)
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(back)
-        .then(if (mover == null) Modifier else Modifier.clickable(onClickLabel = edit) { leave { editor.trim(s.id) } }.told(editor, s, i, n, now, gone, mover))
+        .then(if (mover == null) Modifier else Modifier.clickable(onClickLabel = edit) { if (gone) editor.finder.seek(s) else leave { editor.trim(s.id) } }
+            .told(editor, s, i, n, now, gone, mover))
         .padding(start = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Thumb(editor, s, gone, Modifier.size(ROW, THUMB).then(if (spots != null) Modifier.spot(spots, "clip:${s.id}") else Modifier).clip(corner))
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Text(stringResource(R.string.clip, i + 1), color = if (now) colors.onPrimaryContainer else colors.onSurface, style = MaterialTheme.typography.titleMedium.digits)
-            Text(detail(s, gone), color = if (gone) colors.error else quiet, style = MaterialTheme.typography.bodyMedium.digits)
+            // Without enough room for both, the first word has to do.
+            FlowRow(maxLines = 1) {
+                Text(detail(s, gone), color = if (gone) colors.error else quiet, style = MaterialTheme.typography.bodyMedium.digits)
+                if (gone) Text(" · $edit", color = colors.primary, style = MaterialTheme.typography.bodyMedium)
+            }
         }
         Box {
             RoundButton(Icons.More, stringResource(R.string.clip_options, i + 1), { mover?.menu = s.id }, front = quiet, tip = false)
-            if (mover != null) ClipMenu(editor, s, i, n, mover, leave)
+            if (mover != null) ClipMenu(editor, s, i, n, gone, mover, leave)
         }
         Icon(Icons.Drag, null, Modifier.size(HANDLE, 48.dp).padding(horizontal = (HANDLE - 24.dp) / 2), tint = quiet)
     }
@@ -478,9 +485,10 @@ private fun Empty(editor: Editor, modifier: Modifier) = Column(modifier.fillMaxW
 
 /** What can be done with a clip. [leave] gets the list out of the way first, where there is one. */
 @Composable
-private fun ClipMenu(editor: Editor, s: Shot, i: Int, n: Int, mover: Mover, leave: (() -> Unit) -> Unit) = Menu(mover.menu == s.id, { mover.menu = null }) {
+private fun ClipMenu(editor: Editor, s: Shot, i: Int, n: Int, gone: Boolean, mover: Mover, leave: (() -> Unit) -> Unit) = Menu(mover.menu == s.id, { mover.menu = null }) {
     val normal = stringResource(R.string.clip_normal)
-    if (editor.editing?.id != s.id) Item(Icons.Trim, stringResource(R.string.clip_edit)) { leave { editor.trim(s.id) } }
+    if (gone) Item(Icons.Search, stringResource(R.string.find_video)) { editor.finder.seek(s) }
+    else if (editor.editing?.id != s.id) Item(Icons.Trim, stringResource(R.string.clip_edit)) { leave { editor.trim(s.id) } }
     Item(Icons.PlayAll, stringResource(R.string.clip_play_from)) { leave { editor.playFrom(s.id) } }
     Item(Icons.Copy, stringResource(R.string.clip_duplicate)) { editor.duplicate(s.id) }
     Choice(Icons.Speed, stringResource(R.string.clip_speed), Marks.paces, s.pace, { if (it == 1.0) normal else times(it) }) { editor.pace(s.id, it) }

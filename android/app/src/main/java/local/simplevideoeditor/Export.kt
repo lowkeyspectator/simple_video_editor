@@ -48,8 +48,8 @@ class Exporter(private val context: Context, private val copies: File) {
 
     private fun ready(shots: List<Shot>): List<Ready> {
         val found = locate(context, shots, copies)
-        val missing = shots.filter { it.id !in found }.map { it.title }.distinct()
-        if (missing.isNotEmpty()) throw Trouble(context.getString(R.string.missing_footage, missing.joinToString(", ")))
+        val missing = shots.filter { it.id !in found }
+        if (missing.isNotEmpty()) throw Missing(context, missing)
         val facts = HashMap<Uri, Facts>()
         return shots.map { s ->
             val f = found.getValue(s.id)

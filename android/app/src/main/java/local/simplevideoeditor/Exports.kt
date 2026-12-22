@@ -34,7 +34,8 @@ object Exports {
         data object None : Stage
         data object Running : Stage
         class Done(val video: Finished) : Stage
-        class Failed(val message: String) : Stage
+        /** [missing] is a clip whose video has to be found first. */
+        class Failed(val message: String, val missing: Shot? = null) : Stage
     }
 
     var stage by mutableStateOf<Stage>(Stage.None)
@@ -60,7 +61,7 @@ object Exports {
             } catch (_: CancellationException) {
                 excuse?.let { Stage.Failed(it) } ?: Stage.None
             } catch (e: Exception) {
-                Stage.Failed((e as? Trouble)?.message ?: app.getString(R.string.export_failed))
+                Stage.Failed((e as? Trouble)?.message ?: app.getString(R.string.export_failed), (e as? Missing)?.shots?.first())
             }
         }
         // Without this the system may stop the app as soon as it is out of sight.

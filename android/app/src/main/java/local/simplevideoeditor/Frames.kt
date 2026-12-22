@@ -51,7 +51,7 @@ class Frames(private val context: Context) {
         val key = Key(uri, -1, height, false)
         memory[key]?.let { return it }
         return withContext(Dispatchers.IO) {
-            val file = File(folder, "${"$uri $size".hashCode().toUInt()}-$size-$height.webp")
+            val file = File(folder, "${mark(uri, size)}$height.webp")
             val made = BitmapFactory.decodeFile(file.path) ?: gate.withPermit {
                 // Videos often begin in the dark. Take a later frame if this one is nearly black.
                 val first = read(uri, min(duration * 0.15, 20.0), height, false)
@@ -71,6 +71,13 @@ class Frames(private val context: Context) {
     }
 
     fun knownPoster(uri: Uri, height: Int): ImageBitmap? = memory[Key(uri, -1, height, false)]
+
+    /** The largest poster there is of a video that can't be read any more. */
+    suspend fun oldPoster(uri: Uri, size: Long): ImageBitmap? = withContext(Dispatchers.IO) {
+        folder.listFiles { f -> f.name.startsWith(mark(uri, size)) }?.maxByOrNull { it.length() }?.let { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }
+    }
+
+    private fun mark(uri: Uri, size: Long) = "${"$uri $size".hashCode().toUInt()}-$size-"
 
     private fun dark(b: Bitmap): Boolean {
         var sum = 0L
