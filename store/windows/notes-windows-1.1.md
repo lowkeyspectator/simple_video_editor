@@ -43,7 +43,7 @@ The app contains parts by Microsoft and others. By using it you accept their ter
 
 ## Known problems
 
-- **On Windows 10 and early versions of Windows 11, an exported video can contain one or two very loud clicks.** Turn the volume down when you first play it. They come from the part of Windows that packs the sound. We found them in exports with music, on Windows Server 2022, which is built like Windows 10. They can probably happen without music, too. "Original" exports don't have them, because they copy the recorded sound, and neither do your highlights while they play in the app. The newest Windows 11 isn't affected.
+- **On Windows 10 and early versions of Windows 11, an exported video can contain very loud clicks.** Turn the volume down when you first play it. They come from the part of Windows that packs the sound, at sudden loud sounds such as clapping, with and without music. "Original" exports don't have them, because they copy the recorded sound, and neither do your highlights while they play in the app. The newest Windows 11 isn't affected. We found this on Windows Server 2022, which is built like Windows 10.
 - **On those versions of Windows, exports in 480p can have slightly different colours.** The next version of the app is meant to fix both problems.
 - **Nobody has heard the sound yet,** because the test machines have no sound device. That goes for the music, too. If it's missing or crackles, please report it.
 - **HEVC videos, which many phones record, need Microsoft's [HEVC add-on](https://apps.microsoft.com/detail/9nmzlz57r3t7)**, unless your PC came with it. The app tells you when a video needs it. HEVC, VP9 and AV1 videos were only tested on the Arm machine, not with an Intel or AMD processor.
