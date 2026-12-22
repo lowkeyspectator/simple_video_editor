@@ -1,0 +1,18 @@
+<Solution>
+  <Configurations>
+    <Platform Name="ARM64" />
+    <Platform Name="x64" />
+  </Configurations>
+  <Project Path="App/App.csproj">
+    <Platform Solution="*|ARM64" Project="ARM64" />
+    <Platform Solution="*|x64" Project="x64" />
+    <Deploy />
+  </Project>
+  <Project Path="Core/Core.csproj" />
+  <Project Path="Media/Media.csproj" />
+  <Folder Name="/Tests/">
+    <Project Path="App/Tour/Tour.csproj" />
+    <Project Path="Tests/Core/Core.Tests.csproj" />
+    <Project Path="Tests/Media/Media.Tests.csproj" />
+  </Folder>
+</Solution>

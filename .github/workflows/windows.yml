@@ -18,6 +18,7 @@ jobs:
       app: ${{ steps.look.outputs.app }}
       joined: ${{ steps.look.outputs.joined }}
       package: ${{ steps.look.outputs.package }}
+      guide: ${{ steps.look.outputs.guide }}
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 50 }
@@ -32,6 +33,7 @@ jobs:
           part app '^windows/App/'
           part joined '^windows/(Core/Mp4|Tests/(Core|Windows/watch|videos))'
           part package '^windows/(Core/|Media/|App/([^T]|T[^o])|package|setup|Directory|Tests/Windows/(start|install|desk|greeting))|^LICENSE'
+          part guide '^windows/(README|SimpleVideoEditor)'
           cat "$GITHUB_OUTPUT"
   videos:
     name: Test videos
@@ -222,3 +224,34 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: "greeting-${{ runner.arch }}", path: windows/artifacts/pictures, if-no-files-found: ignore }
+  guide:
+    name: Guide
+    needs: changed
+    if: needs.changed.outputs.guide == 'true'
+    runs-on: windows-11-vs2026-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start the app the way README.md says
+        timeout-minutes: 8
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $env:SIMPLE_VIDEO_EDITOR_HOME = "$env:TEMP\guide"
+          $run = Start-Process dotnet 'run --project windows/App -r win-arm64' -PassThru -NoNewWindow
+          for ($i = 0; $i -lt 400 -and !$app -and !$run.HasExited; $i++) { Start-Sleep 1; $app = Get-Process simple_video_editor -ErrorAction Ignore | Where-Object MainWindowHandle -NE 0 }
+          "Its window after $i s: $($app.MainWindowTitle)"
+          if ($app) { Start-Sleep 3; $app.CloseMainWindow() | Out-Null; Start-Sleep 3 }
+          Get-Content "$env:TEMP\guide\problems.txt" -ErrorAction Ignore
+          exit 0
+      - name: Build it in Visual Studio
+        timeout-minutes: 10
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $where = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $studio = & $where -latest -products * -property installationPath
+          "$studio $(& $where -latest -products * -property catalog_productDisplayVersion)"
+          & "$studio\Common7\IDE\devenv.com" windows\SimpleVideoEditor.slnx /Build "Debug|ARM64" | Select-Object -Last 40
+          "Visual Studio ended with $LASTEXITCODE"
+          Get-ChildItem windows\artifacts\bin -Recurse -Filter simple_video_editor.exe | ForEach-Object FullName

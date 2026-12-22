@@ -1,0 +1,63 @@
+# Simple Video Editor for Windows
+
+The native Windows version, written in C# with WinUI 3, the toolkit behind Windows 11's own apps. It does what the Mac app does: watch, press one button to keep the last few seconds, trim, reorder, export. `highlights.json` has the same form on every system.
+
+## Get it
+
+1. Download `simple_video_editor-1.0-windows-setup.exe` from the [releases page](https://github.com/lowkeyspectator/simple_video_editor/releases). It has the right version for every PC, with an Intel, AMD or Arm processor.
+2. Open it. The app isn't signed yet, so Windows says that it doesn't know it: choose **More info**, then **Run anyway**.
+3. Click **Install**. The app opens, and from then on it is in the Start menu.
+
+It needs Windows 10 version 2004 or later, no administrator and nothing else. A newer version installs over the older one. To remove the app, open Windows Settings and look under Apps. Your highlights and their footage stay.
+
+**Without installing:** the releases page also has a zip for each kind of processor, `x64` for Intel and AMD and `arm64` for Arm. Unpack it anywhere and start `simple_video_editor.exe`.
+
+**The newest build:** GitHub builds and tests every change. Open the newest green run of [Windows app](https://github.com/lowkeyspectator/simple_video_editor/actions/workflows/windows.yml?query=branch%3Anative-windows+is%3Asuccess) that lists the installer at the bottom of its page. GitHub asks you to sign in for the download.
+
+If **Smart App Control** is on, Windows 11 blocks apps that aren't signed, and it can't make an exception for one app. You can see whether it is on in Windows Security, under App & browser control.
+
+HEVC videos, which many phones record, need Microsoft's [HEVC add-on](https://apps.microsoft.com/detail/9nmzlz57r3t7) unless the PC came with it. The app says so when a video needs it.
+
+## Where things are kept
+
+`Videos\simple_video_editor\` holds the highlights list (`highlights.json`), the list as it was when the app last opened (`highlights-backup.json`), and the copied footage (`Shots\`). The window's place and your choices are in `%LOCALAPPDATA%\simple_video_editor\settings.json`. If something unexpected happens, its details are added to `problems.txt` next to that.
+
+## Keys
+
+Press **F1** in the app for the full list. They match the Mac app, with Ctrl in place of ⌘. **F11** or **F** fills the screen.
+
+## Build
+
+On a Windows PC, install the [.NET 10 SDK](https://dotnet.microsoft.com/download) and run this in the repository's folder. On a PC with an Arm processor, write `win-arm64`.
+
+```powershell
+dotnet run --project windows/App -r win-x64
+```
+
+What people download is compiled ahead of time, so that it starts at once. That needs PowerShell 7 and Visual Studio's [C++ tools](https://learn.microsoft.com/dotnet/core/deploying/native-aot/#prerequisites):
+
+```powershell
+windows/package.ps1
+```
+
+The zip for your kind of processor is then in `windows\artifacts\package`. GitHub makes both and joins them into the installer with `setup.ps1` and [Inno Setup](https://jrsoftware.org/isinfo.php).
+
+## Code
+
+| Folder | What it does |
+|---|---|
+| `Core` | Everything that doesn't need Windows: clips, undo, saving, loud moments, export choices, sound, and `Mp4/`, which reads MP4 files and joins them without re-encoding |
+| `Media` | Video through Windows' Media Foundation and Direct3D: decoding, playback, thumbnails, re-encoded export |
+| `App` | The window, in WinUI 3 |
+| `App/Tour` | Starts the app, uses it like a person would, and takes screenshots |
+| `Tests` | Checks for `Core` and `Media`. `Windows/watch.cpp` shows what Windows itself makes of our files, and `Windows/install.ps1` installs, updates and removes the app |
+
+## How "Original" joins without re-encoding
+
+Compressed video can only be cut cleanly at a key picture, and there is often just one every few seconds. The usual ways around that go wrong on Windows: with an edit list it shows the wrong pictures, and pictures hidden by giving them no time flash up at each cut. So the app encodes just the few pictures between a cut and the next key picture again, and copies everything else as it is. If this PC can't encode that format, it falls back to hiding pictures.
+
+Two more rules keep the files playable elsewhere: clips from different cameras share one sample entry, because Android's player can't handle several, and the sound track has a plain edit list, without which Apple's players start the sound 44 ms early.
+
+## Licence
+
+The app is under the [MIT License](../LICENSE). It contains .NET and the Windows App SDK by Microsoft, whose terms are in `Licenses.txt` next to the app. By using it you accept them.
