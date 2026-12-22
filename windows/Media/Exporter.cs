@@ -203,7 +203,7 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
                 try
                 {
                     var files = reel.Pieces.Select(p => p.Source).DistinctBy(s => s.File).ToDictionary(s => s.File);
-                    foreach (var block in Mixdown.Render(reel, file => files.TryGetValue(file, out var video) ? new SoundReader(video) : Songs.Open(file), stop.Token)) ready.Add(block, stop.Token);
+                    foreach (var block in Mixdown.Render(reel, file => files.TryGetValue(file, out var video) ? Sounds.Open(video) : Songs.Open(file), stop.Token)) ready.Add(block, stop.Token);
                 }
                 finally { ready.CompleteAdding(); }
             }, stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);

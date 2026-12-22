@@ -130,3 +130,5 @@ DeleteDC
 DeleteObject
 // Only for tests, which imitate the decoder of a graphics chip
 MFCreateDXGISurfaceBuffer
+// The sound of MP4 files, packet by packet
+IMFTransform

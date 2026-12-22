@@ -26,7 +26,7 @@ internal sealed class Soundtrack : IDisposable
     private bool leaving, closing;
     private double volume = 1;
 
-    public Soundtrack() : this(Speaker.Open, video => new SoundReader(video), Songs.Open) { }
+    public Soundtrack() : this(Speaker.Open, Sounds.Open, Songs.Open) { }
 
     /// <summary>Tests bring a device, recordings and songs of their own.</summary>
     /// <param name="find">Finds the device to play on. Null when there is none.</param>

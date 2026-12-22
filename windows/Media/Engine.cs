@@ -105,7 +105,7 @@ public sealed class Engine : IMedia, IDisposable
     {
         var video = await OpenAsync(file, cancel);
         if (!video.HasSound) return null;
-        using var sound = new SoundReader(video);
+        using var sound = Sounds.Open(video);
         return Levels.Read(sound, first, blocks, cancel);
     }, cancel);
 

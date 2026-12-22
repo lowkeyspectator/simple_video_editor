@@ -37,7 +37,7 @@ internal sealed unsafe class Opener(string cache)
 
     private static bool Plays(MediaInfo info)
     {
-        try { using var sound = new SoundReader(info); return true; }
+        try { using var sound = Sounds.Open(info); return true; }
         catch (Exception) { return false; }
     }
 

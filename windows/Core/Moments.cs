@@ -5,8 +5,12 @@ public sealed class Loudness(int sampleRate, int channels)
 {
     /// <summary>Seconds of sound behind each level.</summary>
     public const double Step = 0.25;
+    /// <summary>The level of no sound at all, in dB.</summary>
+    public const float Silence = -80;
+    /// <summary>How many samples of each channel make one level.</summary>
+    public static int Samples(int sampleRate) => Math.Max(1, (int)(sampleRate * Step));
 
-    private readonly int window = Math.Max(1, (int)(sampleRate * Step));
+    private readonly int window = Samples(sampleRate);
     private readonly List<float> levels = [];
     private double power;
     private int count;
