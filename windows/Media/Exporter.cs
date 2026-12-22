@@ -22,12 +22,6 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
             if (settings.IsOriginal)
             {
                 Splicer.Join([.. reel.Pieces.Select(p => new Cut(p.Source.File, p.Start, p.End))], draft, new Hiding(draft, progress), cancel, remake);
-                // A copy can begin a few thousandths of a second off, so look a moment later.
-                foreach (var p in reel.Pieces)
-                {
-                    var later = Math.Min(0.1, p.Duration / 2);
-                    marks.Add((p.At + later, p, p.Start + later));
-                }
                 using var gpu = new Gpu();
                 Check(draft, gpu);
             }
@@ -134,34 +128,23 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
         Check(draft, gpu);
     }
 
-    /// <summary>A recording is damaged.</summary>
-    private sealed class Unreadable(Piece piece, double time, Exception problem) : EditorException($"“{piece.Shot.Title}” can't be read at {Clock.Text(time)}. The file seems to be damaged.", problem);
-
     private void Write(string draft, Gpu gpu, bool chip, Recipe recipe)
     {
         var size = (recipe.Width, recipe.Height);
         using var encoder = new Encoder(draft, recipe, chip ? gpu.Manager : null);
         File.SetAttributes(draft, FileAttributes.Hidden);
-        using var painter = new Painter(gpu);
         using var canvas = chip ? null : new Canvas(gpu, size.Width, size.Height, whole: false);
-        using var readers = new Readers(gpu);
+        using var scene = new Scene(reel, gpu, size, settings.Fill);
         using var sound = reel.HasSound ? new Ahead(reel, cancel) : null;
-        Decoded? drawn = null;
-        marks.Clear();
-        foreach (var (piece, time) in reel.Pictures(recipe.Timing))
+        List<Sight> drawn = [];
+        foreach (var layers in reel.Frames(settings))
         {
             cancel.ThrowIfCancellationRequested();
-            if (marks.Count == 0 || marks[^1].Piece != piece) marks.Add((encoder.Time, piece, time));
-            var reader = readers.For(piece.Source);
-            Decoded? picture;
-            try { picture = reader.At(time, 0, cancel); }
-            catch (Exception e) when (e is not OperationCanceledException) { throw new Unreadable(piece, time, e); }
-            if (picture is null) throw EditorException.NoVideo(piece.Shot.Title);
-            var place = Reel.Place(piece.Source, size, settings.Fill);
+            var sights = scene.Read(layers, cancel);
             using (var blank = encoder.Blank(cancel))
             {
                 // Often there is nothing to draw, because the recording has the right size and colours already.
-                if (!Painter.Keeps(picture, reader.Turn, place, size) || !Remaker.Copy(picture, blank, gpu)) Draw(blank);
+                if (sights is not [{ Shown: 1.0 } only] || !Painter.Keeps(only.Picture, only.Turn, only.Place, size) || !Remaker.Copy(only.Picture, blank, gpu)) Draw(blank);
                 encoder.Add(blank);
             }
             // The sound stays a little ahead, because the file holds both side by side.
@@ -173,13 +156,13 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
                 if (canvas is null)
                 {
                     using var texture = Canvas.On(gpu, blank, size.Width, size.Height);
-                    painter.Paint(picture, reader.Turn, place, texture);
+                    scene.Paint(sights, texture);
                     gpu.Flush();
                     return;
                 }
-                if (picture != drawn) painter.Paint(picture, reader.Turn, place, canvas);
+                if (!sights.SequenceEqual(drawn)) scene.Paint(sights, canvas);
                 canvas.Read(blank);
-                drawn = picture;
+                drawn = sights;
             }
         }
         while (sound?.Next() is { } rest) encoder.Add(rest.Span);
@@ -229,9 +212,6 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
     /// <summary>The finished file isn't what it should be.</summary>
     private sealed class Broken(string what, string? details = null) : EditorException($"The finished video has {what}, so it was thrown away.", details is null ? null : new InvalidDataException(details));
 
-    /// <summary>Where each clip begins in the finished video, and which second of its recording that shows.</summary>
-    private readonly List<(double At, Piece Piece, double Time)> marks = [];
-
     private void Check(string draft, Gpu gpu)
     {
         var movie = Movie.TryRead(draft);
@@ -242,23 +222,22 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
         // Some encoders let pictures lean on later ones, whatever they are told. Then all of them come too late for the sound.
         if (!settings.IsOriginal && made.Frames.At(0) > 0.001) throw new Broken("pictures that come too late", $"The first one comes at {made.Frames.At(0):0.0000}.");
 
-        // Encoders can go wrong without saying so. Small pictures are enough to notice, right after the last few cuts and at the end.
+        // Encoders can go wrong without saying so. Small pictures are enough to notice, after the last few cuts and at the end.
         made = Opener.Measure(made, movie);
         var k = 128.0 / Math.Max(made.Width, made.Height);
         var size = (Width: Math.Max(2, (int)(made.Width * k)), Height: Math.Max(2, (int)(made.Height * k)));
         using var glance = new Glance(gpu, size.Width, size.Height);
         using var pictures = new PictureReader(made, gpu);
-        using var readers = new Readers(gpu);
+        using var scene = new Scene(reel, gpu, size, settings.IsOriginal || settings.Fill);
         // Some encoders round sizes and leave a strip at the edge.
         if (!settings.IsOriginal && pictures.At(0, 0, cancel)?.Format.Shown.Size is { } shown && (shown.Width, shown.Height) != reel.Size(settings)) throw new Broken("the wrong size", $"{shown}");
-        var end = reel.Pieces[^1];
-        foreach (var (at, piece, time) in marks.TakeLast(3).Append((made.Frames.Last, end, end.Start + (made.Frames.Last - end.At) * end.Shot.Pace)))
+        // A copy can begin a few thousandths of a second off, so a moment after a cut tells more than the cut itself.
+        foreach (var at in reel.Pieces.TakeLast(3).Select(p => p.At + Math.Min(0.1, p.Duration / 2)).Append(made.Frames.Last))
         {
             cancel.ThrowIfCancellationRequested();
-            var place = settings.IsOriginal ? (0, 0, size.Width, size.Height) : Reel.Place(piece.Source, size, settings.Fill);
-            var found = glance.Take(pictures, at, (0, 0, size.Width, size.Height), cancel);
+            var found = glance.Take(pictures, at, cancel);
             // A neighbour is good enough. Throwing away a good video would be worse than being one picture off.
-            var wanted = new[] { -1, 0, 1 }.Select(n => glance.Take(readers.For(piece.Source), Math.Clamp(time + n / piece.Source.Frames.Rate, 0, piece.End), place, cancel)).MinBy(p => Glance.Difference(p, found))!;
+            var wanted = new[] { -1, 0, 1 }.Select(n => glance.Take(scene, Math.Clamp(at + n / made.Frames.Rate, 0, reel.Duration), cancel)).MinBy(p => Glance.Difference(p, found))!;
             if (Glance.Difference(wanted, found) is > 20 and var off) throw new Broken("wrong pictures", $"The one at {at:0.0000} is {off:0.0} of 255 off: {Glance.Average(found)} instead of {Glance.Average(wanted)}.");
         }
     }
@@ -270,12 +249,24 @@ internal sealed class Glance(Gpu gpu, int width, int height) : IDisposable
     private readonly Painter painter = new(gpu);
     private readonly Canvas canvas = new(gpu, width, height, whole: true);
 
-    public byte[] Take(PictureReader reader, double time, (double, double, double, double) place, CancellationToken cancel)
+    /// <summary>What a video shows at a moment.</summary>
+    public byte[] Take(PictureReader reader, double time, CancellationToken cancel)
     {
-        var picture = reader.At(time, 0, cancel);
+        if (reader.At(time, 0, cancel) is not { } picture) return new byte[width * height * 4];
+        painter.Paint(picture, reader.Turn, (0, 0, width, height), canvas);
+        return Read();
+    }
+
+    /// <summary>What it should show.</summary>
+    public byte[] Take(Scene scene, double time, CancellationToken cancel)
+    {
+        scene.Paint(scene.Read(time, cancel), canvas);
+        return Read();
+    }
+
+    private byte[] Read()
+    {
         var pixels = new byte[width * height * 4];
-        if (picture is null) return pixels;
-        painter.Paint(picture, reader.Turn, place, canvas);
         canvas.Read(pixels, width * 4);
         return pixels;
     }
@@ -292,22 +283,4 @@ internal sealed class Glance(Gpu gpu, int width, int height) : IDisposable
     public static string Average(byte[] a) => string.Join("/", new[] { 2, 1, 0 }.Select(c => $"{a.Where((_, i) => i % 4 == c).Average(v => (double)v):0}"));
 
     public void Dispose() { canvas.Dispose(); painter.Dispose(); }
-}
-
-/// <summary>Keeps the videos that were read last open, because the next clip often comes from one of them.</summary>
-internal sealed class Readers(Gpu gpu) : IDisposable
-{
-    private readonly List<(MediaInfo Video, PictureReader Reader)> open = [];
-
-    public PictureReader For(MediaInfo video)
-    {
-        var i = open.FindIndex(o => ReferenceEquals(o.Video, video));
-        var found = i >= 0 ? open[i] : (video, new PictureReader(video, gpu));
-        if (i >= 0) open.RemoveAt(i);
-        open.Add(found);
-        if (open.Count > 3) { open[0].Reader.Dispose(); open.RemoveAt(0); }
-        return found.Item2;
-    }
-
-    public void Dispose() { foreach (var (_, reader) in open) reader.Dispose(); }
 }

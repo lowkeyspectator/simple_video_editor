@@ -30,6 +30,7 @@ internal sealed unsafe class Painter : IDisposable
     private readonly Com<ID3D11VertexShader> everywhere;
     private readonly Com<ID3D11PixelShader>?[] shaders = new Com<ID3D11PixelShader>?[Compiled.Length];      // made when they are needed
     private readonly Com<ID3D11SamplerState> smooth;
+    private readonly Com<ID3D11BlendState> mixing;
     private readonly Com<ID3D11Buffer> settings;
 
     // The picture that was drawn last, where the shaders can read it: one texture, or two when brightness and colour come apart.
@@ -60,6 +61,14 @@ internal sealed unsafe class Painter : IDisposable
         ID3D11SamplerState* state;
         device->CreateSamplerState(sampler, &state);
         smooth = new(state);
+        // So much of the new picture, and the rest of what is there. How much is said when it is drawn.
+        const D3D11_BLEND some = D3D11_BLEND.D3D11_BLEND_BLEND_FACTOR, rest = D3D11_BLEND.D3D11_BLEND_INV_BLEND_FACTOR;
+        const D3D11_BLEND_OP sum = D3D11_BLEND_OP.D3D11_BLEND_OP_ADD;
+        var both = new D3D11_BLEND_DESC();
+        both.RenderTarget._0 = new() { BlendEnable = true, SrcBlend = some, DestBlend = rest, BlendOp = sum, SrcBlendAlpha = some, DestBlendAlpha = rest, BlendOpAlpha = sum, RenderTargetWriteMask = 15 };
+        ID3D11BlendState* mix;
+        device->CreateBlendState(both, &mix);
+        mixing = new(mix);
         var room = new D3D11_BUFFER_DESC { ByteWidth = (uint)sizeof(Settings), BindFlags = D3D11_BIND_FLAG.D3D11_BIND_CONSTANT_BUFFER };
         ID3D11Buffer* buffer;
         device->CreateBuffer(room, null, &buffer);
@@ -92,8 +101,10 @@ internal sealed unsafe class Painter : IDisposable
     }
 
     /// <param name="turn">Clockwise, in degrees, to make the picture upright.</param>
-    /// <param name="place">Where the upright picture goes. What falls outside the canvas is cut off, and what it doesn't cover is black.</param>
-    public void Paint(Decoded picture, int turn, (double X, double Y, double Width, double Height) place, Canvas canvas)
+    /// <param name="place">Where the upright picture goes. What falls outside the canvas is cut off.</param>
+    /// <param name="shown">How much of it there is: 1 hides what is below it, 0 leaves that as it is.</param>
+    /// <param name="over">Goes on top of what the canvas holds already. Otherwise there is only black below and beside it.</param>
+    public void Paint(Decoded picture, int turn, (double X, double Y, double Width, double Height) place, Canvas canvas, double shown = 1, bool over = false)
     {
         gpu.Enter();
         try
@@ -106,22 +117,22 @@ internal sealed unsafe class Painter : IDisposable
             var kind = NeverEasy || used.Light != 0 || used.Weave != 0 ? 0 : used.Enlarge == 0 ? 1 : 2;
             gpu.Context.Ptr->UpdateSubresource((ID3D11Resource*)settings.Ptr, 0, (D3D11_BOX*)null, &used, 0, 0);
             (left, top, right, bottom) = (Math.Max(left, 0), Math.Max(top, 0), Math.Min(right, canvas.Width), Math.Min(bottom, canvas.Height));
-            var covered = left == 0 && top == 0 && right == canvas.Width && bottom == canvas.Height;
-            for (var i = 0; i < canvas.Views.Length; i++) Draw(canvas, i, kind, covered, left, top, right - left, bottom - top);
+            var black = !over && (shown < 1 || left > 0 || top > 0 || right < canvas.Width || bottom < canvas.Height);
+            for (var i = 0; i < canvas.Views.Length; i++) Draw(canvas, i, kind, black, (float)shown, left, top, right - left, bottom - top);
 
             int Even(double v) => (int)Math.Round(v / step) * step;
         }
         finally { gpu.Leave(); }
     }
 
-    private void Draw(Canvas canvas, int part, int kind, bool covered, int left, int top, int width, int height)
+    private void Draw(Canvas canvas, int part, int kind, bool black, float shown, int left, int top, int width, int height)
     {
         var context = gpu.Context.Ptr;
         var view = canvas.Views[part].Ptr;
-        if (!covered)
+        if (black)
         {
-            ReadOnlySpan<float> black = canvas.Whole ? [0, 0, 0, 1] : part == 0 ? [16 / 255f, 0, 0, 0] : [128 / 255f, 128 / 255f, 0, 0];
-            context->ClearRenderTargetView(view, black);
+            ReadOnlySpan<float> stored = canvas.Whole ? [0, 0, 0, 1] : part == 0 ? [16 / 255f, 0, 0, 0] : [128 / 255f, 128 / 255f, 0, 0];
+            context->ClearRenderTargetView(view, stored);
         }
         var half = part == 1 ? 2 : 1;
         var viewport = new D3D11_VIEWPORT { TopLeftX = left / half, TopLeftY = top / half, Width = width / half, Height = height / half, MaxDepth = 1 };
@@ -137,7 +148,10 @@ internal sealed unsafe class Painter : IDisposable
         var from = stackalloc ID3D11ShaderResourceView*[] { sources[0], sources[1] };
         context->PSSetShaderResources(0, 2, from);
         context->OMSetRenderTargets(1, &view, null);
+        // The stored numbers are mixed as they are, and not the light they stand for. That is how a Mac does it, too.
+        if (shown < 1) context->OMSetBlendState(mixing, [shown, shown, shown, shown], uint.MaxValue);
         context->Draw(3, 0);
+        if (shown < 1) context->OMSetBlendState(null, (float*)null, uint.MaxValue);
         // Whoever uses these textures next must not find them still in use here.
         var none = stackalloc ID3D11ShaderResourceView*[] { null, null };
         context->PSSetShaderResources(0, 2, none);
@@ -255,6 +269,7 @@ internal sealed unsafe class Painter : IDisposable
     {
         Empty();
         settings.Dispose();
+        mixing.Dispose();
         smooth.Dispose();
         foreach (var shader in shaders) shader?.Dispose();
         everywhere.Dispose();

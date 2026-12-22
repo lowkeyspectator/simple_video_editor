@@ -9,7 +9,7 @@ env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
   # Only checks with one of these in their names run on Windows.
-  CHECKS: "sound|song|fade|music"
+  CHECKS: "sound|song|fade|music|export|copies|graphics chip"
 # The queues have names of their own, so nothing here takes the place of a check that the app itself waits for.
 jobs:
   videos:
