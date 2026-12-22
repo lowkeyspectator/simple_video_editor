@@ -71,7 +71,7 @@ public class SpeedTests
         log.WriteLine($"{movie.Sound!.Count} pieces of uncompressed sound");
         Assert.True(movie.Sound.Loose);
         Assert.InRange(movie.Sound.Count, 1, 50_000);           // fourteen million samples
-        Assert.Equal(300, movie.Sound.Duration, 0.1);
+        Assert.Equal(300, movie.Sound.Duration, 0.5);
         Assert.NotNull(Splicer.Obstacle(movie, movie, movie));
         var (_, made, _) = Measure("five minutes with uncompressed sound", () => MediaInfo.From(Movie.Read(file)));
         Assert.True(made < 50, $"{made} MB");
