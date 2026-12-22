@@ -13,7 +13,7 @@
          IgnorableNamespaces="uap uap10 rescap">
   <Identity Name="IDENTITY-NAME-PLACEHOLDER" Publisher="CN=PUBLISHER-PLACEHOLDER" Version="1.0.0.0" ProcessorArchitecture="x64" />
   <Properties>
-    <DisplayName>simple_video_editor</DisplayName>
+    <DisplayName>Simple Video Highlights</DisplayName>
     <PublisherDisplayName>PUBLISHER-DISPLAY-NAME-PLACEHOLDER</PublisherDisplayName>
     <Logo>Logos\StoreLogo.png</Logo>
   </Properties>
@@ -27,7 +27,7 @@
   <Applications>
     <!-- A normal desktop app with the rights of the person who uses it, not one in a sandbox. -->
     <Application Id="App" Executable="simple_video_editor.exe" uap10:RuntimeBehavior="packagedClassicApp" uap10:TrustLevel="mediumIL">
-      <uap:VisualElements DisplayName="simple_video_editor"
+      <uap:VisualElements DisplayName="Simple Video Highlights"
                           Description="Watch your videos, press one button to keep the best moments, and share them."
                           BackgroundColor="transparent"
                           Square150x150Logo="Logos\Square150x150Logo.png"

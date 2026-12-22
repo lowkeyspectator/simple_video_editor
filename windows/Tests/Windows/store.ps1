@@ -90,7 +90,7 @@ if ($reader) { Stop-Process -Name $reader.Program } else { [Desk]::Windows() | F
 "`nOpening a video with it"
 $offered = [Desk]::Offered('.mp4')
 $offered | ForEach-Object { "        $_" }
-Check '"Open with" offers it for videos' ($offered -match '^simple_video_editor ')
+Check '"Open with" offers it for videos' ($offered -match '^Simple Video Highlights ')
 $classes = 'HKCU:\Software\Classes'
 $kinds = (Get-Item "$classes\.mp4\OpenWithProgids").Property
 $kind = $kinds | Where-Object { (Get-ItemProperty "$classes\$_\Application" -ErrorAction Ignore).AppUserModelID -eq $id }
