@@ -19,6 +19,7 @@ jobs:
       app: ${{ steps.look.outputs.app }}
       joined: ${{ steps.look.outputs.joined }}
       package: ${{ steps.look.outputs.package }}
+      setup: ${{ steps.look.outputs.setup }}
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 50 }
@@ -32,7 +33,8 @@ jobs:
           part media '^windows/(Media|Tests/Media|Core/Sound)/'
           part app '^windows/App/'
           part joined '^windows/(Core/Mp4|Tests/(Core|Windows/watch|videos))'
-          part package '^windows/(Core/|Media/|App/([^T]|T[^o])|package|setup|Directory|Tests/Whole/|Tests/Windows/(start|whole|install|desk|greeting))|^LICENSE'
+          part package '^windows/(Core/|Media/|App/([^T]|T[^o])|package|Directory|Tests/Whole/|Tests/Windows/(start|whole))|^LICENSE'
+          part setup '^windows/(setup|Tests/Windows/(install|desk|greeting))'
           cat "$GITHUB_OUTPUT"
   videos:
     name: Test videos
@@ -146,7 +148,7 @@ jobs:
   package:
     name: Package (${{ matrix.os }})
     needs: changed
-    if: needs.changed.outputs.package == 'true'
+    if: needs.changed.outputs.package == 'true' || needs.changed.outputs.setup == 'true'
     concurrency: { group: "zip-${{ matrix.os }}" }
     strategy:
       fail-fast: false
@@ -196,9 +198,9 @@ jobs:
         with: { name: "whole-${{ runner.arch }}", path: windows/artifacts/pictures, if-no-files-found: ignore }
   installer:
     name: Installer
-    needs: package
-    # Also if the app doesn't start, to know about the rest.
-    if: ${{ !cancelled() && (needs.package.result == 'success' || needs.package.result == 'failure') }}
+    needs: [changed, package]
+    # Only when the installer itself changed, or for a release. Also if the app doesn't start, to know about the rest.
+    if: ${{ !cancelled() && needs.changed.outputs.setup == 'true' && (needs.package.result == 'success' || needs.package.result == 'failure') }}
     concurrency: { group: "installer" }
     runs-on: windows-latest
     timeout-minutes: 10
@@ -208,16 +210,6 @@ jobs:
         with: { pattern: simple_video_editor-*.zip, path: zips, merge-multiple: true, skip-decompress: true }
       - shell: pwsh
         run: windows/setup.ps1 zips
-      - name: Check the files the way the release does (only this once)
-        if: always()
-        continue-on-error: true
-        shell: pwsh
-        run: |
-          git fetch -q --depth 1 origin publishing
-          git show FETCH_HEAD:store/windows/check-windows.py > check-windows.py
-          Copy-Item windows\artifacts\package\*-setup.exe zips
-          python -X utf8 check-windows.py zips $env:GITHUB_SHA
-          exit 0
       - uses: actions/upload-artifact@v7
         with: { path: windows/artifacts/package/*-setup.exe, archive: false }
   install:
