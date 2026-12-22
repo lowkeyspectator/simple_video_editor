@@ -9,11 +9,13 @@ public sealed partial class ClipsPanel : UserControl
 {
     private readonly Editor editor = App.Editor;
     private readonly ObservableCollection<object> items = [];
+    private readonly Shadow shadow;
     private bool lifted;
 
     public ClipsPanel()
     {
         InitializeComponent();
+        shadow = Panel.Shadow;
         List.ItemsSource = items;
         editor.PropertyChanged += Changed;
         Update();
@@ -25,7 +27,7 @@ public sealed partial class ClipsPanel : UserControl
         {
             case nameof(Editor.Shots) or nameof(Editor.Located) or nameof(Editor.Looking) or nameof(Editor.Showing): Update(); break;
             case nameof(Editor.PlayingShot): Follow(); break;
-            case nameof(Editor.Securing): Copying.IsActive = editor.Securing; break;
+            case nameof(Editor.Securing): Look.Spin(Copying, editor.Securing); break;
         }
     }
 
@@ -64,6 +66,17 @@ public sealed partial class ClipsPanel : UserControl
         row.Show((Guid)e.Item);
         Describe(holder, row, e.ItemIndex);
         e.Handled = true;
+    }
+
+    /// <summary>Over a video it is a plain surface. Blur and shadow would have to be made again with every picture.</summary>
+    public bool OverVideo
+    {
+        set
+        {
+            Panel.Style = (Style)Application.Current.Resources[value ? "PanelOverVideoStyle" : "PanelStyle"];
+            Panel.Shadow = value ? null : shadow;
+            RequestedTheme = value ? ElementTheme.Dark : ElementTheme.Default;
+        }
     }
 
     /// <summary>The panel was opened: shows the clip that is playing, or the newest one.</summary>

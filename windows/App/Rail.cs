@@ -147,18 +147,31 @@ public sealed partial class Rail : Grid
         sound.Paint(editor.Waveform.Bars(origin - over, span + 2 * over, ActualWidth).TakeWhile(b => b.X < last), ActualWidth);
     }
 
+    /// <summary>When the line looks different, if the video goes on from this moment: a whole pixel further.</summary>
+    public double Next(double time)
+    {
+        if (trimming && time >= origin + span) return double.PositiveInfinity;
+        var step = span / Room / (XamlRoot?.RasterizationScale ?? 1);
+        return origin + Math.Max(0, Math.Floor((time - origin) / step) + 1) * step;
+    }
+
+    private double drawn = double.NaN;
+
     private void Position()
     {
         var time = editor.Head.Time;
+        var x = trimming && (time < origin || time > origin + span) ? -Grip : Sharp(X(time));
+        if (x == drawn) return;
+        drawn = x;
         if (trimming)
         {
-            cursor.Opacity = time < origin || time > origin + span ? 0 : 1;
-            Place(cursor, Sharp(X(time)) - 1, 2);
+            cursor.Opacity = x < 0 ? 0 : 1;
+            Place(cursor, x - 1, 2);
         }
         else
         {
-            pastClip.Rect = new(0, 0, X(time), 4);
-            ((TranslateTransform)knob.RenderTransform).X = X(time) - 7;
+            pastClip.Rect = new(0, 0, x, 4);
+            ((TranslateTransform)knob.RenderTransform).X = x - 7;
         }
     }
 

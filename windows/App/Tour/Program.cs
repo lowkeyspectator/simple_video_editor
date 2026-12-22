@@ -218,6 +218,14 @@ Part("watch", () =>
     app.Click("Watch video, Sunset on the lake*");
     Check(app.Has("Pause"), "a long video plays at once");
     Check(Focused.Contains("Sunset on the lake"), $"Narrator says which video is open ({Focused})");
+    // As long as the pointer is on one of the controls, all of them stay. Here none of them has anything to say about itself.
+    void Stay()
+    {
+        var button = app.Get("Pause").Current.BoundingRectangle;
+        Desktop.Point(button.Right + 4, button.Top + button.Height / 2);
+        Desktop.Point(button.Right + 6, button.Top + button.Height / 2);
+    }
+    Stay();
     var line = app.Get("Position in video", ControlType.Slider);
     Rest(1.5);
     var before = app.Value(line);
@@ -227,19 +235,27 @@ Part("watch", () =>
     Desktop.Point(640, 300);
     Rest(3.6);
     app.Shot("playing-undisturbed");
-    var work = app.Work;
-    Rest(4);
-    Console.WriteLine($"        playing takes {(app.Work - work).TotalSeconds / 4 * 100:0} % of one processor core, and {app.Memory / 1048576} MB of memory");
+    Check(!app.Has("Position in video", 0), "the controls really go, so they aren't drawn any more");
+    double Cost(double seconds)
+    {
+        var (work, clock) = (app.Work, Stopwatch.StartNew());
+        Rest(seconds);
+        return (app.Work - work).TotalSeconds / clock.Elapsed.TotalSeconds * 100;
+    }
+    Console.WriteLine($"        playing takes {Cost(4):0} % of one processor core, and {app.Memory / 1048576} MB of memory");
     Worked("playing", "main", 4);
+    Desktop.Point(660, 320);
+    Stay();
+    Rest(0.6);
+    Console.WriteLine($"        and {Cost(5):0} % with the controls");
+    Worked("with the controls", "main", 4);
     Desktop.Point(660, 320);
     app.Keys(Space);
     Check(app.Has("Play"), "Space pauses");
     app.Shot("paused");
     app.CheckNames("a video");
     Rest(1);
-    work = app.Work;
-    Rest(3);
-    Console.WriteLine($"        paused, it takes {(app.Work - work).TotalSeconds / 3 * 100:0.0} % of one processor core");
+    Console.WriteLine($"        paused, it takes {Cost(3):0.0} % of one processor core");
     // The first step only goes to the beginning of the next picture, from wherever it was stopped.
     app.Keys(Shift, Right);
     Rest(0.4);
@@ -483,6 +499,7 @@ Part("touch", () =>
     Check(Top() < top - 100, $"a finger scrolls the library ({top:0} to {Top():0})");
     Desktop.Touch(Desktop.Line(600, 500, 600, 800));
     Rest(1.2);
+    double Time() => app.Value(app.Get("Position in video"));
     var (x, y) = Middle(app.Get("Watch video, Sunset on the lake*"));
     Desktop.Tap(x, y);
     Check(app.Has("Pause"), "a tap opens a video");
@@ -490,21 +507,20 @@ Part("touch", () =>
     Rest(4);
     app.Shot("touch-hidden");
     Check(!app.Yellow("Add last*"), "the controls leave by themselves");
-    double Time() => app.Value(app.Get("Position in video"));
-    var now = Time();
     Desktop.Tap(660, 400);
     Rest(0.6);
-    Check(app.Yellow("Add last*") && Time() > now + 0.3, "a tap on the picture brings them back, and the video plays on");
+    Check(app.Yellow("Add last*") && app.Has("Pause", 0), "a tap on the picture brings them back, and the video plays on");
     app.Shot("touch-controls");
+    var (now, clock) = (Time(), Stopwatch.StartNew());
     Desktop.Tap(660, 400);
     Rest(0.6);
     Check(!app.Yellow("Add last*"), "and another one puts them away");
-    now = Time();
     Desktop.Tap(1000, 400);
     Thread.Sleep(60);
     Desktop.Tap(1000, 400);
     Rest(1.2);
-    Check(Time() - now is > 5 and < 9.5, $"a double tap on the right goes 5 seconds on ({Time() - now:0.0} s)");
+    var gone = Time() - now - clock.Elapsed.TotalSeconds;
+    Check(gone is > 4 and < 5.8, $"a double tap on the right goes 5 seconds on ({gone:0.0} s)");
     Console.WriteLine($"        now {Focused} has the keyboard");
     app.Keys(Space);
     Check(app.Has("Play"), "the keyboard still works after that");

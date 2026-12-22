@@ -11,11 +11,12 @@ public sealed partial class CinemaView : UserControl
 {
     private readonly Editor editor = App.Editor;
     private readonly Chrome chrome = new();
-    private bool ticking;
+    private readonly Follower follower;
 
     public CinemaView()
     {
         InitializeComponent();
+        follower = new(time => Shown ? Dock.Next(time) : double.PositiveInfinity);
 #if STANDIN
         var film = new MediaPlayerElement { AreTransportControlsEnabled = false };
         film.SetMediaPlayer(App.Player.Native);
@@ -27,7 +28,7 @@ public sealed partial class CinemaView : UserControl
         Film.CompositionScaleChanged += (_, _) => FitFilm();
 #endif
         Collection.OverVideo = true;
-        Motion.Fade(Controls, 0.23);
+        Motion.Appear(Controls, seconds: 0.23);
         Motion.Fade(Still, 0.2);
         chrome.Changed += Update;
         editor.PropertyChanged += Changed;
@@ -85,7 +86,7 @@ public sealed partial class CinemaView : UserControl
         if (ready)
         {
             Still.Opacity = 0;
-            Waiting.IsActive = false;
+            Look.Spin(Waiting, false);
             await Task.Delay(220);
             if (editor.Ready) Cover(null);
         }
@@ -93,7 +94,7 @@ public sealed partial class CinemaView : UserControl
         {
             // Most videos open in no time. Only a slow one gets a sign that it is coming.
             await Task.Delay(500);
-            Waiting.IsActive = !editor.Ready && Active && editor.Problem is null;
+            Look.Spin(Waiting, !editor.Ready && Active && editor.Problem is null);
             AutomationProperties.SetName(Waiting, editor.Showing.Screen == Screen.Reel ? "Preparing highlights" : "Opening video");
         }
         Update();
@@ -130,12 +131,22 @@ public sealed partial class CinemaView : UserControl
         Update();
     }
 
-    /// <summary>Shows or hides the controls. The title bar's own buttons and the pointer go with them.</summary>
+    private bool Shown => Controls.Visibility == Visibility.Visible;
+
+    /// <summary>
+    /// Shows or hides the controls. The title bar's own buttons and the pointer go with them. They really go: what is
+    /// only see-through would still be drawn with every picture of the video.
+    /// </summary>
     public void Update()
     {
         var shown = !editor.Head.Playing || Trimming || !chrome.Idle || editor.Duration == 0 || App.Window.View.Browsing;
-        Controls.Opacity = shown ? 1 : 0;
-        Controls.IsHitTestVisible = shown;
+        if (shown != Shown)
+        {
+            // A button that isn't there any more can't have the keyboard.
+            if (!shown && Look.HasFocus(Controls)) Focus(FocusState.Programmatic);
+            Controls.Visibility = Look.When(shown);
+            follower.Follow();
+        }
         Dock.Visibility = Backwards.Visibility = Forwards.Visibility = Look.When(editor.Duration > 0);
         if (compact) Backwards.Visibility = Forwards.Visibility = Visibility.Collapsed;
         if (Active) App.Window.DressButtons(overVideo: true, faded: !shown);
@@ -144,17 +155,10 @@ public sealed partial class CinemaView : UserControl
 
     private void PlayingChanged()
     {
-        // The screen is only watched frame by frame while something moves.
-        if (ticking != editor.Head.Playing)
-        {
-            ticking = editor.Head.Playing;
-            if (ticking) CompositionTarget.Rendering += Tick; else CompositionTarget.Rendering -= Tick;
-        }
         chrome.Reveal();
         Update();
+        follower.Follow();
     }
-
-    private void Tick(object? sender, object e) => editor.Tick();
 
 #if !STANDIN
     /// <summary>The player paints every pixel of the film itself, black edges too, so it has to know how many there are.</summary>

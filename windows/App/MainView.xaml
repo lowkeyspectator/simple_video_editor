@@ -42,10 +42,7 @@
         <Border x:Name="Beside" Background="Transparent" Tapped="PutAway" Visibility="Collapsed" />
         <views:ClipsPanel x:Name="Clips" Width="340" Margin="0,56,12,12" HorizontalAlignment="Right" Visibility="Collapsed" />
 
-        <Grid x:Name="Message" MinHeight="44" MaxWidth="520" Margin="16,64,16,0" Padding="18,0,8,0" HorizontalAlignment="Center" VerticalAlignment="Top" ColumnSpacing="10" RequestedTheme="Dark" Style="{StaticResource FloatingStyle}" Translation="0,0,32" Visibility="Collapsed">
-            <Grid.Shadow>
-                <ThemeShadow />
-            </Grid.Shadow>
+        <Grid x:Name="Message" MinHeight="44" MaxWidth="520" Margin="16,64,16,0" Padding="18,0,8,0" HorizontalAlignment="Center" VerticalAlignment="Top" ColumnSpacing="10" RequestedTheme="Dark" Style="{StaticResource FloatingStyle}" Visibility="Collapsed">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
@@ -57,10 +54,7 @@
         </Grid>
 
         <Grid x:Name="DropHint" Margin="8" BorderBrush="{ThemeResource ActionBrush}" BorderThickness="3" CornerRadius="12" IsHitTestVisible="False" RequestedTheme="Dark" Visibility="Collapsed">
-            <Grid Padding="24,16" HorizontalAlignment="Center" VerticalAlignment="Center" Style="{StaticResource FloatingStyle}" Translation="0,0,32">
-                <Grid.Shadow>
-                    <ThemeShadow />
-                </Grid.Shadow>
+            <Grid Padding="24,16" HorizontalAlignment="Center" VerticalAlignment="Center" Style="{StaticResource FloatingStyle}">
                 <StackPanel Style="{StaticResource IconWordsStyle}">
                     <FontIcon FontSize="20" Foreground="{ThemeResource ActionBrush}" Glyph="&#xE710;" />
                     <TextBlock Foreground="{ThemeResource TextFillColorPrimaryBrush}" Style="{ThemeResource SubtitleTextBlockStyle}" Text="Add videos to highlights" />

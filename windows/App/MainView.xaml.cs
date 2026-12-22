@@ -134,7 +134,7 @@ public sealed partial class MainView : UserControl
         {
             value &= editor.Shots.Count > 0;
             if (Browsing == value) return;
-            Clips.RequestedTheme = editor.Showing.Screen == Screen.Library ? ElementTheme.Default : ElementTheme.Dark;
+            Clips.OverVideo = editor.Showing.Screen != Screen.Library;
             Clips.Visibility = Beside.Visibility = Look.When(value);
             Fit();
             if (value) Clips.Arrive(); else TakeFocus();

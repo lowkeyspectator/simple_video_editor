@@ -69,8 +69,7 @@ public sealed partial class LibraryView : UserControl
             hero.Show(featured);
             Sorted();
         }
-        Waiting.IsActive = editor.Scanning;
-        Waiting.Visibility = Look.When(editor.Scanning);
+        Look.Spin(Waiting, editor.Scanning);
         Scroller.Visibility = Look.When(!editor.Scanning && !none);
         Welcome.Visibility = Look.When(!editor.Scanning && none);
         Greet();

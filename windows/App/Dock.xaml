@@ -4,10 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:views="using:SimpleVideoEditor.Views">
     <Grid>
-        <Grid x:Name="Panel" Padding="12" ColumnSpacing="12" CornerRadius="16" Style="{StaticResource FloatingStyle}" Translation="0,0,32">
-            <Grid.Shadow>
-                <ThemeShadow />
-            </Grid.Shadow>
+        <Grid x:Name="Panel" Padding="12" ColumnSpacing="12" CornerRadius="16" Style="{StaticResource FloatingStyle}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -90,10 +87,7 @@
         </Grid>
 
         <!-- What the video shows at the moment under the pointer. -->
-        <Grid x:Name="Peek" Height="104" Margin="0,-116,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" CornerRadius="8" IsHitTestVisible="False" Style="{StaticResource FloatingStyle}" Translation="0,0,32" Visibility="Collapsed">
-            <Grid.Shadow>
-                <ThemeShadow />
-            </Grid.Shadow>
+        <Grid x:Name="Peek" Height="104" Margin="0,-116,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" CornerRadius="8" IsHitTestVisible="False" Style="{StaticResource FloatingStyle}" Visibility="Collapsed">
             <Grid.RenderTransform>
                 <TranslateTransform x:Name="PeekPlace" />
             </Grid.RenderTransform>

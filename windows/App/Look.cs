@@ -39,6 +39,21 @@ public static class Look
     private static readonly AccessibilitySettings access = new();
     public static bool HighContrast => access.HighContrast;
 
+    /// <summary>A ring that has stopped is still there, only see-through, and would be drawn again and again over a video.</summary>
+    public static void Spin(ProgressRing ring, bool on)
+    {
+        ring.IsActive = on;
+        ring.Visibility = When(on);
+    }
+
+    /// <summary>Whether it, or something in it, has the keyboard.</summary>
+    public static bool HasFocus(UIElement area)
+    {
+        if (area.XamlRoot is null) return false;
+        for (var at = FocusManager.GetFocusedElement(area.XamlRoot) as DependencyObject; at is not null; at = VisualTreeHelper.GetParent(at)) if (at == area) return true;
+        return false;
+    }
+
     /// <summary>Tells Narrator something that is only visible for a moment.</summary>
     public static void Announce(FrameworkElement from, string text) =>
         (FrameworkElementAutomationPeer.FromElement(from) ?? FrameworkElementAutomationPeer.CreatePeerForElement(from))?.RaiseNotificationEvent(

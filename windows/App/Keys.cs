@@ -31,10 +31,7 @@ public sealed partial class MainView
     private void KeepFocus()
     {
         if (dialogs.Any || MenuOpen) return;
-        var at = FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
-        if (at is null || !MainWindow.Shown(at)) { TakeFocus(); return; }
-        while (at is not null && at != this) at = VisualTreeHelper.GetParent(at);
-        if (at is null) TakeFocus();
+        if (!Look.HasFocus(this) || !MainWindow.Shown((DependencyObject)FocusManager.GetFocusedElement(XamlRoot))) TakeFocus();
     }
 
     private void TakeFocus() => (cinema is { Active: true } ? cinema : (Control)this).Focus(FocusState.Programmatic);

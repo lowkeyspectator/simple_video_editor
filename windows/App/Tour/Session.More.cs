@@ -43,10 +43,11 @@ internal sealed partial class Session
         return false;
     }
 
-    /// <summary>Whether a yellow button can really be seen. Those that have faded away are still in the list of controls.</summary>
+    /// <summary>Whether a yellow button can really be seen. One that is fading away is still in the list of controls.</summary>
     public bool Yellow(string name)
     {
-        var r = Get(name, ControlType.Button).Current.BoundingRectangle;
+        if (Find(name, ControlType.Button, 0) is not { } button) return false;
+        var r = button.Current.BoundingRectangle;
         using var spot = Desktop.Capture(new((int)r.X + 6, (int)(r.Y + r.Height / 2), 1, 1));
         var c = spot.GetPixel(0, 0);
         return c is { R: > 200, G: > 160, B: < 120 };
