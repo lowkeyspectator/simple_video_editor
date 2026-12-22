@@ -1,30 +1,36 @@
 using System.Diagnostics;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using SimpleVideoEditor.Sound;
+using Windows.Win32.Media.Audio;
 
 namespace SimpleVideoEditor.Media.Tests;
 
-/// <summary>The player's sound and clock, in real time, on a sound device that only exists here.</summary>
+/// <summary>
+/// The player's sound and clock, in real time. The machines at GitHub have no sound device, so a made-up one takes its
+/// place, and nobody hears anything. It says so in the names of the checks.
+/// </summary>
 internal static class SoundtrackTests
 {
     public static async Task All()
     {
-        await Check.Run("What Windows has for sound here", Explore);
-        await Check.Run("Sound is played exactly as it is mixed", PlaysTheMix);
-        await Check.Run("Sound of several clips at several speeds", () => PlaysClips(1.5, 1));
-        await Check.Run("Sound that is sped up and slowed down again", () => PlaysClips(0.5, 7.6));
-        await Check.Run("Clock of a sound device that is too fast", () => Follows(1.004));
-        await Check.Run("Clock of a sound device that is too slow", () => Follows(0.996));
-        await Check.Run("Pausing and playing on, again and again", Pauses);
-        await Check.Run("Volume while playing", ChangesVolume);
-        await Check.Run("Playing without sound", PlaysSilently);
-        await Check.Run("Sound moves to another device", Moves);
-        await Check.Run("Sound device that takes long to start", StartsLate);
-        await Check.Run("Sound after a short hang", Hangs);
-        await Check.Run("Sound of a broken recording", BreaksOff);
-        await Check.Run("Sound from a slow disk", WaitsForDisk);
+        await Check.Run("Stand-in for a sound device: sound is played exactly as it is mixed", PlaysTheMix);
+        await Check.Run("Stand-in for a sound device: several clips at several speeds", () => PlaysClips(1.5, 1));
+        await Check.Run("Stand-in for a sound device: sped up and slowed down again", () => PlaysClips(0.5, 7.6));
+        await Check.Run("Stand-in for a sound device: one that is too fast", () => Follows(1.004));
+        await Check.Run("Stand-in for a sound device: one that is too slow", () => Follows(0.996));
+        await Check.Run("Stand-in for a sound device: pausing and playing on, again and again", Pauses);
+        await Check.Run("Stand-in for a sound device: no click when it pauses, jumps or is muted", NeverClicks);
+        await Check.Run("Stand-in for a sound device: volume while playing", ChangesVolume);
+        await Check.Run("Stand-in for a sound device: unplugged, and another one chosen", Moves);
+        await Check.Run("Stand-in for a sound device: one that takes long to start", StartsLate);
+        await Check.Run("Stand-in for a sound device: after a short hang", Hangs);
+        await Check.Run("Stand-in for a sound device: a broken recording", BreaksOff);
+        await Check.Run("Stand-in for a sound device: a slow disk", WaitsForDisk);
+        await Check.Run("Stand-in for Windows' own sound objects", CallsWindows);
+        await Check.Run("Playing without sound, and without a sound device", PlaysSilently);
         await Check.Run("Files are let go after playing", LetsGo);
+        await Check.Run("Clock on this machine as it is", PlaysHere);
+        await Check.Run("Sound on a real device", UsesTheDevice);
     }
 
     private static Soundtrack Track(params FakeSpeaker?[] speakers)
@@ -85,10 +91,12 @@ internal static class SoundtrackTests
             // The same in one go, with a reader of its own.
             var mixed = new List<float>();
             foreach (var block in Mixdown.Render(parts, _ => Listen(film), from)) { mixed.AddRange(block.Span); if (mixed.Count >= run.Taken * 2) break; }
-            var wrong = Enumerable.Range(0, Math.Min(mixed.Count, run.Taken * 2)).Where(i => Math.Abs(mixed[i] - run.Sound[i]) > 0.002).ToList();
+            // Stopping in the middle, the very end dies away.
+            var compared = from + seconds > film.Duration ? run.Taken : run.Taken - 960;
+            var wrong = Enumerable.Range(0, Math.Min(mixed.Count, compared * 2)).Where(i => Math.Abs(mixed[i] - run.Sound[i]) > 0.002).ToList();
             Check.That(wrong.Count == 0, $"from {from}: {wrong.Count} samples are wrong, the first after {wrong.FirstOrDefault() / 96000.0:0.000} s");
             Check.That(run.Taken >= Math.Min(seconds - 0.3, film.Duration - from) * 48000 - 1, $"from {from}: only {run.Taken / 48000.0:0.00} s were played");
-            Check.That(run.Gaps == 0, $"from {from}: {run.Gaps} gaps");
+            speaker.Smooth(delays.Count);
         }
         Check.Note($"from Play to the first sound: {string.Join(", ", delays.Select(d => $"{d * 1000:0}"))} ms, without the device's own delay");
         Check.That(delays.All(d => d < 0.2), "that takes too long");
@@ -111,7 +119,7 @@ internal static class SoundtrackTests
         Until(() => speaker.Runs[^1].Ended, "it goes on after Stop");
         var run = speaker.Runs[^1];
         Check.Near(run.Taken / 48000.0, (end - from) / rate, 0.0001, "length");
-        Check.That(speaker.Runs.Length == 1 && run.Gaps == 0, $"{run.Gaps} gaps, {speaker.Runs.Length} starts");
+        speaker.Smooth(1);
         // Every beep in its place: as it was recorded where nothing changes its speed, and nearly so elsewhere.
         var wanted = new List<(double At, double Level, double Slack)>();
         double begin = 0;
@@ -181,7 +189,38 @@ internal static class SoundtrackTests
             Check.Near(track.At(Stopwatch.GetTimestamp()), stopped, 0, "time after Stop");
         }
         Check.Note($"from Play to the clock running {starts.Average() * 1000:0} ms on average and {starts.Max() * 1000:0} at most, of which the device takes {speaker.Delay * 1000:0}; from Stop to silence {stops.Average() * 1000:0.0} and {stops.Max() * 1000:0.0} ms");
-        Check.That(stops.Max() < 0.05, "stopping takes too long");
+        Check.That(stops.Average() < 0.08, "stopping takes too long");
+    }
+
+    private static void NeverClicks()
+    {
+        var speaker = new FakeSpeaker();
+        using var track = Track(speaker);
+        var random = new Random(4);
+        for (var i = 0; i < 12; i++)
+        {
+            track.Volume = 1;
+            track.Play([new("hum", 0, 90)], Recording, random.NextDouble() * 80, 1);
+            Thread.Sleep(random.Next(100, 220));
+            // One after the other: a pause, a jump, and nothing to be heard any more.
+            if (i % 3 == 0) track.Stop();
+            if (i % 3 != 2) continue;
+            track.Volume = 0;
+            Thread.Sleep(120);
+        }
+        track.Stop();
+        Until(() => speaker.Runs[^1].Ended, "it goes on after Stop");
+        double steepest = 0, left = 0;
+        foreach (var run in speaker.Runs)
+        {
+            // With the silence before and after it.
+            float[] heard = [0, .. Enumerable.Range(0, run.Taken).Select(k => run.Sound[2 * k]), 0];
+            for (var k = 1; k < heard.Length; k++) steepest = Math.Max(steepest, Math.Abs(heard[k] - heard[k - 1]));
+            left = Math.Max(left, Math.Abs(heard[^2]));
+        }
+        Check.Note($"{speaker.Runs.Length} starts, the steepest step is {steepest:0.0000} (the sound itself has {0.4 * 2 * Math.PI * 220 / 48000:0.0000}), and it ends at {left:0.0000}");
+        Check.That(speaker.Runs.Length >= 12, "it didn't start as often as it should");
+        Check.That(steepest < 0.4 * 2 * Math.PI * 220 / 48000 + 0.003 && left < 0.001, "that clicks");
     }
 
     private static void ChangesVolume()
@@ -191,7 +230,7 @@ internal static class SoundtrackTests
         track.Volume = 0.5;
         track.Play([new("hum", 0, 90, 1, 0.8)], Recording, 1, 1);
         var changes = new List<(long When, double To)>();
-        foreach (var to in new[] { 1, 0.25, 2 })
+        foreach (var to in new[] { 1, 0.25, 2, 0, 1 })
         {
             Thread.Sleep(400);
             changes.Add((Stopwatch.GetTimestamp(), to));
@@ -208,7 +247,7 @@ internal static class SoundtrackTests
         {
             var frame = (int)run.At(when);
             var after = Enumerable.Range(0, 100).First(i => Math.Abs(Loud(frame + i * 96) - 0.4 * 0.8 * to) < 0.004) * 0.002;
-            Check.That(after < 0.15, $"from {volume} to {to} takes {after * 1000:0} ms");
+            Check.That(after < 0.12, $"from {volume} to {to} takes {after * 1000:0} ms");
             Check.Note($"from {volume} to {to} is heard {after * 1000:0} ms later");
             volume = to;
         }
@@ -231,12 +270,12 @@ internal static class SoundtrackTests
             Check.That(asked == 0, "it looked for a sound device");
             track.Play([new("hum", 0, 90)], Recording, 4, 0.5);
             Even("without a sound device", track, 4, 0.5, 0.05);
-            Check.That(asked == 1, $"it looked {asked} times for a sound device");
+            Check.That(asked is > 0 and < 4, $"it looked {asked} times for a sound device");
         }
         // One is plugged in after a while.
         var speaker = new FakeSpeaker();
         asked = 0;
-        using (var track = new Soundtrack(() => ++asked < 3 ? null : speaker, Listen))
+        using (var track = new Soundtrack(() => ++asked < 5 ? null : speaker, Listen))
         {
             track.Play([new("ruler", 0, 90)], Recording, 0, 1);
             Even("until there is a sound device", track, 0, 1, 0.05);
@@ -348,7 +387,7 @@ internal static class SoundtrackTests
         var run = speaker.Runs[^1];
         var silent = Enumerable.Range(4800, run.Taken - 4800).Count(i => run.Sound[2 * i] == 0) / 48000.0;
         Check.Note($"silent for {silent:0.00} s");
-        Check.That(speaker.Runs.Length == 1 && run.Gaps == 0, $"{run.Gaps} gaps, {speaker.Runs.Length} starts");
+        speaker.Smooth(1);
         Check.That(silent is > 0.1 and < 1.2, "that isn't what a disk that stops for 1.7 s should do");
         watch.Judge(0.003);
         Check.That(watch.Slowest > 0.9 && watch.Fastest < 1.1, $"the clock runs between {watch.Slowest:0.00} and {watch.Fastest:0.00} times as fast as it should");
@@ -381,6 +420,112 @@ internal static class SoundtrackTests
         {
             try { using var open = File.Open(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None); return true; }
             catch (IOException) { return false; }
+        }
+    }
+
+    /// <summary>
+    /// The code that talks to Windows, as it ships, but the objects that answer are made up here. They do what
+    /// Microsoft's documentation says, and refuse what it forbids.
+    /// </summary>
+    private static unsafe void CallsWindows()
+    {
+        FakeSpeaker a = new(), b = new() { Speed = 1.0005 }, c = new();
+        var windows = new FakeWindows { Chosen = a };
+        using (var track = new Soundtrack(() => Speaker.Open(new Com<IMMDeviceEnumerator>((IMMDeviceEnumerator*)windows.Hand(windows, typeof(IDevices).GUID))), Listen))
+        {
+            track.Play([new("ruler", 0, 90)], Recording, 3, 1);
+            var watch = new Watch(track, a, _ => null);
+            watch.For(1.5);
+            track.Stop();
+            Until(() => a.Runs is [{ Ended: true }], "it goes on after Stop");
+            track.Play([new("ruler", 0, 90)], Recording, 3, 1);
+            // Somebody chooses another device, and later pulls it out.
+            watch = new Watch(track, a, _ => null);
+            watch.For(0.3);
+            windows.Chosen = b;
+            watch.On(b).For(2.5);
+            Check.That(a.Runs.Length == 2 && b.Runs.Length == 1, "the sound didn't move to the device that was chosen");
+            windows.Chosen = null;
+            b.Broken = true;
+            watch.For(0.6);
+            Check.That(b.Runs is [{ Ended: true }], "it still plays on the device that was pulled out");
+            windows.Chosen = c;
+            watch.On(c).For(2);
+            Check.That(c.Runs.Length == 1, "the sound didn't come back");
+            watch.Judge(0.003);
+            Check.That(watch.Slowest > 0.85 && watch.Fastest < 1.15, $"the clock runs between {watch.Slowest:0.00} and {watch.Fastest:0.00} times as fast as it should");
+            // Another app has it all to itself: AUDCLNT_E_DEVICE_IN_USE.
+            windows.Chosen = new() { Refuses = unchecked((int)0x8889000A) };
+            var before = track.At(Stopwatch.GetTimestamp());
+            watch.For(1.5);
+            Check.Near(track.At(Stopwatch.GetTimestamp()) - before, 1.5, 0.03, "what the clock has run without a device");
+        }
+        Check.That(windows.Wrong.Count == 0, "it doesn't follow the documentation: " + string.Join(", ", windows.Wrong.Distinct()));
+        Check.Near(windows.Kept(), 0, 0, "how many references to Windows' objects it still holds in the end");
+        Check.That(a.Runs.Concat(b.Runs).Concat(c.Runs).All(r => r.Ended), "a device still plays");
+        foreach (var speaker in new[] { a, b, c }) speaker.Dispose();
+    }
+
+    /// <summary>With nothing made up, just as the app does it.</summary>
+    private static void PlaysHere()
+    {
+        var film = Films.Open(Films.At("x264.mp4"));
+        using var track = new Soundtrack();
+        for (var i = 0; i < 3; i++)
+        {
+            var began = Stopwatch.GetTimestamp();
+            track.Play([new(film.File, 0, film.Duration)], _ => film, i, 1);
+            while (track.At(Stopwatch.GetTimestamp()) == i && Seconds(Stopwatch.GetTimestamp() - began) < 1) Thread.Sleep(1);
+            var (start, first) = (Stopwatch.GetTimestamp(), 0.0);
+            first = track.At(start);
+            Thread.Sleep(900);
+            var now = Stopwatch.GetTimestamp();
+            Check.Near(track.At(now) - first, Seconds(now - start), 0.03, "what the clock has run");
+            Check.Note($"the clock runs {Seconds(start - began) * 1000:0} ms after Play");
+            track.Stop();
+        }
+    }
+
+    private static void UsesTheDevice()
+    {
+        const string unheard = "So nobody has heard this app yet. Everything about sound was only tried on the stand-ins above.";
+        ISpeaker? device;
+        var asked = Stopwatch.GetTimestamp();
+        try { device = Speaker.Open(); }
+        catch (Exception e) { throw new NotHere($"Windows can't play sound here: {e.Message} (0x{e.HResult:X8}, after {Seconds(Stopwatch.GetTimestamp() - asked) * 1000:0} ms). {unheard}"); }
+        if (device is null) throw new NotHere($"This machine has no sound device, and Windows took {Seconds(Stopwatch.GetTimestamp() - asked) * 1000:0} ms to say so. {unheard}");
+        Check.Note($"opened in {Seconds(Stopwatch.GetTimestamp() - asked) * 1000:0} ms");
+        using var speaker = device;
+        Check.That(!speaker.Outdated, "it is outdated at once");
+        for (var turn = 0; turn < 2; turn++)
+        {
+            var hum = Enumerable.Range(0, 480 * 8).SelectMany(i => Enumerable.Repeat(0.1f * MathF.Sin(2 * MathF.PI * i / 109), 2)).ToArray();
+            long given = 0, began = 0;
+            double first = 0, last = 0;
+            var (places, wakes) = (new List<(double Place, long When)>(), 0);
+            while (given < 48000 * 3)
+            {
+                var room = 480 * 8 - speaker.Waiting;
+                if (room > 0) { speaker.Give(hum.AsSpan(0, room * 2)); given += room; }
+                if (began == 0) { began = Stopwatch.GetTimestamp(); speaker.Start(); }
+                if (speaker.Hungry.WaitOne(100)) wakes++;
+                var (place, when) = speaker.Heard;
+                if (place > 0 && first == 0) first = Seconds(Stopwatch.GetTimestamp() - began);
+                Check.That(place >= last, "its position goes back");
+                last = place;
+                if (place > 0.2) places.Add((place, when));
+            }
+            Check.That(places.Count > 100, "it doesn't say how far it is");
+            if (places.Count == 0) return;
+            var ((from, start), (to, end)) = (places[0], places[^1]);
+            var speed = (to - from) / Seconds(end - start);
+            var off = places.Max(p => Math.Abs(p.Place - from - Seconds(p.When - start) * speed));
+            asked = Stopwatch.GetTimestamp();
+            speaker.Stop();
+            Check.Note($"first heard after {first * 1000:0} ms, runs at {speed:0.00000} of the PC's clock and is up to {off * 1000:0.0} ms uneven, asks for more {wakes / Seconds(end - start):0} times a second, stops in {Seconds(Stopwatch.GetTimestamp() - asked) * 1000:0} ms");
+            Check.Near(speed, 1, 0.01, "speed");
+            Check.Near(speaker.Heard.Seconds, 0, 0, "its position after Stop");
+            Check.Near(speaker.Waiting, 0, 0, "what it still has after Stop");
         }
     }
 
@@ -421,6 +566,7 @@ internal static class SoundtrackTests
             var until = Stopwatch.GetTimestamp() + (long)(seconds * Stopwatch.Frequency);
             // Over a tenth of a second, so that rounding doesn't matter.
             Queue<(long Ticks, double Time)> last = [];
+            var first = track.At(Stopwatch.GetTimestamp());
             while (Stopwatch.GetTimestamp() is var now && now < until)
             {
                 var time = track.At(now);
@@ -438,9 +584,10 @@ internal static class SoundtrackTests
                         steady = plays && frame > 600 && value > 0 && Math.Abs(run.Sound[2 * (int)frame - 600] * 100.0 + 300 / 48000.0 - value) < 0.0001;
                     }
                 if (plays && (when(frame / 48000) ?? (steady ? (double?)(read?.Invoke(value) ?? value) : null)) is { } truth) off.Add((Seconds(now - began), time - truth, since));
-                last.Enqueue((now, time));
-                while (Seconds(now - last.Peek().Ticks) > 0.1) last.Dequeue();
-                if (off.Count > 200 && Seconds(now - last.Peek().Ticks) is var passed && passed > 0.09)
+                // It may wait for the first sound, but not after that.
+                if (time > first) last.Enqueue((now, time));
+                while (last.Count > 0 && Seconds(now - last.Peek().Ticks) > 0.1) last.Dequeue();
+                if (last.Count > 0 && Seconds(now - last.Peek().Ticks) is var passed && passed > 0.09)
                 {
                     Slowest = Math.Min(Slowest, (time - last.Peek().Time) / passed);
                     Fastest = Math.Max(Fastest, (time - last.Peek().Time) / passed);
@@ -459,190 +606,6 @@ internal static class SoundtrackTests
             Check.Note($"clock and sound compared {off.Count} times: off by {settled[settled.Count / 2] * 1000:0.00} ms in the middle and {settled[settled.Count * 99 / 100] * 1000:0.00} ms in 99 of 100 once settled, {worst.Off * 1000:0.0} ms at worst ({worst.Since:0.00} s after a start)");
             Check.That(settled[settled.Count * 99 / 100] < slack, "the clock is too far off");
             Check.That(back == 0, $"the clock goes back by {back * 1000:0.000} ms");
-        }
-    }
-
-    // MARK: This machine
-
-    private static void Explore()
-    {
-        const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
-        var types = typeof(Soundtrack).Assembly.GetTypes();
-        foreach (var name in new[] { "IMMDeviceEnumerator", "IMMDevice", "IMMDeviceCollection", "IAudioClient", "IAudioRenderClient", "IAudioClock", "IAudioStreamVolume", "WAVEFORMATEXTENSIBLE", "WAVEFORMATEX", "EDataFlow", "ERole", "AUDCLNT_SHAREMODE", "MMDeviceEnumerator" })
-            foreach (var type in types.Where(t => t.Name == name))
-            {
-                Check.Note($"{type.FullName} {type.Attributes & TypeAttributes.LayoutMask} {type.StructLayoutAttribute?.Pack}");
-                foreach (var m in type.GetMembers(all).Where(m => m is FieldInfo or MethodInfo { IsPrivate: false } && m.Name is not ("QueryInterface" or "AddRef" or "Release"))) Check.Note($"    {m}");
-            }
-        foreach (var m in types.Single(t => t.FullName == "Windows.Win32.PInvoke").GetMembers(all).Where(m => m.Name.StartsWith("AUDCLNT") || m.Name.StartsWith("Av") || m.Name.StartsWith("CoCreate") || m.Name.StartsWith("MFAudioFormat"))) Check.Note($"PInvoke: {m}");
-        Shell("""
-            Get-Service Audiosrv, AudioEndpointBuilder | Format-Table Name, Status, StartType -AutoSize
-            Set-Service AudioEndpointBuilder -StartupType Manual; Set-Service Audiosrv -StartupType Manual
-            Start-Service AudioEndpointBuilder; Start-Service Audiosrv
-            Get-Service Audiosrv, AudioEndpointBuilder | Format-Table Name, Status, StartType -AutoSize
-            foreach ($kind in 'Render', 'Capture') {
-                Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\$kind" -ErrorAction Ignore | ForEach-Object {
-                    $names = (Get-ItemProperty "$($_.PSPath)\Properties" -ErrorAction Ignore).PSObject.Properties | Where-Object { $_.Value -is [string] } | ForEach-Object Value
-                    "$kind $($_.PSChildName) state $($_.GetValue('DeviceState')): $($names -join ' | ')"
-                }
-            }
-            Get-PnpDevice -ErrorAction Ignore | Where-Object { $_.Class -in 'MEDIA', 'AudioEndpoint', 'AudioProcessingObject' -or $_.FriendlyName -match 'audio|sound' } | Format-Table Class, Status, FriendlyName, InstanceId -AutoSize
-            Select-String -Path C:\Windows\INF\*.inf -Pattern '^\s*Class\s*=\s*"?MEDIA' | ForEach-Object Filename | Sort-Object -Unique | Join-String -Separator ' '
-            """);
-
-        static void Shell(string script)
-        {
-            using var run = Process.Start(new ProcessStartInfo("pwsh", ["-NoProfile", "-Command", script]) { RedirectStandardOutput = true, RedirectStandardError = true })!;
-            var errors = run.StandardError.ReadToEndAsync();
-            foreach (var line in (run.StandardOutput.ReadToEnd() + errors.Result).Split('\n')) if (line.Trim() != "") Check.Note(line.TrimEnd());
-        }
-    }
-}
-
-/// <summary>Stands in for a sound device. It plays in real time and remembers everything.</summary>
-internal sealed class FakeSpeaker : ISpeaker
-{
-    private const int Period = 480, Room = 9600;
-
-    /// <summary>How fast its own clock is.</summary>
-    public double Speed { get; init; } = 1;
-    /// <summary>Seconds from the start to the first sound.</summary>
-    public double Delay { get; init; } = 0.02;
-    /// <summary>How far its reports can be off, in seconds.</summary>
-    public double Jitter { get; init; }
-    /// <summary>Everything fails, as it does after a device was unplugged.</summary>
-    public volatile bool Broken;
-    public bool Outdated { get; set; }
-    public bool Disposed { get; private set; }
-    /// <summary>Holds up its next caller for so many seconds, as a computer does that has too much to do.</summary>
-    public double Hang { set => Volatile.Write(ref hang, value); }
-
-    /// <summary>What it played from one start to the next stop.</summary>
-    public sealed class Run
-    {
-        public List<float> Sound { get; } = [];
-        /// <summary>When which frames came out.</summary>
-        public List<(long When, int First, int Count)> Periods { get; } = [];
-        public int Taken { get; set; }
-        /// <summary>How often it had nothing to play although more was to come.</summary>
-        public int Gaps { get; set; }
-        /// <summary>When its first frame comes out. Zero until that is known.</summary>
-        public long Began { get; set; }
-        public volatile bool Ended;
-        public long End { get; set; }
-
-        /// <summary>The frame that comes out at a moment.</summary>
-        public double At(long moment)
-        {
-            for (var i = Periods.Count - 1; i >= 0; i--)
-                if (Periods[i].When <= moment) return Periods[i].First + Math.Min(Periods[i].Count, (moment - Periods[i].When) * 48000.0 / Stopwatch.Frequency);
-            return 0;
-        }
-    }
-
-    /// <summary>One for every start. Whoever looks into one that hasn't ended holds the lock.</summary>
-    public volatile Run[] Runs = [];
-    public Lock Gate { get; } = new();
-
-    /// <summary>When the first sound that isn't silence came out of it.</summary>
-    public long FirstSound
-    {
-        get
-        {
-            lock (Gate)
-            {
-                if (Runs.Length == 0) return long.MaxValue;
-                var frame = Math.Max(0, Runs[0].Sound.FindIndex(v => v != 0)) / 2;
-                return Runs[0].Began + (long)(frame / 48000.0 / Speed * Stopwatch.Frequency);
-            }
-        }
-    }
-
-    private readonly AutoResetEvent hungry = new(false);
-    private readonly Random random = new(5);
-    private Run run = new();
-    private bool started;
-    private double next, hang;
-
-    public FakeSpeaker() => new Thread(() =>
-    {
-        while (!Disposed)
-        {
-            Thread.Sleep(5);
-            lock (Gate) if (Pass(Stopwatch.GetTimestamp())) hungry.Set();
-        }
-    }) { IsBackground = true, Priority = ThreadPriority.Highest }.Start();
-
-    /// <summary>Plays everything that was due until now.</summary>
-    private bool Pass(long now)
-    {
-        var some = false;
-        for (; started && next <= now; next += Period / 48000.0 / Speed * Stopwatch.Frequency)
-        {
-            var n = Math.Min(Period, run.Sound.Count / 2 - run.Taken);
-            run.Periods.Add(((long)next + (long)(Delay * Stopwatch.Frequency), run.Taken, n));
-            if (run.Began == 0) run.Began = run.Periods[0].When;
-            run.Taken += n;
-            some = true;
-        }
-        return some;
-    }
-
-    private T Do<T>(Func<long, T> what)
-    {
-        if (Interlocked.Exchange(ref hang, 0) is > 0 and var pause) Thread.Sleep(TimeSpan.FromSeconds(pause));
-        if (Broken) throw new COMException("The device was unplugged.", unchecked((int)0x88890004));
-        lock (Gate)
-        {
-            var now = Stopwatch.GetTimestamp();
-            Pass(now);
-            return what(now);
-        }
-    }
-
-    public WaitHandle Hungry => hungry;
-    public int Waiting => Do(_ => run.Sound.Count / 2 - run.Taken);
-
-    public void Give(ReadOnlySpan<float> sound)
-    {
-        var copy = sound.ToArray();
-        Do(_ =>
-        {
-            if (run.Sound.Count / 2 - run.Taken + copy.Length / 2 > Room) throw new COMException("Too much.", unchecked((int)0x88890006));
-            if (run.Periods.Count > 0 && run.Periods[^1].Count < Period) run.Gaps++;
-            run.Sound.AddRange(copy);
-            return 0;
-        });
-    }
-
-    public void Start() => Do(now =>
-    {
-        if (started) throw new COMException("Started twice.", unchecked((int)0x88890005));
-        Runs = [.. Runs, run];
-        (started, next) = (true, now);
-        return 0;
-    });
-
-    public void Stop() => Do(now =>
-    {
-        if (started) (run.End, run.Ended) = (now, true);
-        (started, run) = (false, new());
-        return 0;
-    });
-
-    public (double Seconds, long Moment) Heard => Do(now =>
-    {
-        var frame = started ? run.At(now) : 0;
-        return (frame > 0 ? frame / 48000 + (random.NextDouble() * 2 - 1) * Jitter : 0, now);
-    });
-
-    /// <summary>Like a real one, it may be let go after it broke.</summary>
-    public void Dispose()
-    {
-        lock (Gate)
-        {
-            if (started) (run.End, run.Ended) = (Stopwatch.GetTimestamp(), true);
-            (started, Disposed) = (false, true);
         }
     }
 }

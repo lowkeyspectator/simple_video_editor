@@ -11,8 +11,9 @@ namespace SimpleVideoEditor.Media;
 internal sealed class Soundtrack : IDisposable
 {
     private const int Ahead = Resample.Rate;            // frames mixed in advance
-    private const int Reach = Resample.Rate / 100 * 8;  // frames the device has in advance. A new volume is heard after them
+    private const int Reach = Resample.Rate / 25;       // frames the device has in advance. A pause or a new volume is heard after them
     private const int Enough = Reach / 2;               // frames to begin with
+    private const int Fade = Resample.Rate / 200;       // frames in which sound dies away
 
     private readonly Func<ISpeaker?> find;
     private readonly Func<MediaInfo, ISoundSource> listen;
@@ -40,7 +41,7 @@ internal sealed class Soundtrack : IDisposable
     /// <summary>From Play until Stop, also after the end.</summary>
     public bool Running => clock.Running;
 
-    /// <summary>Multiplies what the parts say. Heard about a tenth of a second later.</summary>
+    /// <summary>Multiplies what the parts say. Heard less than a tenth of a second later.</summary>
     public double Volume { get => Volatile.Read(ref volume); set => Volatile.Write(ref volume, value); }
 
     /// <summary>
@@ -62,19 +63,20 @@ internal sealed class Soundtrack : IDisposable
         wake.Set();
     }
 
-    /// <summary>Silent at once. The files stay open for a few seconds, so that playing on begins at once too.</summary>
-    public void Stop() => Stop(leave: false);
+    /// <summary>Silent as soon as the sound has died away. The files stay open for a few seconds, so that playing on begins at once.</summary>
+    public void Stop() => Stop(leave: false, close: false);
 
     /// <summary>Stops, and lets go of the files.</summary>
-    public void Close() => Stop(leave: true);
+    public void Close() => Stop(leave: true, close: false);
 
-    private void Stop(bool leave)
+    private void Stop(bool leave, bool close)
     {
         lock (gate)
         {
             clock.Stop(Stopwatch.GetTimestamp());
             mix = null;
             leaving |= leave;
+            closing |= close;
             Monitor.PulseAll(gate);
         }
         wake.Set();
@@ -86,8 +88,7 @@ internal sealed class Soundtrack : IDisposable
 
     public void Dispose()
     {
-        lock (gate) closing = true;
-        Close();
+        Stop(leave: true, close: true);
         // A disk that doesn't answer mustn't keep the app open.
         feeder.Join(2000);
         mixer.Join(2000);
@@ -221,19 +222,21 @@ internal sealed class Soundtrack : IDisposable
         while (true)
         {
             Mix? wanted;
-            lock (gate) { if (closing) break; wanted = mix; }
+            bool ending;
+            lock (gate) (wanted, ending) = (mix, closing);
             try
             {
-                if (voice is not null && voice.Mix != wanted) { voice = null; speaker!.Stop(); }
+                if (voice is not null && voice.Mix != wanted) { voice.End(); voice = null; }
+                if (ending) break;
                 if (wanted is null) { wake.WaitOne(); continue; }
                 var now = Stopwatch.GetTimestamp();
                 if (now >= look)
                 {
                     // Another device was plugged in or chosen, or there was none so far.
-                    look = now + Stopwatch.Frequency;
+                    look = now + Stopwatch.Frequency / (speaker is null ? 4 : 1);
                     if (speaker is { Outdated: true })
                     {
-                        if (voice is not null) speaker.Stop();
+                        voice?.End();
                         voice = null;
                         speaker.Dispose();
                         speaker = null;
@@ -250,18 +253,18 @@ internal sealed class Soundtrack : IDisposable
                     // The clock waits for the first sound, but not for long. What should have been heard by now is left out.
                     var late = wanted.FrameAt(clock.At(now + Stopwatch.Frequency / 50, now)) - wanted.Taken;
                     if (late > 0) late -= Take(wanted, late);
-                    bool enough, nothing;
-                    lock (gate) (enough, nothing) = (wanted.Done || wanted.Ready >= Enough, wanted.Done && wanted.Ready == 0);
-                    if (speaker is null || nothing)
+                    bool enough, over;
+                    lock (gate) (enough, over) = (wanted.Done || wanted.Ready >= Enough, wanted.Done && wanted.Ready == 0);
+                    if (speaker is null || over)
                     {
                         lock (gate) if (mix == wanted) clock.Go(now);
-                        wake.WaitOne(nothing ? Timeout.InfiniteTimeSpan : Stopwatch.GetElapsedTime(now, Math.Max(now, look)));
+                        wake.WaitOne(over ? Timeout.InfiniteTimeSpan : Stopwatch.GetElapsedTime(now, Math.Max(now, look)));
                         continue;
                     }
                     if (late > 0 || !enough) { wake.WaitOne(100); continue; }
                     voice = new(this, wanted, speaker, wanted.Taken + late);
                 }
-                if (!voice.Go()) { voice = null; speaker!.Stop(); }
+                if (!voice.Go()) { voice.End(); voice = null; }
             }
             catch (Exception)
             {
@@ -269,7 +272,7 @@ internal sealed class Soundtrack : IDisposable
                 voice = null;
                 speaker?.Dispose();
                 speaker = null;
-                look = opened + Stopwatch.Frequency;
+                look = opened + Stopwatch.Frequency / 4;
             }
         }
         speaker?.Dispose();
@@ -298,6 +301,11 @@ internal sealed class Soundtrack : IDisposable
         }
     }
 
+    private bool Over(Mix one)
+    {
+        lock (gate) return one.Done && one.Ready == 0;
+    }
+
     /// <summary>One mix being played on one device.</summary>
     /// <param name="shift">The frame of the mix that the device plays first.</param>
     private sealed class Voice(Soundtrack track, Mix mix, ISpeaker speaker, long shift)
@@ -305,26 +313,46 @@ internal sealed class Soundtrack : IDisposable
         private readonly WaitHandle[] news = [track.wake, speaker.Hungry];
         private readonly float[] block = new float[Reach * Resample.Channels];
         private float level = shift == 0 ? (float)track.Volume : 0;     // the mix fades in at its beginning, but not anywhere else
-        private long given, moved;      // frames handed over, and when the device last got on
-        private double heard = -1;      // frames
+        private long given, taken;      // frames handed over, and how many of them the device has begun to play
+        private long moved;             // when that last went up
         private bool started;
 
         public Mix Mix => mix;
 
         /// <summary>
         /// Hands over what the device should have by now, tells the clock how far it is, and waits until there is more to
-        /// do. False when the device ran dry, because then nobody knows any more what it plays when.
+        /// do. False when it is over, or when the device ran dry, because then nobody knows any more what it plays when.
         /// </summary>
         public bool Go()
         {
             var waiting = speaker.Waiting;
-            if (started && waiting == 0 && !(mix.Done && mix.Ready == 0)) return false;
+            var now = Stopwatch.GetTimestamp();
+            if (!started || given - waiting > taken) (taken, moved) = (given - waiting, now);
+            // The last sound of all takes a moment to come out.
+            if (started && waiting == 0 && (!track.Over(mix) || now - moved > Stopwatch.Frequency / 5)) return false;
+            if (now - moved > 2 * Stopwatch.Frequency) throw new TimeoutException("The sound device stands still.");
             Fill(waiting);
             if (!started) speaker.Start();
             started = true;
             Follow();
             WaitHandle.WaitAny(news, 20);
             return true;
+        }
+
+        /// <summary>Lets the sound die away in a few milliseconds, because breaking off would click, and stops the device.</summary>
+        public void End()
+        {
+            if (started && speaker.Waiting > 0 && track.Take(mix, Fade, block) is > 0 and var n)
+            {
+                // The silence behind it is there to be cut off.
+                var last = block.AsSpan(0, 2 * Fade * Resample.Channels);
+                last[(n * Resample.Channels)..].Clear();
+                for (var i = 0; i < n * Resample.Channels; i++) last[i] = Math.Clamp(last[i] * level * (n - 1 - i / Resample.Channels) / n, -1, 1);
+                speaker.Give(last);
+                var begun = Stopwatch.GetTimestamp();
+                while (speaker.Waiting > 0 && Stopwatch.GetElapsedTime(begun).TotalSeconds < 0.2) speaker.Hungry.WaitOne(20);
+            }
+            speaker.Stop();
         }
 
         private void Fill(int waiting)
@@ -338,7 +366,7 @@ internal sealed class Soundtrack : IDisposable
                 var sound = n > 0;
                 if (!sound)
                 {
-                    if (late >= 0 && (mix.Done || waiting > Enough / 2)) return;
+                    if (late >= 0 && (mix.Done || !started || waiting > Enough / 2)) return;
                     n = (int)Math.Min(Reach - waiting, late < 0 ? -late : Resample.Rate / 100);
                     block.AsSpan(0, n * Resample.Channels).Clear();
                     level = 0;
@@ -366,13 +394,10 @@ internal sealed class Soundtrack : IDisposable
         private void Follow()
         {
             var (seconds, moment) = speaker.Heard;
-            var now = Stopwatch.GetTimestamp();
             var frame = seconds * Resample.Rate;
-            if (frame > heard) (heard, moved) = (frame, now);
-            else if (frame < given && now - moved > 2 * Stopwatch.Frequency) throw new TimeoutException("The sound device stands still.");
             // Nothing can be told from a device that hasn't begun yet, or has nothing left to play.
             if (frame <= 0 || frame >= given) return;
-            lock (track.gate) if (track.mix == mix) track.clock.Heard(mix.TimeOf(shift + frame), moment, now);
+            lock (track.gate) if (track.mix == mix) track.clock.Heard(mix.TimeOf(shift + frame), moment, Stopwatch.GetTimestamp());
         }
     }
 }
