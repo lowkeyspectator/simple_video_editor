@@ -125,7 +125,7 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
         var kind = smaller ? hevc : PInvoke.MFVideoFormat_H264;
         Write(draft, gpu, chip && Encoder.OnChip(kind, gpu), new(kind, size.Width, size.Height, reel.Timing(settings), Colours.Usual, false,
             (settings with { Smaller = smaller }).PictureBits(size.Width, size.Height, reel.RateFor(settings), reel.Flow), Sound: reel.HasSound));
-        Contents.ToFront(draft, cancel);
+        Contents.ToFront(draft, done => progress?.Report(0.96 + 0.03 * done), cancel);
         Check(draft, gpu);
     }
 
@@ -161,7 +161,7 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
             }
             // The sound stays a little ahead, because the file holds both side by side.
             while (sound is not null && encoder.SoundTime < encoder.Time + 0.5 && sound.Next() is { } block) encoder.Add(block.Span);
-            progress?.Report(Math.Min(1, encoder.Time / reel.Duration) * 0.98);
+            progress?.Report(Math.Min(1, encoder.Time / reel.Duration) * 0.96);
 
             void Draw(Com<IMFSample> blank)
             {

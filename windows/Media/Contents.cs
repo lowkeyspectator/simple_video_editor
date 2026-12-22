@@ -11,7 +11,8 @@ namespace SimpleVideoEditor.Media;
 internal static class Contents
 {
     /// <summary>Moves it to the front. A file that isn't laid out as expected stays as it is, because it plays anyway.</summary>
-    public static void ToFront(string file, CancellationToken cancel)
+    /// <param name="progress">From 0 to 1. A long video takes a while on a hard disk.</param>
+    public static void ToFront(string file, Action<double> progress, CancellationToken cancel)
     {
         using var disk = Open(file);
         var length = RandomAccess.GetLength(disk);
@@ -38,6 +39,7 @@ internal static class Contents
             left -= part.Length;
             Read(disk, part, data + left);
             RandomAccess.Write(disk, part, data + left + moved.Length);
+            progress(1 - left / (double)(table - data));
         }
         RandomAccess.Write(disk, moved, data);
     }

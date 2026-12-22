@@ -24,6 +24,7 @@ internal static class Exports
         await Test("Exports at 60 fps", Usual, Small with { Fps = 60 });
         await Test("Exports at 24 fps", Usual, Small with { Fps = 24 });
         await Test("Exports at 29.97 fps", [new("ntsc.mp4", 1, 4)], Small);
+        await Test("Exports a camera's uncompressed sound", [new("camera.mov", 3.5, 5), new("x264.mp4", 7.1, 8)], Small);
         await Test("Exports uneven footage", [new("uneven.mp4", 3.5, 6.5)], Small);
         await Test("Exports footage turned upright", [new("rotated.mp4", 3.5, 5), new("tall.mp4", 7.1, 8)], Small);
         await Test("Exports upright with black bars", Usual, Small with { Shape = Shape.Tall });
@@ -43,7 +44,7 @@ internal static class Exports
         }
         await Test("Exports HDR footage", [new("hdr.mp4", 3.5, 5)], Small);
         await Test("Exports HEVC footage", [new("hevc-open.mp4", 3.9, 5)], Small);
-        foreach (var name in new[] { "x264.mp4", "long.mp4", "hevc.mp4", "big.mp4", "count30.mp4", "rotated.mp4", "hdr.mp4", "macreel.mp4" })
+        foreach (var name in new[] { "x264.mp4", "long.mp4", "hevc.mp4", "big.mp4", "count30.mp4", "rotated.mp4", "hdr.mp4", "macreel.mp4", "camera.mov", "uneven.mp4" })
             await Test($"Copies {name} untouched", name switch
             {
                 "big.mp4" => [new(name, 3.5, 5), new(name, 7.2, 9.2), new(name, 1.1, 2)],
