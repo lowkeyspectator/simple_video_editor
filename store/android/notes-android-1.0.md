@@ -1,4 +1,4 @@
-**On Android 10, please wait for version 1.0.1.** Menus can stay invisible there after a tap, also the one behind **Add videos**. Android 17 doesn't have this problem, and the versions between them haven't been tried.
+**Please use [version 1.0.1](https://github.com/lowkeyspectator/simple_video_editor/releases/tag/android-v1.0.1) instead.** In this version, menus stay invisible on Android 10 after a tap, also the one behind **Add videos**.
 
 Pick the best moments out of long videos and join them into one highlights video.
 
