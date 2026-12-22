@@ -129,6 +129,21 @@ Part("start", () =>
         app.Settle();
         Console.WriteLine($"        {app.Memory / 1048576} MB of memory");
         if (time == "first") app.Shot("library");
+        if (time == "third")
+        {
+            // Two copies in different folders would overwrite each other's list.
+            var folder = Path.Combine(home, "..", "another folder");
+            foreach (var file in Directory.EnumerateFiles(Path.GetDirectoryName(exe)!, "*", SearchOption.AllDirectories))
+            {
+                var copy = Path.Combine(folder, Path.GetRelativePath(Path.GetDirectoryName(exe)!, file));
+                Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+                File.Copy(file, copy);
+            }
+            using var second = Session.Launch(Path.Combine(folder, Path.GetFileName(exe)), home);
+            var gone = second.WaitForExit(15000);
+            Check(gone, "a copy of the app in another folder makes way for the one that is open");
+            if (!gone) second.Kill();
+        }
         app.Close();
     }
 });
