@@ -25,6 +25,7 @@ internal static class PlayerTests
         await Check.Run("Player: plays parts as one", () => Parts(engine));
         await Check.Run("Player: pauses on the picture on screen", () => Pauses(engine));
         await Check.Run("Player: stops at the end", () => Ends(engine));
+        await Check.Run("Player: keeps the screen on while it plays", () => Stays(engine));
         await Check.Run("Player: jumps while it plays", () => Leaps(engine));
         await Check.Run("Player: keeps its speed and its place", () => Orders(engine));
         await Check.Run("Player: does what was said last while it opens", () => Early(engine));
@@ -640,6 +641,38 @@ internal static class PlayerTests
         cinema.Player.Pause();
         await Task.Delay(60);
         Judge(cinema.Sights.Skip(before), Wanted(await Programme(engine, new Part(video.File, 18, video.Duration))), 1);
+    }
+
+    private static async Task Stays(Engine engine)
+    {
+        var video = await Film(engine, "count30.mp4");
+        using var cinema = new Cinema(engine);
+        await cinema.Open(video, 1);
+        var early = Asked() ?? throw new NotHere("Windows only tells administrators what keeps the screen on.");
+        Check.That(!early, "the screen is kept on before anything plays");
+        cinema.Player.Play(1);
+        await Task.Delay(300);
+        Check.That(Asked() == true, "the screen may go dark while it plays");
+        cinema.Player.Pause();
+        await Task.Delay(300);
+        Check.That(Asked() == false, "the screen is kept on during a pause");
+        _ = cinema.Player.SeekAsync(video.Duration - 0.5);
+        cinema.Player.Play(1);
+        await cinema.Finish(5);
+        await Task.Delay(300);
+        Check.That(Asked() == false, "the screen is kept on after the end");
+
+        // First comes everything that keeps the screen on, and after an empty line what keeps the PC itself awake.
+        static bool? Asked()
+        {
+            using var ask = Process.Start(new ProcessStartInfo("powercfg", "/requests") { RedirectStandardOutput = true })!;
+            var said = ask.StandardOutput.ReadToEnd().ReplaceLineEndings("\n").Trim();
+            ask.WaitForExit();
+            if (ask.ExitCode != 0) return null;
+            var screen = said.Split("\n\n")[0];
+            Check.Note(screen.Replace("\n", " | "));
+            return screen.Contains("Playing a video");
+        }
     }
 
     private static async Task Leaps(Engine engine)
