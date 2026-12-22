@@ -553,6 +553,69 @@ Part("trouble", () =>
     app.Close();
 });
 
+// The five screens that show what the app is, as sharp as this machine can draw them.
+Part("best", () =>
+{
+    var size = Desktop.Enlarge(3840, 2400);
+    var scale = Desktop.Scale(200);
+    Console.WriteLine($"        {size}, at {scale} %");
+    var by = Math.Max(1, scale / 100.0);
+    // The window fits on the screen, with some room around it.
+    var (width, height) = ((int)Math.Min(1280 * by, Desktop.Whole.Width - 80), (int)Math.Min(820 * by, Desktop.Whole.Height - 100));
+    try
+    {
+        foreach (var dark in (bool[])[false, true])
+        {
+            Desktop.Dark(dark);
+            var name = dark ? "best-dark" : "best-light";
+            using var app = new Session(exe, Home(name, videos));
+            app.Size(width, height, 40, 20);
+            app.Settle();
+            Desktop.Point(2, 2);
+            Rest(0.6);
+            app.Shot($"{name}-1-library");
+            app.Click("Watch video, Sunset on the lake*");
+            app.Get("Pause");
+            Rest(1.2);
+            app.Letter('n');
+            app.Get("Start of the clip", null, 30);
+            Rest(1);
+            app.Keys(Space);
+            app.Settle();
+            app.Shot($"{name}-3-trim");
+            app.Keys(Enter);
+            app.Gone("Clip 1 added", 12);
+            app.Keys(Space);
+            Desktop.Point(Desktop.Bounds(app.Window).X + width / 2, 20 + height / 2);
+            Rest(0.8);
+            app.Shot($"{name}-2-playing");
+            app.Keys(Esc);
+            foreach (var other in (string[])["City", "Beach", "Riding", "Dancing"])
+            {
+                app.RightClick($"Trim video, {other}*");
+                app.Click("Add whole video to highlights");
+                Rest(0.4);
+            }
+            app.Gone("Undo", 12);
+            app.Click("Show all 5 clips");
+            Rest(1);
+            app.Shot($"{name}-4-clips");
+            app.Keys(Esc);
+            app.Keys(Ctrl, 'E');
+            app.Get("Export highlights");
+            Rest(1);
+            app.Shot($"{name}-5-export");
+            app.Keys(Esc);
+            app.Close();
+        }
+    }
+    finally
+    {
+        Desktop.Scale(100);
+        Desktop.Enlarge();
+    }
+});
+
 Part("contrast", () =>
 {
     Desktop.Dark(true);

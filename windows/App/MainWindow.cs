@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
@@ -32,7 +33,7 @@ public sealed partial class MainWindow : Window
         View.LayoutUpdated += KeepButtonsClickable;
         // Movement along the title bar doesn't reach the view by itself.
         edge.PointerMoved += (_, e) => View.TitleBarMoved(e.Point);
-        View.ActualThemeChanged += (_, _) => ColourButtons();
+        View.ActualThemeChanged += (_, _) => DressButtons();
         AppWindow.Changed += (_, e) => Moved(e);
         AppWindow.Closing += async (_, e) =>
         {
@@ -175,33 +176,52 @@ public sealed partial class MainWindow : Window
         return true;
     }
 
-    private bool overVideo, faded;
+    private bool overVideo, faded, hidden;
+    private (bool, bool, bool)? colours;
 
     /// <summary>White buttons on a video, and none while it plays undisturbed.</summary>
     public void DressButtons(bool overVideo, bool faded)
     {
-        // Windows ignores see-through colours for these buttons. The documentation leaves out that there is a third height,
-        // for no buttons at all.
-        if (faded != this.faded) AppWindow.TitleBar.PreferredHeightOption = faded ? (TitleBarHeightOption)2 : TitleBarHeightOption.Tall;
-        this.faded = faded;
-        if (overVideo == this.overVideo) return;
-        this.overVideo = overVideo;
-        ColourButtons();
+        if ((overVideo, faded) == (this.overVideo, this.faded)) return;
+        (this.overVideo, this.faded) = (overVideo, faded);
+        DressButtons();
     }
 
-    private void ColourButtons()
+    /// <summary>Windows draws these buttons itself, and refuses any change while it is doing that.</summary>
+    private async void DressButtons()
+    {
+        for (var tries = 0; tries < 20; tries++)
+        {
+            try { DressNow(); return; }
+            catch (COMException) { await Task.Delay(40); }
+        }
+    }
+
+    private void DressNow()
     {
         var bar = AppWindow.TitleBar;
-        bar.PreferredTheme = overVideo ? TitleBarTheme.Dark : TitleBarTheme.UseDefaultAppMode;
-        if (Look.HighContrast) { bar.ButtonForegroundColor = bar.ButtonInactiveForegroundColor = null; return; }
+        if (hidden != faded)
+        {
+            // It ignores see-through colours. The documentation leaves out that there is a third height, for no buttons at all.
+            bar.PreferredHeightOption = faded ? (TitleBarHeightOption)2 : TitleBarHeightOption.Tall;
+            hidden = faded;
+        }
         var dark = overVideo || View.ActualTheme == ElementTheme.Dark;
-        byte tone = dark ? (byte)255 : (byte)0;
-        bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Windows.UI.Color.FromArgb(0, 0, 0, 0);
-        bar.ButtonForegroundColor = Windows.UI.Color.FromArgb(255, tone, tone, tone);
-        bar.ButtonInactiveForegroundColor = Windows.UI.Color.FromArgb(140, tone, tone, tone);
-        bar.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(24, tone, tone, tone);
-        bar.ButtonHoverForegroundColor = Windows.UI.Color.FromArgb(255, tone, tone, tone);
-        bar.ButtonPressedBackgroundColor = Windows.UI.Color.FromArgb(16, tone, tone, tone);
-        bar.ButtonPressedForegroundColor = Windows.UI.Color.FromArgb(200, tone, tone, tone);
+        var wanted = (overVideo, dark, Look.HighContrast);
+        if (colours == wanted) return;
+        bar.PreferredTheme = overVideo ? TitleBarTheme.Dark : TitleBarTheme.UseDefaultAppMode;
+        if (Look.HighContrast) bar.ButtonForegroundColor = bar.ButtonInactiveForegroundColor = null;
+        else
+        {
+            var tone = dark ? (byte)255 : (byte)0;
+            Windows.UI.Color See(byte much) => Windows.UI.Color.FromArgb(much, tone, tone, tone);
+            bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = See(0);
+            bar.ButtonForegroundColor = bar.ButtonHoverForegroundColor = See(255);
+            bar.ButtonInactiveForegroundColor = See(140);
+            bar.ButtonHoverBackgroundColor = See(24);
+            bar.ButtonPressedBackgroundColor = See(16);
+            bar.ButtonPressedForegroundColor = See(200);
+        }
+        colours = wanted;
     }
 }

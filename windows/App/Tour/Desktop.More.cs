@@ -84,6 +84,30 @@ internal static unsafe partial class Desktop
     public static (double X, double Y)[] Line(double x, double y, double toX, double toY, int steps = 20, int rest = 2) =>
         [.. Enumerable.Repeat((x, y), rest), .. Enumerable.Range(1, steps).Select(i => (x + (toX - x) * i / steps, y + (toY - y) * i / steps))];
 
+    // MARK: Scale
+
+    [DllImport("user32")] private static extern int GetDisplayConfigBufferSizes(uint flags, out uint paths, out uint modes);
+    [DllImport("user32")] private static extern int QueryDisplayConfig(uint flags, ref uint paths, byte[] path, ref uint modes, byte[] mode, nint topology);
+    [DllImport("user32")] private static extern int DisplayConfigGetDeviceInfo(int[] packet);
+    [DllImport("user32")] private static extern int DisplayConfigSetDeviceInfo(int[] packet);
+
+    /// <summary>Changes how big everything is drawn, as Settings > Display does. Microsoft doesn't describe how, so only the pictures depend on it. Returns the percentage it became.</summary>
+    public static int Scale(int percent)
+    {
+        int[] steps = [100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500];
+        GetDisplayConfigBufferSizes(2, out var paths, out var modes);
+        var path = new byte[paths * 72];
+        QueryDisplayConfig(2, ref paths, path, ref modes, new byte[modes * 64], 0);
+        if (path.Length == 0) return 0;
+        int low = BitConverter.ToInt32(path, 0), high = BitConverter.ToInt32(path, 4), id = BitConverter.ToInt32(path, 8);
+        int[] now = [-3, 32, low, high, id, 0, 0, 0];
+        if (DisplayConfigGetDeviceInfo(now) != 0) return 0;
+        int usual = -now[5], most = usual + now[7], wanted = Math.Min(Array.IndexOf(steps, percent), most);
+        if (DisplayConfigSetDeviceInfo([-4, 24, low, high, id, wanted - usual]) != 0) return 0;
+        Thread.Sleep(2500);
+        return steps[wanted];
+    }
+
     // MARK: Files and windows
 
     [DllImport("kernel32", CharSet = CharSet.Unicode)] private static extern bool CreateHardLinkW(string name, string file, nint nothing);

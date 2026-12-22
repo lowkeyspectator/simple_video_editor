@@ -40,7 +40,8 @@ internal sealed partial class Session : IDisposable
         Started = clock.Elapsed.TotalSeconds;
         if (Window == 0) throw new($"The app didn't open a window{(process.HasExited ? $", it ended with {process.ExitCode:X}" : "")}.");
         (Desktop.Owner, Desktop.Main) = ((uint)process.Id, Window);
-        Desktop.Activate(Window);
+        try { Desktop.Activate(Window); }
+        catch { Dispose(); throw; }     // or the next one would only wake this one up
         if (!Desktop.Front(0)) Check(false, "the app's window comes to the front");
     }
 

@@ -31,8 +31,8 @@ internal static unsafe partial class Desktop
 
     public static Rectangle Whole => new(0, 0, GetSystemMetrics(0), GetSystemMetrics(1));
 
-    /// <summary>The biggest picture this machine offers, up to an ordinary laptop's.</summary>
-    public static string Enlarge()
+    /// <summary>The biggest picture this machine offers, up to an ordinary laptop's or the given size.</summary>
+    public static string Enlarge(int most = 1920, int tallest = 1200)
     {
         SetProcessDpiAwarenessContext(-4);
         Mode best = default;
@@ -42,7 +42,7 @@ internal static unsafe partial class Desktop
             var mode = new Mode { Size = (ushort)sizeof(Mode) };
             if (!EnumDisplaySettingsW(null, i, &mode)) break;
             sizes.Add((mode.Width, mode.Height));
-            if (mode.Bits == 32 && mode.Width <= 1920 && mode.Height <= 1200 && (long)mode.Width * mode.Height > (long)best.Width * best.Height) best = mode;
+            if (mode.Bits == 32 && mode.Width <= most && mode.Height <= tallest && (long)mode.Width * mode.Height > (long)best.Width * best.Height) best = mode;
         }
         if (best.Width > 0) ChangeDisplaySettingsW(&best, 0);
         Thread.Sleep(1500);
@@ -78,8 +78,7 @@ internal static unsafe partial class Desktop
     [DllImport("user32")] private static extern nint GetAncestor(nint window, uint which);
     [DllImport("user32")] private static extern bool ShowWindow(nint window, int how);
     [DllImport("user32")] private static extern bool IsWindowVisible(nint window);
-    [DllImport("user32")] private static extern nint GetTopWindow(nint parent);
-    [DllImport("user32")] private static extern nint GetWindow(nint window, uint which);
+    [DllImport("user32", CharSet = CharSet.Unicode)] private static extern nint FindWindowExW(nint parent, nint after, string? kind, string? title);
 
     /// <summary>
     /// GitHub's machines are so new that Windows still asks its first questions, over every other window, and other
@@ -89,9 +88,11 @@ internal static unsafe partial class Desktop
     public static void Uncover()
     {
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") return;
-        for (nint window = GetTopWindow(0), next; window != 0; window = next)
+        // Asking for the next window of any kind also finds Windows' own full-screen ones, which every list of windows leaves out.
+        var all = new List<nint>();
+        for (var window = FindWindowExW(0, 0, null, null); window != 0 && all.Count < 5000; window = FindWindowExW(0, window, null, null)) all.Add(window);
+        foreach (var window in all)
         {
-            next = GetWindow(window, 2);
             if (!IsWindowVisible(window) || Ours(window) || Mine(window) || Cloaked(window) || Bounds(window) is not { Width: > 100, Height: > 60 } || Kind(window) is "Progman" or "WorkerW" or "Shell_TrayWnd") continue;
             Console.WriteLine($"        put out of sight: {Describe(window)}");
             ShowWindow(window, 0);
@@ -175,7 +176,9 @@ internal static unsafe partial class Desktop
     {
         if (window == 0) return "none";
         GetWindowThreadProcessId(window, out var id);
-        return $"“{Title(window)}” ({Kind(window)}) of {System.Diagnostics.Process.GetProcessById((int)id).ProcessName}, {Bounds(window)}";
+        var program = "a program that has ended";
+        try { program = System.Diagnostics.Process.GetProcessById((int)id).ProcessName; } catch (Exception e) when (e is ArgumentException or InvalidOperationException) { }
+        return $"“{Title(window)}” ({Kind(window)}) of {program}, {Bounds(window)}";
     }
 
     public static string Title(nint window)
