@@ -426,7 +426,6 @@ public class StoreTests
     {
         using var bench = new Bench();
         var (a, copyOfA) = Kept(bench, "a", "0123456789abcdef.mp4");
-        var (b, copyOfB) = Kept(bench, "b", $"{Guid.NewGuid():D}-100-900.mp4");
         new Store(bench.Home).Save([a]);
         string backup = Path.Combine(bench.Home, "highlights-backup.json"), mark = Path.Combine(bench.Home, "highlights-emptied");
         void Use(params Shot[] then) { var store = new Store(bench.Home); store.Tidy(store.Load().Shots); store.Save(then); }
@@ -434,6 +433,8 @@ public class StoreTests
         Use();
         Use();
         Assert.True(File.Exists(mark));
+        // Made only now, because a copy that no list mentions goes at the next start.
+        var (b, copyOfB) = Kept(bench, "b", $"{Guid.NewGuid():D}-100-900.mp4");
         new Store(bench.Home).Save([b]);
         var list = File.ReadAllBytes(bench.List);
         var store = new Store(bench.Home);
