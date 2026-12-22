@@ -1,5 +1,6 @@
 using Windows.Win32.Graphics.Direct3D11;
 using Windows.Win32.Graphics.Dxgi.Common;
+using Windows.Win32.Media.MediaFoundation;
 
 namespace SimpleVideoEditor.Media;
 
@@ -27,12 +28,25 @@ internal sealed unsafe class Canvas : IDisposable
         Views = [.. parts.Select((p, i) => gpu.Target(drawn[i], p.Item3))];
     }
 
-    /// <summary>Draws into a texture that Windows made for its encoder.</summary>
-    public Canvas(Gpu gpu, ID3D11Texture2D* texture, int width, int height)
+    private Canvas(Gpu gpu, ID3D11Texture2D* texture, uint slice, int width, int height)
     {
         (this.gpu, Width, Height) = (gpu, width, height);
         drawn = readable = [];
-        Views = [gpu.Target(texture, DXGI_FORMAT.DXGI_FORMAT_R8_UNORM), gpu.Target(texture, DXGI_FORMAT.DXGI_FORMAT_R8G8_UNORM)];
+        Views = [gpu.Target(texture, DXGI_FORMAT.DXGI_FORMAT_R8_UNORM, slice), gpu.Target(texture, DXGI_FORMAT.DXGI_FORMAT_R8G8_UNORM, slice)];
+    }
+
+    /// <summary>Draws straight into a picture for an encoder on the graphics chip.</summary>
+    public static Canvas On(Gpu gpu, Com<IMFSample> sample, int width, int height)
+    {
+        using var texture = Mf.Texture(sample, out var slice) ?? throw new InvalidOperationException("The picture isn't on the graphics chip.");
+        return new(gpu, texture, slice, width, height);
+    }
+
+    /// <summary>Copies what was drawn into a picture for an encoder that works in ordinary memory.</summary>
+    public void Read(Com<IMFSample> to)
+    {
+        using var pixels = new Pixels(to, Width);
+        Read(pixels.Data, pixels.Pitch);
     }
 
     /// <summary>Copies what was drawn into an array without gaps.</summary>
@@ -43,18 +57,24 @@ internal sealed unsafe class Canvas : IDisposable
 
     /// <summary>Copies what was drawn into ordinary memory, row after row. Colour comes after brightness.</summary>
     /// <param name="pitch">Bytes from the start of one row to the next.</param>
-    public void Read(byte* to, int pitch)
+    private void Read(byte* to, int pitch)
     {
-        var context = gpu.Context.Ptr;
-        for (var i = 0; i < drawn.Length; i++)
+        gpu.Enter();
+        try
         {
-            var copy = (ID3D11Resource*)readable[i].Ptr;
-            context->CopyResource(copy, (ID3D11Resource*)drawn[i].Ptr);
-            context->Map(copy, 0, D3D11_MAP.D3D11_MAP_READ, 0, out var map);
-            int rows = i == 0 ? Height : Height / 2, bytes = Whole ? Width * 4 : Width;
-            for (var y = 0; y < rows; y++, to += pitch) Buffer.MemoryCopy((byte*)map.pData + (long)y * map.RowPitch, to, bytes, bytes);
-            context->Unmap(copy, 0);
+            var context = gpu.Context.Ptr;
+            for (var i = 0; i < drawn.Length; i++) context->CopyResource((ID3D11Resource*)readable[i].Ptr, (ID3D11Resource*)drawn[i].Ptr);
+            for (var i = 0; i < drawn.Length; i++)
+            {
+                var copy = (ID3D11Resource*)readable[i].Ptr;
+                context->Map(copy, 0, D3D11_MAP.D3D11_MAP_READ, 0, out var map);
+                var rows = i == 0 ? Height : Height / 2;
+                Pixels.Copy((byte*)map.pData, (int)map.RowPitch, to, pitch, Whole ? Width * 4 : Width, rows);
+                to += (long)rows * pitch;
+                context->Unmap(copy, 0);
+            }
         }
+        finally { gpu.Leave(); }
     }
 
     public void Dispose()

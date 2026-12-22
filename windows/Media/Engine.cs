@@ -28,7 +28,8 @@ public sealed class Engine : IMedia, IDisposable
         Task.Run(opener.Clean);
     }
 
-    public bool MakesSmaller => false;
+    private readonly Lazy<bool> smaller = new(() => Mf.Has(Windows.Win32.PInvoke.MFT_CATEGORY_VIDEO_ENCODER, Windows.Win32.PInvoke.MFVideoFormat_HEVC, input: false));
+    public bool MakesSmaller => smaller.Value;
 
     public Task<MediaInfo> OpenAsync(string file, CancellationToken cancel = default) => Task.Run(() => Find(file), cancel).WaitAsync(cancel);
 
@@ -53,7 +54,12 @@ public sealed class Engine : IMedia, IDisposable
         return video.HasSound ? Listener.Moments(video, cancel) : [];
     }, cancel);
 
-    public Task ExportAsync(Reel reel, ExportSettings settings, string destination, IProgress<double>? progress = null, CancellationToken cancel = default) => throw new NotImplementedException();
+    public Task ExportAsync(Reel reel, ExportSettings settings, string destination, IProgress<double>? progress = null, CancellationToken cancel = default) => Task.Factory.StartNew(() =>
+    {
+        var files = reel.Pieces.Select(p => p.Source).DistinctBy(s => s.File).ToDictionary(s => s.File);
+        using var patches = new Scraps();
+        new Exporter(reel, settings, new Remaker(f => files[f], patches.Folder).Make, progress, cancel).Run(destination);
+    }, cancel, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
     /// <summary>Null when the picture can't be read.</summary>
     public async Task<Picture?> PictureAsync(PictureRequest request, CancellationToken cancel = default)
@@ -73,5 +79,21 @@ public sealed class Engine : IMedia, IDisposable
     {
         closing.Cancel();
         stills.Dispose();
+    }
+}
+
+/// <summary>A folder for files that are only needed for a moment.</summary>
+internal sealed class Scraps : IDisposable
+{
+    public string Folder { get; } = Path.Combine(Path.GetTempPath(), "simple_video_editor-" + Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
+    {
+        // Encoders can need a moment to let go of their files.
+        for (var left = 10; left > 0 && Directory.Exists(Folder); left--)
+        {
+            try { Directory.Delete(Folder, recursive: true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Thread.Sleep(100); }
+        }
     }
 }

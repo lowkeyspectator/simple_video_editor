@@ -46,9 +46,11 @@ internal sealed unsafe class Opener(string cache)
         info = Measure(info, movie);
         if (movie.Video!.Timeline.Length == 1 && movie.Sound is null or { Timeline.Length: 1 } && Math.Abs(info.Lead - info.SoundLead) < InStep) return info;
         // Windows garbles videos that are put together from several parts of a file. A plain copy plays right everywhere.
+        var copy = CopyOf(info);
         try
         {
-            var copy = Copy(info, cancel);
+            if (File.Exists(copy)) File.SetLastAccessTimeUtc(copy, DateTime.UtcNow);
+            else Copy(info, copy, cancel);
             return Measure(info with { Playable = copy }, Movie.Read(copy));
         }
         catch (Exception e) when (e is EditorException or IOException or UnauthorizedAccessException) { return info; }
@@ -85,21 +87,29 @@ internal sealed unsafe class Opener(string cache)
         return times;
     }
 
-    /// <summary>A copy with the same pictures and sounds at the same times, but one plain run of them.</summary>
-    private string Copy(MediaInfo info, CancellationToken cancel)
+    private string CopyOf(MediaInfo info)
+    {
+        var id = $"{info.File}|{info.Bytes}|{File.GetLastWriteTimeUtc(info.File).Ticks}";
+        return Path.Combine(cache, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(id)))[..24] + ".mp4");
+    }
+
+    /// <summary>Copies a video so that it has the same pictures and sounds at the same times, but in one plain run.</summary>
+    private void Copy(MediaInfo info, string copy, CancellationToken cancel)
     {
         Directory.CreateDirectory(cache);
-        var id = $"{info.File}|{info.Bytes}|{File.GetLastWriteTimeUtc(info.File).Ticks}";
-        var copy = Path.Combine(cache, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(id)))[..24] + ".mp4");
-        if (File.Exists(copy)) { File.SetLastAccessTimeUtc(copy, DateTime.UtcNow); return copy; }
-        var part = copy + ".part";
+        using var scraps = new Scraps();
+        Cut[] all = [new(info.File, 0, info.Duration)];
+        string rough = copy + ".rough", part = copy + ".part";
         try
         {
-            Splicer.Join([new Cut(info.File, 0, info.Duration)], part, null, cancel);
+            // The first one hides pictures at each cut, which makes players flicker. But it can be read, unlike the
+            // original, so it can provide the pictures for a better one.
+            Splicer.Join(all, rough, null, cancel);
+            var readable = Measure(info with { Playable = rough }, Movie.Read(rough));
+            Splicer.Join(all, part, null, cancel, new Remaker(_ => readable, scraps.Folder).Make);
             File.Move(part, copy, overwrite: true);
-            return copy;
         }
-        finally { File.Delete(part); }
+        finally { File.Delete(rough); File.Delete(part); }
     }
 
     /// <summary>Deletes copies that nobody has needed for a while.</summary>
@@ -112,7 +122,7 @@ internal sealed unsafe class Opener(string cache)
             foreach (var copy in new DirectoryInfo(cache).EnumerateFiles().OrderByDescending(f => f.LastAccessTimeUtc))
             {
                 kept += copy.Length;
-                if (kept < 20_000_000_000 && copy.LastAccessTimeUtc > DateTime.UtcNow.AddDays(-7) && copy.Extension != ".part") continue;
+                if (kept < 20_000_000_000 && copy.LastAccessTimeUtc > DateTime.UtcNow.AddDays(-7) && copy.Extension == ".mp4") continue;
                 try { copy.Delete(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             }
         }

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Windows.Win32;
 using Windows.Win32.Graphics.Direct3D;
 using Windows.Win32.Graphics.Direct3D11;
@@ -50,7 +51,12 @@ internal sealed unsafe class Gpu : IDisposable
     public bool Supports(DXGI_FORMAT format)
     {
         const uint needed = (uint)(D3D11_FORMAT_SUPPORT.D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT.D3D11_FORMAT_SUPPORT_SHADER_SAMPLE | D3D11_FORMAT_SUPPORT.D3D11_FORMAT_SUPPORT_RENDER_TARGET);
-        return Device.Ptr->CheckFormatSupport(format, out var support).Succeeded && (support & needed) == needed;
+        try
+        {
+            Device.Ptr->CheckFormatSupport(format, out var support);
+            return (support & needed) == needed;
+        }
+        catch (COMException) { return false; }      // it has never heard of the format
     }
 
     /// <summary>Its driver was updated or gave up, so nothing made with it works any more.</summary>
@@ -99,10 +105,12 @@ internal sealed unsafe class Gpu : IDisposable
         return new(view);
     }
 
-    /// <summary>For drawing into a texture.</summary>
-    public Com<ID3D11RenderTargetView> Target(ID3D11Texture2D* texture, DXGI_FORMAT format)
+    /// <summary>For drawing into a texture, or into one of several that Windows made as one.</summary>
+    public Com<ID3D11RenderTargetView> Target(ID3D11Texture2D* texture, DXGI_FORMAT format, uint slice = 0)
     {
-        var d = new D3D11_RENDER_TARGET_VIEW_DESC { Format = format, ViewDimension = D3D11_RTV_DIMENSION.D3D11_RTV_DIMENSION_TEXTURE2D };
+        var d = new D3D11_RENDER_TARGET_VIEW_DESC { Format = format, ViewDimension = D3D11_RTV_DIMENSION.D3D11_RTV_DIMENSION_TEXTURE2DARRAY };
+        d.Texture2DArray.FirstArraySlice = slice;
+        d.Texture2DArray.ArraySize = 1;
         ID3D11RenderTargetView* view;
         Device.Ptr->CreateRenderTargetView((ID3D11Resource*)texture, d, &view);
         return new(view);

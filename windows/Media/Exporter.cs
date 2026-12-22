@@ -1,0 +1,215 @@
+using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
+using SimpleVideoEditor.Mp4;
+using SimpleVideoEditor.Sound;
+using Windows.Win32;
+
+namespace SimpleVideoEditor.Media;
+
+/// <summary>Writes a finished video.</summary>
+internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake, IProgress<double>? progress, CancellationToken cancel)
+{
+    /// <summary>Writes it next to the destination first, and replaces what is there only once it is complete and checked.</summary>
+    public void Run(string destination)
+    {
+        var folder = Path.GetDirectoryName(Path.GetFullPath(destination))!;
+        var draft = Path.Combine(folder, $".simple_video_editor-{Guid.NewGuid():N}.mp4");
+        using var awake = new Awake("Exporting a video");
+        try
+        {
+            Free(destination);
+            if (settings.IsOriginal)
+            {
+                Splicer.Join([.. reel.Pieces.Select(p => new Cut(p.Source.File, p.Start, p.End))], draft, new Hiding(draft, progress), cancel, remake);
+                Check(draft, null);
+            }
+            else Convert(draft);
+            File.SetAttributes(draft, FileAttributes.Archive);
+            Keep(draft, destination);
+        }
+        catch (Exception e) when (e is not (OperationCanceledException or EditorException)) { throw Explain(e, folder); }
+        finally { Delete(draft); }
+    }
+
+    // MARK: Files
+
+    /// <summary>Finds out before the work, not after it, that the file to replace is in use.</summary>
+    private static void Free(string destination)
+    {
+        if (!File.Exists(destination)) return;
+        using var open = File.Open(destination, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+    }
+
+    private static void Keep(string draft, string destination)
+    {
+        // Virus scanners like to look at new files, which takes them a moment.
+        for (var left = 20; ; left--)
+        {
+            try { File.Move(draft, destination, overwrite: true); return; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException && left > 0) { Thread.Sleep(100); }
+        }
+    }
+
+    private static void Delete(string file)
+    {
+        for (var left = 20; left > 0 && File.Exists(file); left--)
+        {
+            try { File.Delete(file); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Thread.Sleep(100); }
+        }
+    }
+
+    /// <summary>Hides the unfinished file as soon as there is one.</summary>
+    private sealed class Hiding(string file, IProgress<double>? progress) : IProgress<double>
+    {
+        private bool hidden;
+        public void Report(double value)
+        {
+            if (!hidden && File.Exists(file)) { File.SetAttributes(file, FileAttributes.Hidden); hidden = true; }
+            progress?.Report(value);
+        }
+    }
+
+    private static EditorException Explain(Exception problem, string folder) => (uint)problem.HResult switch
+    {
+        0x80070070 or 0x80070027 => new("There isn't enough free space on the disk.", problem),
+        0x80070020 or 0x80070021 => new("The file you want to replace is open in another app. Close it there, or choose another name.", problem),
+        0x80070005 => new($"Files can't be saved in “{Path.GetFileName(folder)}”. Choose another folder.", problem),
+        _ => new(problem is COMException ? $"Windows couldn't make the video (0x{problem.HResult:X8})." : problem.Message, problem),
+    };
+
+    // MARK: Converting
+
+    private void Convert(string draft)
+    {
+        // The graphics chip does it all if it can. If its driver lets us down, the processor starts over.
+        var gpu = new Gpu();
+        var chip = gpu.Manager is not null && Mf.Names(PInvoke.MFT_CATEGORY_VIDEO_ENCODER, Kind, input: false, hardware: true).Count > 0;
+        try
+        {
+            Convert(draft, gpu, chip);
+            Check(draft, gpu);
+        }
+        catch (Exception e) when (gpu.Manager is not null && e is COMException or Broken)
+        {
+            gpu.Dispose();
+            gpu = new(software: true);
+            Delete(draft);
+            Convert(draft, gpu, chip: false);
+            Check(draft, gpu);
+        }
+        finally { gpu.Dispose(); }
+    }
+
+    private Guid Kind => settings.Smaller ? PInvoke.MFVideoFormat_HEVC : PInvoke.MFVideoFormat_H264;
+
+    private void Convert(string draft, Gpu gpu, bool chip)
+    {
+        var size = reel.Size(settings);
+        var timing = reel.Timing(settings);
+        var bits = settings.PictureBits(size.Width, size.Height, reel.RateFor(settings), reel.Flow);
+        using var encoder = new Encoder(draft, new(Kind, size.Width, size.Height, timing, Colours.Usual, false, bits, Sound: reel.HasSound), chip ? gpu.Manager : null);
+        File.SetAttributes(draft, FileAttributes.Hidden);
+        using var painter = new Painter(gpu);
+        using var canvas = chip ? null : new Canvas(gpu, size.Width, size.Height, whole: false);
+        using var readers = new Readers(gpu);
+        using var sound = reel.HasSound ? new Ahead(reel, cancel) : null;
+        Decoded? drawn = null;
+        foreach (var (piece, time) in reel.Pictures(timing))
+        {
+            cancel.ThrowIfCancellationRequested();
+            var reader = readers.For(piece.Source);
+            var picture = reader.At(time, 0, cancel) ?? throw EditorException.NoVideo(piece.Shot.Title);
+            var place = Reel.Place(piece.Source, size, settings.Fill);
+            using (var blank = encoder.Blank(cancel))
+            {
+                if (canvas is null)
+                {
+                    using var texture = Canvas.On(gpu, blank, size.Width, size.Height);
+                    painter.Paint(picture, reader.Turn, place, texture);
+                }
+                else
+                {
+                    if (picture != drawn) painter.Paint(picture, reader.Turn, place, canvas);
+                    canvas.Read(blank);
+                }
+                encoder.Add(blank);
+            }
+            drawn = picture;
+            // The sound stays a little ahead, because the file holds both side by side.
+            while (sound is not null && encoder.SoundTime < encoder.Time + 0.5 && sound.Next() is { } block) encoder.Add(block.Span);
+            progress?.Report(Math.Min(1, encoder.Time / reel.Duration) * 0.98);
+        }
+        while (sound?.Next() is { } rest) encoder.Add(rest.Span);
+        encoder.Finish();
+    }
+
+    /// <summary>Mixes the sound on a thread of its own, a few seconds ahead.</summary>
+    private sealed class Ahead : IDisposable
+    {
+        private readonly BlockingCollection<ReadOnlyMemory<float>> ready = new(30);
+        private readonly CancellationTokenSource stop;
+        private readonly Task work;
+
+        public Ahead(Reel reel, CancellationToken cancel)
+        {
+            stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            work = Task.Factory.StartNew(() =>
+            {
+                try
+                {
+                    var files = reel.Pieces.Select(p => p.Source).DistinctBy(s => s.File).ToDictionary(s => s.File);
+                    foreach (var block in Mixdown.Render(reel, file => new SoundReader(files[file].Playable, files[file].SoundLead), stop.Token)) ready.Add(block, stop.Token);
+                }
+                finally { ready.CompleteAdding(); }
+            }, stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+
+        /// <summary>Null at the end.</summary>
+        public ReadOnlyMemory<float>? Next()
+        {
+            if (ready.TryTake(out var block, Timeout.Infinite)) return block;
+            work.GetAwaiter().GetResult();      // passes on whatever went wrong
+            return null;
+        }
+
+        public void Dispose()
+        {
+            stop.Cancel();
+            try { work.Wait(); } catch (AggregateException) { }
+            ready.Dispose();
+            stop.Dispose();
+        }
+    }
+
+    // MARK: Checking
+
+    /// <summary>The finished file isn't what it should be.</summary>
+    private sealed class Broken(string what) : EditorException($"The finished video has {what}, so it was thrown away.");
+
+    private void Check(string draft, Gpu? gpu)
+    {
+        var made = Movie.TryRead(draft) ?? throw new Broken("no index");
+        if (made.Video is null || Math.Abs(made.Duration - reel.Duration) > 0.2) throw new Broken("the wrong length");
+        if (reel.HasSound && made.Sound is null) throw new Broken("no sound");
+        _ = gpu;
+    }
+}
+
+/// <summary>Keeps the videos that were read last open, because the next clip often comes from one of them.</summary>
+internal sealed class Readers(Gpu gpu) : IDisposable
+{
+    private readonly List<(MediaInfo Video, PictureReader Reader)> open = [];
+
+    public PictureReader For(MediaInfo video)
+    {
+        var i = open.FindIndex(o => ReferenceEquals(o.Video, video));
+        var found = i >= 0 ? open[i] : (video, new PictureReader(video, gpu));
+        if (i >= 0) open.RemoveAt(i);
+        open.Add(found);
+        if (open.Count > 3) { open[0].Reader.Dispose(); open.RemoveAt(0); }
+        return found.Item2;
+    }
+
+    public void Dispose() { foreach (var (_, reader) in open) reader.Dispose(); }
+}

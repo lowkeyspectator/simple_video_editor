@@ -8,7 +8,15 @@ namespace SimpleVideoEditor.Media;
 /// <param name="Width">Of what is stored, padding included. So is Height.</param>
 /// <param name="Shown">The part of it that is meant to be seen.</param>
 /// <param name="Deep">Ten bits for each number instead of eight.</param>
-internal sealed record Format(int Width, int Height, Rectangle Shown, bool Deep, Colours Colours);
+internal sealed record Format(int Width, int Height, Rectangle Shown, bool Deep, Colours Colours)
+{
+    /// <summary>Bytes in a row.</summary>
+    public int Row => Width * (Deep ? 2 : 1);
+
+    /// <summary>Where the visible part of the brightness (0) or the colour (1) begins, in bytes from the start.</summary>
+    public long Offset(int part, int pitch) => part == 0 ? (long)Shown.Y * pitch + Shown.X * (Deep ? 2 : 1)
+        : (long)(Height + Shown.Y / 2) * pitch + Shown.X / 2 * (Deep ? 4 : 2);
+}
 
 /// <summary>A decoded picture. Windows only has room for a few, so let go of each one soon.</summary>
 /// <param name="Time">When it appears, in the video's own time.</param>
@@ -71,9 +79,7 @@ internal sealed unsafe class PictureReader : IDisposable
         if (((IMFAttributes*)type.Ptr)->GetBlob(PInvoke.MF_MT_MINIMUM_DISPLAY_APERTURE, new Span<byte>(&area, sizeof(MFVideoArea))).Succeeded)
             shown.Intersect(new(area.OffsetX.value, area.OffsetY.value, area.Area.cx, area.Area.cy));
         var colours = new Colours((MFVideoTransferMatrix)Tag(PInvoke.MF_MT_YUV_MATRIX), (MFVideoTransferFunction)Tag(PInvoke.MF_MT_TRANSFER_FUNCTION),
-            (MFVideoPrimaries)Tag(PInvoke.MF_MT_VIDEO_PRIMARIES), Tag(PInvoke.MF_MT_VIDEO_NOMINAL_RANGE) == (uint)MFNominalRange.MFNominalRange_0_255);
-        // Without a note about it, small pictures use the colours of old televisions.
-        if (colours.Matrix == 0) colours = colours with { Matrix = Math.Min(shown.Width, shown.Height) < 720 ? MFVideoTransferMatrix.MFVideoTransferMatrix_BT601 : MFVideoTransferMatrix.MFVideoTransferMatrix_BT709 };
+            (MFVideoPrimaries)Tag(PInvoke.MF_MT_VIDEO_PRIMARIES), (MFNominalRange)Tag(PInvoke.MF_MT_VIDEO_NOMINAL_RANGE));
         return new(width, height, shown, Mf.Kind(type) == PInvoke.MFVideoFormat_P010, colours);
 
         uint Tag(Guid key) => Mf.Number(type, key) is { } said and not 0 ? said : stored is null ? 0 : Mf.Number(stored, key) ?? 0;

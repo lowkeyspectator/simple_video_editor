@@ -1,12 +1,21 @@
+using System.Drawing;
 using System.Numerics;
 using Windows.Win32.Media.MediaFoundation;
 
 namespace SimpleVideoEditor.Media;
 
-/// <summary>What the numbers stored in a picture stand for.</summary>
-/// <param name="Full">All 256 steps are used. Usually black is 16 and white is 235.</param>
-internal readonly record struct Colours(MFVideoTransferMatrix Matrix, MFVideoTransferFunction Curve, MFVideoPrimaries Primaries, bool Full)
+/// <summary>What the numbers stored in a picture stand for, as far as the video says. Zero is for what it doesn't.</summary>
+internal readonly record struct Colours(MFVideoTransferMatrix Matrix, MFVideoTransferFunction Curve, MFVideoPrimaries Primaries, MFNominalRange Range)
 {
+    /// <summary>What nearly all videos use.</summary>
+    public static readonly Colours Usual = new(MFVideoTransferMatrix.MFVideoTransferMatrix_BT709, MFVideoTransferFunction.MFVideoTransFunc_709, MFVideoPrimaries.MFVideoPrimaries_BT709, MFNominalRange.MFNominalRange_16_235);
+
+    /// <summary>Without a note about it, small pictures use the colours of old televisions.</summary>
+    public Colours For(Size size) => Matrix != 0 ? this : this with
+    {
+        Matrix = Math.Min(size.Width, size.Height) < 720 ? MFVideoTransferMatrix.MFVideoTransferMatrix_BT601 : MFVideoTransferMatrix.MFVideoTransferMatrix_BT709,
+    };
+
     /// <summary>How the shader has to read brightness: 0 when the numbers can be used as they are.</summary>
     public int Light => Curve switch
     {
@@ -30,8 +39,9 @@ internal readonly record struct Colours(MFVideoTransferMatrix Matrix, MFVideoTra
     {
         var (red, blue) = Weights;
         var green = 1 - red - blue;
+        var full = Range == MFNominalRange.MFNominalRange_0_255;
         double most = deep ? 1023 : 255, step = deep ? 4 : 1, read = deep ? 65535 / (64 * 1023.0) : 1;
-        double black = Full ? 0 : 16 * step / most, y = Full ? 1 : most / (219 * step), middle = 128 * step / most, c = Full ? 1 : most / (224 * step);
+        double black = full ? 0 : 16 * step / most, y = full ? 1 : most / (219 * step), middle = 128 * step / most, c = full ? 1 : most / (224 * step);
         return
         [
             Row(0, 2 * (1 - red)),

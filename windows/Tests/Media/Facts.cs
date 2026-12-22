@@ -136,7 +136,7 @@ internal static class Facts
         }
     }
 
-    private static string Ranges(List<int> numbers)
+    public static string Ranges(List<int> numbers)
     {
         var words = new List<string>();
         for (int i = 0, from = 0; i < numbers.Count; i++)

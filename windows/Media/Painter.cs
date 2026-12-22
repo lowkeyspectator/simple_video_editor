@@ -154,7 +154,7 @@ internal sealed unsafe class Painter : IDisposable
         var extent = new Vector2(shown.Width, shown.Height);
         across = across * extent / width;
         down = down * extent / height;
-        var colours = format.Colours;
+        var colours = format.Colours.For(shown.Size);
         var light = colours.Light;
         var mix = colours.ToScreen(format.Deep);
         if (light == 0 && !whole) mix = Colours.Then(mix, Colours.ToVideo);
@@ -180,24 +180,16 @@ internal sealed unsafe class Painter : IDisposable
     private void Load(Decoded picture)
     {
         loaded = null;
-        IMFMediaBuffer* first;
-        picture.Sample.Ptr->GetBufferByIndex(0, &first);
-        using var buffer = new Com<IMFMediaBuffer>(first);
-        using var shared = buffer.As<IMFDXGIBuffer>();
-        if (shared is not null) Copy(shared);
-        else Copy(buffer, picture.Format);
+        using var texture = Mf.Texture(picture.Sample, out var slice);
+        if (texture is null) Copy(picture);
+        else Copy(texture, slice);
         weave = ((IMFAttributes*)picture.Sample.Ptr)->GetUINT32(PInvoke.MFSampleExtension_Interlaced, out var halves).Succeeded && halves != 0;
         loaded = picture;
     }
 
     /// <summary>From the decoder's own texture, which shaders may not read.</summary>
-    private void Copy(IMFDXGIBuffer* buffer)
+    private void Copy(Com<ID3D11Texture2D> texture, uint slice)
     {
-        var id = ID3D11Texture2D.IID_Guid;
-        void* found;
-        buffer->GetResource(&id, &found);
-        using var texture = new Com<ID3D11Texture2D>((ID3D11Texture2D*)found);
-        buffer->GetSubresourceIndex(out var slice);
         texture.Ptr->GetDesc(out var d);
         var deep = d.Format != DXGI_FORMAT.DXGI_FORMAT_NV12;
         if (Resize((int)d.Width, (int)d.Height, d.Format))
@@ -210,9 +202,10 @@ internal sealed unsafe class Painter : IDisposable
     }
 
     /// <summary>From ordinary memory. Not every graphics chip has textures for whole video pictures, so brightness and colour get one each.</summary>
-    private void Copy(Com<IMFMediaBuffer> buffer, Format format)
+    private void Copy(Decoded picture)
     {
-        int width = format.Shown.Width + 1 & ~1, height = format.Shown.Height + 1 & ~1, bytes = format.Deep ? 2 : 1;
+        var format = picture.Format;
+        int width = format.Shown.Width + 1 & ~1, height = format.Shown.Height + 1 & ~1;
         DXGI_FORMAT one = format.Deep ? DXGI_FORMAT.DXGI_FORMAT_R16_UNORM : DXGI_FORMAT.DXGI_FORMAT_R8_UNORM, two = format.Deep ? DXGI_FORMAT.DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT.DXGI_FORMAT_R8G8_UNORM;
         if (Resize(width, height, one))
         {
@@ -221,24 +214,9 @@ internal sealed unsafe class Painter : IDisposable
             sources.Add(gpu.Source(textures[0], one));
             sources.Add(gpu.Source(textures[1], two));
         }
-        using var flat = buffer.As<IMF2DBuffer>();
-        byte* data;
-        var pitch = format.Width * bytes;
-        if (flat is null) buffer.Ptr->Lock(out data, out _, out _);
-        else flat.Ptr->Lock2D(out data, out pitch);
-        try
-        {
-            var context = gpu.Context.Ptr;
-            var corner = data + (long)format.Shown.Y * pitch + format.Shown.X * bytes;
-            context->UpdateSubresource((ID3D11Resource*)textures[0].Ptr, 0, (D3D11_BOX*)null, corner, (uint)pitch, 0);
-            corner = data + (long)format.Height * pitch + format.Shown.Y / 2 * (long)pitch + format.Shown.X / 2 * 2 * bytes;
-            context->UpdateSubresource((ID3D11Resource*)textures[1].Ptr, 0, (D3D11_BOX*)null, corner, (uint)pitch, 0);
-        }
-        finally
-        {
-            if (flat is null) buffer.Ptr->Unlock();
-            else flat.Ptr->Unlock2D();
-        }
+        using var pixels = new Pixels(picture.Sample, format.Row);
+        for (var part = 0; part < 2; part++)
+            gpu.Context.Ptr->UpdateSubresource((ID3D11Resource*)textures[part].Ptr, 0, (D3D11_BOX*)null, pixels.Data + format.Offset(part, pixels.Pitch), (uint)pixels.Pitch, 0);
     }
 
     /// <summary>False when the textures from the last picture fit this one, too.</summary>

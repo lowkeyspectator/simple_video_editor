@@ -1,5 +1,6 @@
 using Windows.Win32;
 using Windows.Win32.Foundation;
+using Windows.Win32.Graphics.Direct3D11;
 using Windows.Win32.Media.MediaFoundation;
 using Windows.Win32.System.Com.StructuredStorage;
 using Windows.Win32.System.Variant;
@@ -118,6 +119,22 @@ internal static unsafe class Mf
             if (sample is not null) return new(sample);
             if (what.HasFlag(MF_SOURCE_READER_FLAG.MF_SOURCE_READERF_ENDOFSTREAM)) return null;
         }
+    }
+
+    /// <summary>The texture that holds a picture, when it is on the graphics chip. Several can share one, each in its own slice.</summary>
+    public static Com<ID3D11Texture2D>? Texture(IMFSample* sample, out uint slice)
+    {
+        slice = 0;
+        IMFMediaBuffer* first;
+        sample->GetBufferByIndex(0, &first);
+        using var buffer = new Com<IMFMediaBuffer>(first);
+        using var shared = buffer.As<IMFDXGIBuffer>();
+        if (shared is null) return null;
+        var id = ID3D11Texture2D.IID_Guid;
+        void* texture;
+        shared.Ptr->GetResource(&id, &texture);
+        shared.Ptr->GetSubresourceIndex(out slice);
+        return new((ID3D11Texture2D*)texture);
     }
 
     // MARK: What this PC can do

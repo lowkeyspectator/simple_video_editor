@@ -6,4 +6,6 @@ Films.Folder = Path.GetFullPath(args[0]);
 Check.Only = args.ElementAtOrDefault(1);
 
 await Facts.All();
+await PlayerFacts.All();
+await WriterFacts.All();
 return Check.Finish();

@@ -1,0 +1,195 @@
+using System.Diagnostics;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.Graphics.Direct3D11;
+using Windows.Win32.Media.MediaFoundation;
+
+namespace SimpleVideoEditor.Media;
+
+/// <summary>What kind of video to make.</summary>
+/// <param name="Kind">H.264 or HEVC.</param>
+/// <param name="Timing">Pictures, and the seconds they fill.</param>
+/// <param name="Deep">Ten bits for each number instead of eight.</param>
+/// <param name="Bits">For a second of pictures, on average.</param>
+/// <param name="Quality">From 1 to 100. Then it takes as many bits as it needs.</param>
+internal sealed record Recipe(Guid Kind, int Width, int Height, (int Count, int Seconds) Timing, Colours Colours, bool Deep, int Bits, int? Quality = null, bool Sound = false);
+
+/// <summary>Compresses pictures and sound into an MP4 file.</summary>
+internal sealed unsafe class Encoder : IDisposable
+{
+    // Windows' headers define these settings of its encoders, but its metadata leaves them out.
+    private static readonly Guid
+        RateMode = new("1c0608e9-370c-4710-8a58-cb6181c42423"),
+        Quality = new("fcbf57a3-7ea5-4b0c-9644-69b40c39c391"),
+        Care = new("98332df8-03cd-476b-89fa-3f9e442dec9f"),
+        Bits = new("f7222374-2144-4815-b550-a37f8e12ee52"),
+        MostBits = new("9651eae4-39b9-4ebf-85ef-d7f444ec7465"),
+        KeyEvery = new("95f31b26-95a4-41aa-9303-246a7fc6eef1"),
+        InBetween = new("8d390aac-dc5c-4200-b57f-814d04babab2");
+
+    /// <summary>Encoders hold on to some pictures. With this many, none has to wait for another.</summary>
+    private const int Most = 20;
+
+    private readonly Recipe recipe;
+    private readonly Com<IMFSinkWriter> sink;
+    private readonly Com<IMFVideoSampleAllocatorEx> pool;
+    private readonly uint video, sound;
+    private long pictures, heard;       // written so far
+
+    /// <summary>Seconds of picture and of sound written so far.</summary>
+    public double Time => pictures * (double)recipe.Timing.Seconds / recipe.Timing.Count;
+    public double SoundTime => heard / (double)Rate;
+    private const int Rate = 48000;
+
+    /// <param name="chip">Encode on the graphics chip. The pictures are textures then.</param>
+    public Encoder(string file, Recipe recipe, Com<IMFDXGIDeviceManager>? chip)
+    {
+        this.recipe = recipe;
+        using var options = Mf.Attributes();
+        options.Ptr->SetGUID(PInvoke.MF_TRANSCODE_CONTAINERTYPE, PInvoke.MFTranscodeContainerType_MPEG4);
+        // The number of pictures is limited, and that alone keeps us from running ahead.
+        options.Ptr->SetUINT32(PInvoke.MF_SINK_WRITER_DISABLE_THROTTLING, 1);
+        if (chip is not null)
+        {
+            options.Ptr->SetUnknown(PInvoke.MF_SINK_WRITER_D3D_MANAGER, chip.Unknown);
+            options.Ptr->SetUINT32(PInvoke.MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1);
+        }
+        IMFSinkWriter* writer;
+        PInvoke.MFCreateSinkWriterFromURL(file, null, options, &writer).ThrowOnFailure();
+        sink = new(writer);
+        try
+        {
+            using var made = Pictures(recipe.Kind);
+            made.Ptr->SetUINT32(PInvoke.MF_MT_AVG_BITRATE, (uint)recipe.Bits);
+            made.Ptr->SetUINT32(PInvoke.MF_MT_MPEG2_PROFILE, recipe.Kind == PInvoke.MFVideoFormat_H264 ? (uint)eAVEncH264VProfile.eAVEncH264VProfile_High
+                : (uint)(recipe.Deep ? eAVEncH265VProfile.eAVEncH265VProfile_Main_420_10 : eAVEncH265VProfile.eAVEncH265VProfile_Main_420_8));
+            writer->AddStream(made, out video);
+            using var given = Pictures(recipe.Deep ? PInvoke.MFVideoFormat_P010 : PInvoke.MFVideoFormat_NV12);
+            using var how = How();
+            writer->SetInputMediaType(video, given, how);
+            if (recipe.Sound) sound = AddSound();
+            writer->BeginWriting();
+            pool = Pool(given, chip);
+        }
+        catch { sink.Dispose(); throw; }
+    }
+
+    private Com<IMFMediaType> Pictures(Guid kind)
+    {
+        var type = Mf.Type(PInvoke.MFMediaType_Video, kind);
+        type.Ptr->SetUINT64(PInvoke.MF_MT_FRAME_SIZE, Mf.Pair(recipe.Width, recipe.Height));
+        type.Ptr->SetUINT64(PInvoke.MF_MT_FRAME_RATE, Mf.Pair(recipe.Timing.Count, recipe.Timing.Seconds));
+        type.Ptr->SetUINT64(PInvoke.MF_MT_PIXEL_ASPECT_RATIO, Mf.Pair(1, 1));
+        type.Ptr->SetUINT32(PInvoke.MF_MT_INTERLACE_MODE, (uint)MFVideoInterlaceMode.MFVideoInterlace_Progressive);
+        var colours = recipe.Colours;
+        foreach (var (key, value) in new[] { (PInvoke.MF_MT_YUV_MATRIX, (uint)colours.Matrix), (PInvoke.MF_MT_TRANSFER_FUNCTION, (uint)colours.Curve), (PInvoke.MF_MT_VIDEO_PRIMARIES, (uint)colours.Primaries), (PInvoke.MF_MT_VIDEO_NOMINAL_RANGE, (uint)colours.Range) })
+            if (value != 0) type.Ptr->SetUINT32(key, value);
+        return type;
+    }
+
+    private Com<IMFAttributes> How()
+    {
+        var how = Mf.Attributes();
+        how.Ptr->SetUINT32(RateMode, (uint)(recipe.Quality is null ? eAVEncCommonRateControlMode.eAVEncCommonRateControlMode_PeakConstrainedVBR : eAVEncCommonRateControlMode.eAVEncCommonRateControlMode_Quality));
+        if (recipe.Quality is { } quality) how.Ptr->SetUINT32(Quality, (uint)quality);
+        how.Ptr->SetUINT32(Bits, (uint)recipe.Bits);
+        // Busy moments may take twice as much.
+        how.Ptr->SetUINT32(MostBits, (uint)Math.Min(recipe.Bits * 2L, 240_000_000));
+        // Players can jump to any second without decoding much.
+        how.Ptr->SetUINT32(KeyEvery, (uint)Math.Round(2.0 * recipe.Timing.Count / recipe.Timing.Seconds));
+        return how;
+    }
+
+    private uint AddSound()
+    {
+        using var made = Mf.Type(PInvoke.MFMediaType_Audio, PInvoke.MFAudioFormat_AAC);
+        using var given = Mf.Type(PInvoke.MFMediaType_Audio, PInvoke.MFAudioFormat_PCM);
+        foreach (var type in new[] { made, given })
+        {
+            type.Ptr->SetUINT32(PInvoke.MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+            type.Ptr->SetUINT32(PInvoke.MF_MT_AUDIO_SAMPLES_PER_SECOND, Rate);
+            type.Ptr->SetUINT32(PInvoke.MF_MT_AUDIO_NUM_CHANNELS, 2);
+        }
+        made.Ptr->SetUINT32(PInvoke.MF_MT_AUDIO_AVG_BYTES_PER_SECOND, ExportSettings.SoundBits / 8);
+        given.Ptr->SetUINT32(PInvoke.MF_MT_AUDIO_BLOCK_ALIGNMENT, 4);
+        given.Ptr->SetUINT32(PInvoke.MF_MT_AUDIO_AVG_BYTES_PER_SECOND, Rate * 4);
+        sink.Ptr->AddStream(made, out var stream);
+        sink.Ptr->SetInputMediaType(stream, given, null);
+        return stream;
+    }
+
+    private static Com<IMFVideoSampleAllocatorEx> Pool(IMFMediaType* type, Com<IMFDXGIDeviceManager>? chip)
+    {
+        var id = IMFVideoSampleAllocatorEx.IID_Guid;
+        void* made;
+        PInvoke.MFCreateVideoSampleAllocatorEx(&id, &made).ThrowOnFailure();
+        var pool = new Com<IMFVideoSampleAllocatorEx>((IMFVideoSampleAllocatorEx*)made);
+        using var options = Mf.Attributes();
+        if (chip is not null)
+        {
+            pool.Ptr->SetDirectXManager(chip.Unknown);
+            options.Ptr->SetUINT32(PInvoke.MF_SA_D3D11_BINDFLAGS, (uint)(D3D11_BIND_FLAG.D3D11_BIND_RENDER_TARGET | D3D11_BIND_FLAG.D3D11_BIND_SHADER_RESOURCE));
+            options.Ptr->SetUINT32(PInvoke.MF_SA_D3D11_USAGE, (uint)D3D11_USAGE.D3D11_USAGE_DEFAULT);
+        }
+        pool.Ptr->InitializeSampleAllocatorEx(2, Most, options, type);
+        return pool;
+    }
+
+    /// <summary>An empty picture to draw into. Waits until the encoder is done with one.</summary>
+    public Com<IMFSample> Blank(CancellationToken cancel)
+    {
+        for (var start = Stopwatch.GetTimestamp(); ; Thread.Sleep(1))
+        {
+            cancel.ThrowIfCancellationRequested();
+            IMFSample* sample;
+            var result = pool.Ptr->AllocateSample(&sample);
+            if (result.Succeeded) return new(sample);
+            if (result != HRESULT.MF_E_SAMPLEALLOCATOR_EMPTY) result.ThrowOnFailure();
+            // Some drivers simply stop. It is better to notice and start over without them.
+            if (Stopwatch.GetElapsedTime(start) > TimeSpan.FromSeconds(20)) result.ThrowOnFailure();
+        }
+    }
+
+    /// <summary>Hands in the next picture.</summary>
+    public void Add(Com<IMFSample> picture)
+    {
+        var (count, seconds) = recipe.Timing;
+        long from = Ticks(pictures), to = Ticks(++pictures);
+        picture.Ptr->SetSampleTime(from);
+        picture.Ptr->SetSampleDuration(to - from);
+        sink.Ptr->WriteSample(video, picture);
+
+        long Ticks(long n) => (n * 10_000_000 * seconds + count / 2) / count;
+    }
+
+    /// <summary>Hands in the next bit of 48 kHz stereo sound.</summary>
+    public void Add(ReadOnlySpan<float> samples)
+    {
+        var bytes = (uint)samples.Length * 2;
+        IMFMediaBuffer* memory;
+        PInvoke.MFCreateMemoryBuffer(bytes, &memory).ThrowOnFailure();
+        using var buffer = new Com<IMFMediaBuffer>(memory);
+        memory->Lock(out var data, out _, out _);
+        var to = new Span<short>(data, samples.Length);
+        for (var i = 0; i < samples.Length; i++) to[i] = (short)MathF.Round(Math.Clamp(samples[i], -1, 1) * 32767);
+        memory->Unlock();
+        memory->SetCurrentLength(bytes);
+        IMFSample* made;
+        PInvoke.MFCreateSample(&made).ThrowOnFailure();
+        using var sample = new Com<IMFSample>(made);
+        made->AddBuffer(memory);
+        made->SetSampleTime(heard * 10_000_000 / Rate);
+        made->SetSampleDuration(samples.Length / 2 * 10_000_000L / Rate);
+        sink.Ptr->WriteSample(sound, made);
+        heard += samples.Length / 2;
+    }
+
+    /// <summary>Waits for the encoder and completes the file.</summary>
+    public void Finish() => sink.Ptr->Finalize();
+
+    public void Dispose()
+    {
+        sink.Dispose();
+        pool.Dispose();
+    }
+}
