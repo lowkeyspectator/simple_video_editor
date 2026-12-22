@@ -85,10 +85,15 @@ Session Open() => new(exe, home);
 /// <summary>The numbers can only be read where a video fills the screen. Going back to the library leaves the full screen.</summary>
 void Fill(Session app)
 {
-    if (Desktop.Bounds(app.Window) is var now && now.Width >= Desktop.Whole.Width && now.Height >= Desktop.Whole.Height) return;
-    app.Keys(F11);
-    Rest(1);
+    // The key may have gone to a window that came up just then.
+    for (var i = 0; i < 3 && Desktop.Bounds(app.Window) is var now && (now.Width < Desktop.Whole.Width || now.Height < Desktop.Whole.Height); i++)
+    {
+        app.Keys(F11);
+        Rest(1);
+    }
 }
+
+var nothing = 0;
 
 /// <summary>Watches what is on the screen, and once more if a window of another program came up meanwhile.</summary>
 Watched Look(Session app, double seconds, Action begin)
@@ -97,7 +102,14 @@ Watched Look(Session app, double seconds, Action begin)
     {
         begin();
         var seen = Numbers.Watch(seconds);
-        if (again == 5 || Desktop.Front(0)) return seen;
+        var alone = Desktop.Front(0);
+        if (seen.Seen.All(s => s.Number < 0))
+        {
+            // To know what was there instead.
+            using var picture = Desktop.Capture(Desktop.Whole);
+            picture.Save(Path.Combine(Out, $"no-numbers-{++nothing}.png"));
+        }
+        if (again == 5 || alone) return seen;
         Console.WriteLine("        another window came up, so once more");
         Desktop.Uncover();
         Desktop.Activate(app.Window);
@@ -231,13 +243,21 @@ Part("watch", () =>
         }
         if (film == films[0])
         {
-            // What is left when only the picture moves.
+            // Looking at the screen holds up everything that is drawn there, so this is what it takes while nobody looks.
+            for (var i = 0; i < 5 && !app.Has("Playback speed, 1 times", 0); i++) Say('[');
+            double Load(double seconds)
+            {
+                var (work, clock) = (app.Work, Stopwatch.StartNew());
+                Rest(seconds);
+                return (app.Work - work).TotalSeconds / clock.Elapsed.TotalSeconds * 100;
+            }
             app.Keys(HomeKey);
+            Rest(1);
             Desktop.Keys(Space);
-            Rest(4.5);
-            var (work, clock) = (app.Work, Stopwatch.StartNew());
-            Rest(5);
-            Console.WriteLine($"        with the controls out of sight it takes {(app.Work - work).TotalSeconds / clock.Elapsed.TotalSeconds * 100:0} %");
+            Rest(0.3);
+            var with = Load(2);
+            Rest(2.5);
+            Console.WriteLine($"        while nobody looks it takes {with:0} % with the controls, and {Load(5):0} % without them");
             using (var picture = Desktop.Capture(Desktop.Whole)) picture.Save(Path.Combine(Out, "controls-hidden.png"));
             app.Keys(Space);
         }
