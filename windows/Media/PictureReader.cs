@@ -117,9 +117,7 @@ internal sealed unsafe class PictureReader : IDisposable
         using var stored = Mf.Native(reader, Mf.Video);
         var (width, height) = Mf.Pair(type, PInvoke.MF_MT_FRAME_SIZE) ?? (0, 0);
         var shown = new Rectangle(0, 0, width, height);
-        MFVideoArea area;
-        if (((IMFAttributes*)type.Ptr)->GetBlob(PInvoke.MF_MT_MINIMUM_DISPLAY_APERTURE, new Span<byte>(&area, sizeof(MFVideoArea))).Succeeded)
-            shown.Intersect(new(area.OffsetX.value, area.OffsetY.value, area.Area.cx, area.Area.cy));
+        if (Mf.Shown(type) is { } part) shown.Intersect(part);
         var colours = new Colours((MFVideoTransferMatrix)Tag(PInvoke.MF_MT_YUV_MATRIX), (MFVideoTransferFunction)Tag(PInvoke.MF_MT_TRANSFER_FUNCTION),
             (MFVideoPrimaries)Tag(PInvoke.MF_MT_VIDEO_PRIMARIES), (MFNominalRange)Tag(PInvoke.MF_MT_VIDEO_NOMINAL_RANGE));
         return new(width, height, shown, Mf.Kind(type) == PInvoke.MFVideoFormat_P010, colours);

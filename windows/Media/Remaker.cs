@@ -11,9 +11,6 @@ namespace SimpleVideoEditor.Media;
 /// <param name="folder">Where to put them.</param>
 internal sealed unsafe class Remaker(Func<string, MediaInfo> find, string folder)
 {
-    /// <summary>For a test that compares.</summary>
-    internal bool Between { get; init; }
-
     /// <summary>See <see cref="Remake"/>.</summary>
     public IReadOnlyList<string>? Make(Movie like, IReadOnlyList<Patch> patches, IProgress<double>? progress, CancellationToken cancel)
     {
@@ -50,7 +47,7 @@ internal sealed unsafe class Remaker(Func<string, MediaInfo> find, string folder
                     cancel.ThrowIfCancellationRequested();
                     var picture = readers.For(find(source)).At(time, 0, cancel) ?? throw new InvalidOperationException("A picture is missing.");
                     var format = picture.Format;
-                    encoder ??= new(file, new(kind, format.Shown.Width, format.Shown.Height, (30, 1), format.Colours, format.Deep, Bits(like, format), 90, Between: Between), gpu.Manager);
+                    encoder ??= new(file, new(kind, format.Shown.Width, format.Shown.Height, (30, 1), format.Colours, format.Deep, Bits(like, format), 90), gpu.Manager);
                     using var blank = encoder.Blank(cancel);
                     if (!Copy(picture, blank, gpu)) throw new InvalidOperationException("Only one of the pictures is on the graphics chip.");
                     encoder.Add(blank);

@@ -1,15 +1,15 @@
 // Draws a decoded picture into another one: turned upright, scaled, and in the target's own colours.
 // Video keeps brightness apart from colour, and has only one colour for every four points.
-// With EASY defined it leaves out what most pictures don't need: two halves, getting bigger, and richer colours.
+// With EASY defined it leaves out what most pictures don't need: two halves, richer colours, and getting bigger. With BIGGER they always do.
 
 cbuffer Settings : register(b0)
 {
     float2 Across, Down;    // how far to move in the stored picture for one point to the right and one down
-    float2 Origin, Size;    // where the target's top left corner lies in it, and its full size
+    float2 Origin, Unit;    // where the target's top left corner lies in it, and the size of one point when all of it is 1
     float4 Inside;          // the middles of its outermost visible points: left, top, right, bottom
-    float4 Mix[3];          // turns stored numbers into red, green and blue, or straight into what the target stores
-    float4 Back[3];         // turns red, green and blue into what the target stores
-    float4 Gamut[3];        // turns the camera's red, green and blue into ordinary ones
+    row_major float3x4 Mix;     // turns stored numbers into red, green and blue, or straight into what the target stores
+    row_major float3x4 Back;    // turns red, green and blue into what the target stores
+    row_major float3x4 Gamut;   // turns the camera's red, green and blue into ordinary ones
     int2 Taps;              // how many places to average, so that nothing flickers when the picture gets smaller
     int Light;              // 0: Mix is all it takes. Otherwise how bright the numbers are: 1 HLG, 2 PQ, 3 as usual
     int Tinted;             // what the target stores as brightness depends on the stored colour, too
@@ -27,7 +27,7 @@ float4 Everywhere(uint i : SV_VertexID) : SV_Position
     return float4(i == 1 ? 3 : -1, i == 2 ? -3 : 1, 0, 1);
 }
 
-float Stored(float2 p) { return Bright.SampleLevel(Smooth, clamp(p, Inside.xy, Inside.zw) / Size, 0); }
+float Stored(float2 p) { return Bright.SampleLevel(Smooth, clamp(p, Inside.xy, Inside.zw) * Unit, 0); }
 
 float BrightAt(float2 p)
 {
@@ -41,19 +41,20 @@ float BrightAt(float2 p)
 float2 TintAt(float2 p)
 {
     float2 q = clamp(p / 2 + float2(0.25, 0), Inside.xy / 2 + 0.25, Inside.zw / 2 - 0.25);
-    return Tint.SampleLevel(Smooth, q * 2 / Size, 0);
+    return Tint.SampleLevel(Smooth, q * 2 * Unit, 0);
 }
 
-// Catmull-Rom: keeps edges crisp when the picture gets bigger.
+// Catmull-Rom: keeps edges crisp when the picture gets bigger. Without the four corners, because they hardly count.
 float Sharp(float2 p)
 {
     float2 c = floor(p - 0.5) + 0.5, f = p - c;
     float2 w0 = f * (-0.5 + f * (1 - 0.5 * f)), w1 = 1 + f * f * (1.5 * f - 2.5), w3 = f * f * (0.5 * f - 0.5);
     float2 w2 = 1 - w0 - w1 - w3, w12 = w1 + w2;
     float2 a = c - 1, b = c + w2 / w12, d = c + 2;
-    return BrightAt(a) * w0.x * w0.y + BrightAt(float2(b.x, a.y)) * w12.x * w0.y + BrightAt(float2(d.x, a.y)) * w3.x * w0.y
-         + BrightAt(float2(a.x, b.y)) * w0.x * w12.y + BrightAt(b) * w12.x * w12.y + BrightAt(float2(d.x, b.y)) * w3.x * w12.y
-         + BrightAt(float2(a.x, d.y)) * w0.x * w3.y + BrightAt(float2(b.x, d.y)) * w12.x * w3.y + BrightAt(d) * w3.x * w3.y;
+    float4 sides = float4(w12.x * w0.y, w0.x * w12.y, w3.x * w12.y, w12.x * w3.y);
+    float middle = w12.x * w12.y;
+    return (BrightAt(b) * middle + BrightAt(float2(b.x, a.y)) * sides.x + BrightAt(float2(a.x, b.y)) * sides.y
+          + BrightAt(float2(d.x, b.y)) * sides.z + BrightAt(float2(b.x, d.y)) * sides.w) / (middle + dot(sides, 1));
 }
 
 float2 Offset(int x, int y, int2 taps, float2 across, float2 down)
@@ -63,6 +64,9 @@ float2 Offset(int x, int y, int2 taps, float2 across, float2 down)
 
 float Brightness(float2 p, float2 across, float2 down, int2 taps)
 {
+#ifdef BIGGER
+    return Sharp(p);
+#else
 #ifndef EASY
     [branch] if (Enlarge) return Sharp(p);
 #endif
@@ -70,6 +74,7 @@ float Brightness(float2 p, float2 across, float2 down, int2 taps)
     for (int y = 0; y < taps.y; y++)
         for (int x = 0; x < taps.x; x++) sum += BrightAt(p + Offset(x, y, taps, across, down));
     return sum / (taps.x * taps.y);
+#endif
 }
 
 float2 Colouring(float2 p, float2 across, float2 down, int2 taps)
@@ -79,8 +84,6 @@ float2 Colouring(float2 p, float2 across, float2 down, int2 taps)
         for (int x = 0; x < taps.x; x++) sum += TintAt(p + Offset(x, y, taps, across, down));
     return sum / (taps.x * taps.y);
 }
-
-float3 Times(float4 m[3], float3 v) { return float3(dot(m[0], float4(v, 1)), dot(m[1], float4(v, 1)), dot(m[2], float4(v, 1))); }
 
 // How much light a screen would give for these numbers. 1 is white paper.
 float3 Shine(float3 c)
@@ -111,13 +114,14 @@ float3 Calm(float3 light)
 
 float3 Convert(float brightness, float2 tint)
 {
-    float3 c = Times(Mix, float3(brightness, tint));
+    float3 c = mul(Mix, float4(brightness, tint, 1));
 #ifndef EASY
     [branch] if (Light != 0)
     {
         c = Shine(c);
         if (Light != 3) c = Calm(c);
-        c = Times(Back, pow(saturate(Times(Gamut, c)), 1 / 2.4));
+        c = pow(saturate(mul(Gamut, float4(c, 1))), 1 / 2.4);
+        c = mul(Back, float4(c, 1));
     }
 #endif
     return c;

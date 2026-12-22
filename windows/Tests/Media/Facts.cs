@@ -45,8 +45,7 @@ internal static class Facts
         foreach (var (name, key) in new[] { ("matrix", PInvoke.MF_MT_YUV_MATRIX), ("primaries", PInvoke.MF_MT_VIDEO_PRIMARIES), ("curve", PInvoke.MF_MT_TRANSFER_FUNCTION), ("range", PInvoke.MF_MT_VIDEO_NOMINAL_RANGE), ("turn", PInvoke.MF_MT_VIDEO_ROTATION),
             ("interlace", PInvoke.MF_MT_INTERLACE_MODE), ("stride", PInvoke.MF_MT_DEFAULT_STRIDE), ("Hz", PInvoke.MF_MT_AUDIO_SAMPLES_PER_SECOND), ("channels", PInvoke.MF_MT_AUDIO_NUM_CHANNELS), ("bits", PInvoke.MF_MT_AUDIO_BITS_PER_SAMPLE) })
             if (Mf.Number(type, key) is { } n) words.Add($"{name} {(int)n}");
-        MFVideoArea area;
-        if (((IMFAttributes*)type.Ptr)->GetBlob(PInvoke.MF_MT_MINIMUM_DISPLAY_APERTURE, new Span<byte>(&area, sizeof(MFVideoArea))).Succeeded) words.Add($"shown {area.OffsetX.value},{area.OffsetY.value} {area.Area.cx}x{area.Area.cy}");
+        if (Mf.Shown(type) is { } shown) words.Add($"shown {shown}");
         return string.Join(", ", words);
     }
 

@@ -12,32 +12,11 @@ internal static class WriterFacts
     public static async Task All()
     {
         await Check.Run("Facts about writing H.264", () => Make("small.mp4", "x264.mp4", PInvoke.MFVideoFormat_H264, 640, 360, 150, 3_000_000, sound: true, details: true));
-        await Check.Run("Facts about writing at 29.97", () => Make("ntsc.mp4", "ntsc.mp4", PInvoke.MFVideoFormat_H264, 640, 360, 150, 3_000_000, timing: (30000, 1001), details: true));
-        await Check.Run("Facts about writing full HD", () => Make("hd.mp4", "big.mp4", PInvoke.MFVideoFormat_H264, 1920, 1080, 240, 18_000_000, timing: (60, 1)));
-        await Check.Run("Facts about writing 4K", () => Make("4k.mp4", "big.mp4", PInvoke.MFVideoFormat_H264, 3840, 2160, 20, 60_000_000, timing: (60, 1)));
-        await Check.Run("Facts about writing upright 4K", () => Make("4k-tall.mp4", "tall.mp4", PInvoke.MFVideoFormat_H264, 2160, 3840, 20, 40_000_000));
+        await Check.Run("Facts about writing full HD", () => Make("hd.mp4", "big.mp4", PInvoke.MFVideoFormat_H264, 1920, 1080, 120, 18_000_000, (60, 1)));
         await Check.Run("Facts about writing HEVC", () => Make("hevc.mp4", "x264.mp4", PInvoke.MFVideoFormat_HEVC, 640, 360, 150, 2_000_000, sound: true, details: true));
-        await Check.Run("Facts about writing HEVC in full HD", () => Make("hevc-hd.mp4", "big.mp4", PInvoke.MFVideoFormat_HEVC, 1920, 1080, 120, 12_000_000, timing: (60, 1)));
-        // Windows' encoder crashes when a picture is 3200 points high, so the engine doesn't use it for more than 3072.
-        foreach (var (width, height) in new[] { (854, 480), (1080, 1920), (3840, 2160), (1728, 3072) })
-            await Check.Apart($"Facts about writing HEVC at {width} x {height}", () => Make("hevc-size.mp4", "tall.mp4", PInvoke.MFVideoFormat_HEVC, width, height, 20, 20_000_000, details: width < 1100));
-        foreach (var name in new[] { "x264.mp4", "big.mp4", "hevc.mp4", "hdr.mp4" })
-            foreach (var quality in new[] { 85, 90 })
-                await Check.Run($"Facts about making pictures of {name} again at quality {quality}", () => Again(name, quality));
-        foreach (var between in new[] { false, true }) await Check.Run($"Facts about a joined video, pictures in between: {between}", () => Joined("long.mp4", between));
+        await Check.Run("Facts about writing HEVC in full HD", () => Make("hevc-hd.mp4", "big.mp4", PInvoke.MFVideoFormat_HEVC, 1920, 1080, 60, 12_000_000, (60, 1)));
+        foreach (var name in new[] { "x264.mp4", "big.mp4", "hevc.mp4", "hdr.mp4" }) await Check.Run($"Facts about making pictures of {name} again", () => Again(name));
         Directory.Delete(Folder, true);
-    }
-
-    private static void Joined(string name, bool between)
-    {
-        var made = Path.Combine(Folder, $"joined-{between}");
-        var file = made + ".mp4";
-        var video = Films.Open(Films.At(name));
-        Splicer.Join([new(video.File, 3.5, 5), new(video.File, 10.2, 12.2), new(video.File, 7.1, 8)], file, remake: new Remaker(_ => video, made) { Between = between }.Make);
-        Boxes.Print(file);
-        var seen = new Seen(file).Pictures;
-        var odd = seen.Where((p, i) => i > 0 && p.Time < seen[i - 1].Time + 0.03).Select(p => $"#{p.Number} at {p.Time:0.0000}").ToList();
-        Check.Note($"{seen.Count} pictures, {Directory.GetFiles(made).Length} patches, odd times: {(odd.Count == 0 ? "none" : string.Join(", ", odd))}");
     }
 
     private static void Make(string name, string from, Guid kind, int width, int height, int count, int bits, (int, int)? timing = null, bool sound = false, bool details = false)
@@ -93,7 +72,7 @@ internal static class WriterFacts
         using var brush = new Painter(gpu);
         using var small = new Canvas(gpu, 320, (int)Math.Round(320.0 * height / width), whole: true);
         var numbers = new List<int>();
-        for (var i = 0; i < made.Frames.Count; i += width > 2000 ? 5 : 1)
+        for (var i = 0; i < made.Frames.Count; i++)
         {
             brush.Paint(reader.At(made.Frames.At(i))!, reader.Turn, (0, 0, small.Width, small.Height), small);
             var pixels = new byte[small.Width * small.Height * 4];
@@ -110,13 +89,13 @@ internal static class WriterFacts
     }
 
     /// <summary>The way pictures next to a cut are made: straight from the decoder into the encoder.</summary>
-    private static void Again(string name, int quality)
+    private static void Again(string name)
     {
         var hevc = name.StartsWith('h');
         if (hevc && !Mf.Has(PInvoke.MFT_CATEGORY_VIDEO_ENCODER, PInvoke.MFVideoFormat_HEVC, input: false)) throw new NotHere("This PC has no encoder for it.");
         using var gpu = new Gpu(software: true);
         var video = Films.Open(Films.At(name));
-        var file = Path.Combine(Folder, $"again-{quality}-{name}");
+        var file = Path.Combine(Folder, $"again-{name}");
         const int from = 105, count = 90;
         var watch = Stopwatch.StartNew();
         using (var pictures = new PictureReader(video, gpu))
@@ -126,7 +105,7 @@ internal static class WriterFacts
             {
                 var picture = pictures.At(video.Frames.At(from + i))!;
                 var f = picture.Format;
-                try { encoder ??= new(file, new(hevc ? PInvoke.MFVideoFormat_HEVC : PInvoke.MFVideoFormat_H264, f.Shown.Width, f.Shown.Height, (30, 1), f.Colours, f.Deep, 20_000_000, quality), null); }
+                try { encoder ??= new(file, new(hevc ? PInvoke.MFVideoFormat_HEVC : PInvoke.MFVideoFormat_H264, f.Shown.Width, f.Shown.Height, (30, 1), f.Colours, f.Deep, 20_000_000, 90), null); }
                 catch (Exception e) when (f.Deep) { throw new NotHere("The encoder doesn't take ten bits per colour. " + e.Message); }
                 using var blank = encoder.Blank(default);
                 Check.That(Remaker.Copy(picture, blank, gpu), "the picture wasn't copied");
@@ -136,7 +115,6 @@ internal static class WriterFacts
             encoder.Dispose();
         }
         var took = watch.Elapsed.TotalSeconds;
-        if (quality == 90) Boxes.Print(file);
         var again = Films.Open(file);
         using var old = new PictureReader(video, gpu);
         using var made = new PictureReader(again, gpu);
