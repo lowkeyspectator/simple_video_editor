@@ -1,37 +1,38 @@
 # Google Play answers for the Android app, version 1.1.1
 
-Version 1.1.1 will be the first one on Google Play. The answers were compared with the code of 1.1, commit 1c93218, and with Google's own pages, listed at the end, on 22 December 2026. Since then, 1.1.1 (commit aec8a43) has only changed when the copies of removed clips are deleted and what the export window says about "Original", so the answers fit it, too. Nothing has been entered or sent anywhere. `check-apk.sh` shows the permissions that most of these answers rest on. They are the same in 1.1.1 as in 1.0.2. Run it again for a later version.
+Version 1.1.1 is the first one for Google Play. The answers were compared with the code of 1.1, commit 1c93218, and with Google's own pages, listed at the end, on 22 December 2026. Since then, 1.1.1 (commit aec8a43) has only changed when the copies of removed clips are deleted and what the export window says about "Original", so the answers fit it, too. `check-apk.sh` shows the permissions that most of these answers rest on. They are the same in 1.1.1 as in 1.0.2. Run it again for a later version.
 
-## Missing in the app for Google Play
+## Where it stands
 
-Nothing. Version 1.1.1 has code 5 and is on GitHub since 22 December 2026. Google Play can take the same one (see "Moving from GitHub to Google Play"). The app links to the privacy policy on its first screen and in its menu, and has its final application id, `io.github.lowkeyspectator.simplevideoeditor`. Once Google Play knows that id, it can't be changed or reused.
+Since 22 December 2026, the app is in Play Console as a free app with our own signing key and its final application id, `io.github.lowkeyspectator.simplevideoeditor`. Google knows that id now, so it can't be changed or reused. These parts are saved as drafts. Nothing has been sent to Google for review, and nobody else can see the app:
 
-## What the developer has to do personally
+- **Store page:** the texts from [`../texts.md`](../texts.md), the category and the contact address, the icon, the banner without words, five phone pictures and four tablet pictures. The tablet pictures fill both places, for 7 and for 10 inches. The last step of the page is still open (see point 2 below).
+- **Closed test "Alpha":** the `.aab` file of 1.1.1 (code 5), every country except China, as in the App Store, and the note for testers from `../texts.md`. The next file needs code 6 or higher.
+- **Forms:** all of them except the content rating.
 
-These need your account, your identity or your agreement.
+Google offered to translate the page automatically and to shrink the app further. Both are off.
 
-**Before the GitHub release**
+## What only the developer can do
 
-1. **Keep a backup of the lasting key**, which exists since 21 December 2026. Without it, nobody can ever update the GitHub version. Keep two copies in different places, and the password apart from them.
-2. **Register the app's name and key** in Play Console under Android developer verification: click Register package name, enter the application id, click Add key and enter the SHA-256 fingerprint that `check-apk.sh` prints. From 50 installs on, you may also have to prove that the key is yours, so do this right at the release. Downloads from GitHub work without it today. Since 30 September 2026 Google asks for it in Brazil, Indonesia, Singapore and Thailand, but only for apps from stores that take part, and its FAQ says that this doesn't cover direct downloads yet. In 2027 it's meant to cover all apps worldwide. People would then have to allow unregistered apps in a separate setup that includes a one-day wait. Creating the app in Play Console (step 6) registers its name by itself. Google doesn't say that this also covers the key of the GitHub version, so look there whether the key is listed.
+1. **Fill in the content rating.** It starts with the terms of the rating organization, IARC. They don't allow robots or other automatic programs in its rating tool, so this form isn't for a script, nor for an assistant that controls the browser. It takes a few minutes: the contact address, the category for all other kinds of apps, and No to every question (see below). By the terms, the answers have to be true and complete, and have to be given again when an update changes them. The questions only appear after agreeing to the terms, so nobody has compared them with the app yet.
+2. **Decide about the label for AI pictures.** The last step of the store page asks whether to label pictures as created or edited using AI. A label is public. Google leaves the choice to the developer and refers to the law. The EU's AI Act (Article 50) asks for one on pictures that look like real people, places or events and could be mistaken for authentic ones. Ours are real screenshots and plain drawings that nobody would take for photos, so no label is needed by that rule. To be open about it: the icon, the banner and the sample videos in the screenshots come from programs that an AI assistant wrote ([`../art/`](../art/)), not from an image generator. Some people read Google's question as meaning any help from AI.
+3. **Find the testers.** A personal account opened after 13 November 2023 needs a closed test with at least 12 people who stay in it for 14 days in a row. Someone who leaves and comes back starts again, so a few more are safer. They need a Google account and a phone or tablet with Android 10 or later. Play Console takes a list of up to 2,000 email addresses, which works for all apps of the account, or a Google Group. The link to join only appears after Google's first review. An invitation is in `../texts.md`. Don't use the internal test for these people: whoever is in it can't join the closed one before leaving it.
+4. **Agree to sending it to Google.** Publishing overview > Send app for review sends the store page, the forms and the test version together. The review can take seven days, or longer in exceptional cases. Google's own check only warns that there are no testers yet, so this should work while you're still looking for them.
+5. **Apply for production after the 14 days.** Google asks how easy it was to find testers, whether they used every feature and behaved like real users, what they said and how it was collected, who the app is for, what it does for them, how many installs you expect in the first year, what you changed because of the test, and how you know that it's ready. So keep the testers' mails, and write down what changed because of them. The answer usually takes up to seven days. Too few testers, or testers who hardly use the app, can mean more testing.
+6. **Declare whether you're a trader** under the laws of the European Economic Area and the United Kingdom, by 1 February 2027. This counts for all your apps together, wherever they are offered. Without it, Google removes them. Google doesn't decide this for you. It says that a personal hobby is unlikely to make you a trader. From 1 March 2027, it shows everyone the contact details of traders. For someone with a personal account, these include an address and a phone number.
+7. **Keep a backup of the lasting key**, which exists since 21 December 2026. Without it, nobody can ever update the GitHub version. Keep two copies in different places, and the password apart from them.
 
-**For Google Play**
+**What everyone can see** with a personal account: the developer name, the legal name, the country and the developer email address. This is how Google showed another app of a personal account on 22 December 2026. The street address is only added for accounts that earn money on Google Play, and address and phone number for traders.
 
-3. **Look up your account type and when it was opened.** A personal account opened after 13 November 2023 first needs a closed test with at least 12 people for 14 days in a row. Someone who leaves and comes back starts again. Only then can you apply to make the app public, and the answer usually takes up to seven days. A business can turn a personal account into an organization account. That needs its website and a D-U-N-S number, which is free, and can't be undone. The test rule only names personal accounts, but Google doesn't say what happens to apps that already exist. After the change, wait at least 72 hours before you submit a new app.
-4. **Check what Google shows about you.** It publishes verified details such as your legal name and address and a developer email address, and a phone number for organizations. What exactly depends on the account type and on whether you earn money with your apps.
-5. **Declare whether you're a trader** under the laws of the European Economic Area and the United Kingdom, by 1 February 2027. This counts for all your apps together, wherever they are offered. Without it, Google can block updates and remove the apps. Google doesn't decide this for you. It says that a personal hobby is unlikely to make you a trader. From 1 March 2027, it shows everyone the contact details of traders. For someone with a personal account, these include an address and a phone number.
-6. **Create the app.** This includes accepting the Developer Program Policies, the US export laws and the Play App Signing terms. You also need a contact email address, which everyone can see.
-7. **Set up our own signing key** before the first upload (see below).
-8. **Fill in the App content forms** (see below). The content rating also asks for an email address.
-9. **Give Google a link to the short screen video** for the background work form (see below). It's recorded: `google-play/exporting-in-the-background.mp4` on the branch `store-files`.
-10. **Fill in the store page:** name (up to 30 characters), short description (80), full description (4,000), icon (512 × 512), feature graphic (1024 × 500) and 2 to 8 phone screenshots. The category is Video Players and Editors.
-11. **Upload the `.aab` file** to internal testing, try it on a phone, and then send it for review.
+An organization account isn't part of this plan any more. It would need a website, a D-U-N-S number and a public address and phone number, and can't be turned back.
+
+**The GitHub version** has to be registered with Google, too. Google has announced this for all countries from 2027 on. Otherwise people would have to allow it in a separate setup that includes a one-day wait. Creating the app in Play Console did this: under Manage account > Android developer verification, our application id is registered and the fingerprint of our key is verified. It also lists three keys that aren't ours.
 
 ## App content forms
 
 | Form | Answer | Why |
 |---|---|---|
-| Privacy policy | The link above | It has to be a public web page, not a PDF. |
+| Privacy policy | `https://github.com/lowkeyspectator/simple_video_editor/blob/main/PRIVACY.md` | It has to be a public web page, not a PDF. |
 | Ads | No | The app shows no advertising. `build.gradle.kts` lists no ad library, only Google's AndroidX, Compose and Media3 and Kotlin's own. |
 | Sign-in details | Nothing is locked | There are no accounts. Everything works right after installing. |
 | Data safety | No, the app collects and shares none of the listed data | See below. |
@@ -56,9 +57,9 @@ This form asks about each kind of background work. The app has one service, `Exp
 | | Media processing | Data sync |
 |---|---|---|
 | Permission | `FOREGROUND_SERVICE_MEDIA_PROCESSING` | `FOREGROUND_SERVICE_DATA_SYNC` |
-| Use case to choose | Media transcoding | Local processing: Other |
+| Use case to choose | Media transcoding | Local processing: Media transcoding |
 
-Texts for both:
+For both, the form only asked for a link to a video, which is [`google-play/exporting-in-the-background.md`](https://github.com/lowkeyspectator/simple_video_editor/blob/store-files/google-play/exporting-in-the-background.md) on the branch `store-files`. GitHub offers a video file only as a download, so that page shows the three parts of the recording as moving pictures and links to the whole one. If Google asks for more, these are the texts:
 
 - **What it does:** "When the person taps Export, the app joins the clips they chose into one video, with the music and fades they added. This can take several minutes. A notification shows the progress and has a Cancel button. The service only starts after that tap, and stops as soon as the video is saved or the export is cancelled or fails."
 - **If it starts later:** "The person is waiting for the video they just asked for. If nothing happens right away, the Export button seems broken."
@@ -71,31 +72,39 @@ This matches Google's conditions in the code (`Exports.kt`): it's a main feature
 
 ## Our own signing key
 
-Android only installs an update that has the same application id, the same key and at least the same version code. For new apps, Google Play makes new keys of its own. People with the GitHub version would then have to uninstall it, which deletes their clips. So Google Play has to use our key:
+Android only installs an update that has the same application id, the same key and at least the same version code. For new apps, Google Play makes new keys of its own. People with the GitHub version would then have to uninstall it, which deletes their clips. So Google Play has to use our key, and since 22 December 2026 it does:
 
 1. **The key exists** since 21 December 2026. It's an RSA key with 4096 bits, valid until 2056. Google Play takes RSA keys with 2048 bits or more that are valid past 22 October 2033, and recommends at least 25 years. The file has one password, so `RELEASE_KEYSTORE_PASSWORD` and `RELEASE_KEY_PASSWORD` are the same.
 2. **Sign the GitHub version with it.** `release-android.sh` does this, and signs the `.aab` for Google Play with the same key.
-3. **Give Google a copy before the first upload.** In Play Console, open Protected with Play > Play Store distribution > Go to Play app signing, click **Change key** and choose to provide a copy of your app signing key. This is possible until a version reaches open testing or production. The page provides a small program (PEPK) and the exact command. It encrypts the key on your Mac, and you upload the result. You need admin rights in the account.
-4. **Compare the fingerprints.** The SHA-256 fingerprint of the app signing key in Play Console has to match the one from `check-apk.sh`. Don't publish until it does.
+3. **Google has an encrypted copy.** In Play Console, this is under Protected with Play > Play Store distribution > Go to Play app signing > Change key. The page offers a small program (PEPK) and the exact command. We read its source code, tried it with a throwaway key and ran it without network access, so nothing but the encrypted file could leave the Mac. That file was deleted after the upload.
+4. **The fingerprints match.** Play Console shows the same SHA-256 fingerprint for the app signing key as `check-apk.sh` does for the GitHub version.
 
-Don't leave this for later. The key is fixed once a version reaches open testing or production, and even internal and closed testers would have to reinstall after a change. If you ever lose the key, Google Play can go on with its copy, but the GitHub version can't be updated any more.
+The key is fixed once a version reaches open testing or production. If you ever lose it, Google Play can go on with its copy, but the GitHub version can't be updated any more.
 
-There is another way: Google makes the key, and you offer the APK that Google signed on GitHub. Then there is no key to lose, but the app has to be set up in Play Console before the GitHub release.
+## Trying the exact file before it goes out
+
+Google Play doesn't hand out the `.aab` file. It makes packages for each phone from it, and those can be tried first. Google's program for this, bundletool, is already on a Mac that has built the app: it's in Gradle's cache, together with the parts that it needs.
+
+1. `build-apks --bundle=FILE.aab --output=phone.apks --aapt2=… --device-spec=phone.json` makes the packages. The small file describes the phone: `{"supportedAbis":["arm64-v8a"],"supportedLocales":["en-US"],"screenDensity":420,"sdkVersion":37}`.
+2. Unpack `phone.apks` and sign every package with our key, as Google does.
+3. Install the version from GitHub on an emulator, add clips, and then install the packages over it with `adb install-multiple -r`.
+
+For 1.1.1, this was done on 22 December 2026 on emulators with Android 10 and 17. The clips stayed on both. On Android 17, exports in the best quality, in 1080p and in 720p square played to the end, and on Android 10 one in the best quality. The program code is the same as in the APK on GitHub. What this can't show is Google's own protection, which it adds later, and a real phone.
 
 ## Moving from GitHub to Google Play
 
 - With the same key, people open the app's page in Google Play and tap the button there once. Their clips stay. After that, Google Play updates the app.
 - Google Play only offers an update if its version code is higher than the installed one. Raise the number with every release, and never let GitHub's newest version have a higher one than Google Play's.
-- Leave Automatic protection off in Play Console. It makes copies from outside Google Play ask people to get the app there.
+- Automatic protection is on, as Google suggests. It adds a check to the copies that Google Play hands out: if someone passes such a copy on, it asks that person to get the app from Google Play. It doesn't touch the APK on GitHub. The check works offline, but it can ask for a connection if the Play Store app was offline for a long time. It can be turned off for each release.
 
 ## Google's pages used
 
 Play Console Help, `https://support.google.com/googleplay/android-developer/answer/` followed by:
 
-- Signing and releases: 9842756, 9859348, 9859152, 10183279, 11926878
+- Signing and releases: 9842756, 9859348, 9859152, 9859751, 10183279, 11926878
 - App content: 9898842, 9859455, 10787469, 10144311, 13392821, 13315670, 9867159, 9859655, 9898843, 13849271, 14738291, 6048248, 16558241
-- Account, testing and registration: 10788890, 10841920, 13634885, 14151465, 16260648, 16761053, 16984799, 17594752
-- Store page: 9866151, 9859673
+- Account, testing and registration: 9845334, 10788890, 10840893, 10841920, 13628312, 13634081, 13634885, 14151465, 16260648, 16761053, 16984799, 17594752
+- Store page: 9866151, 9859673, 17262077 (pictures made with AI)
 
 Android Developers, `https://developer.android.com/` followed by:
 
@@ -113,4 +122,8 @@ Installing and warnings:
 - `https://developers.google.com/android/play-protect/warning-dev-guidance`
 - `https://developers.google.com/android/play-protect/client-protections`
 
-One page isn't from Google, because Samsung phones have a block of their own: `https://www.samsung.com/us/support/answer/ANS10003636/`
+These pages aren't from Google:
+
+- Samsung phones have a block of their own: `https://www.samsung.com/us/support/answer/ANS10003636/`
+- Terms for the content rating: `https://web.iarcservices.com/terms`
+- Label for AI pictures in the EU: `https://ai-act-service-desk.ec.europa.eu/en/ai-act/article-50` and `https://digital-strategy.ec.europa.eu/en/faqs/transparency-obligations-under-article-50-ai-act`. A broader reading of Google's question: `https://phiture.com/asostack/eu-ai-act-aso-strategy/`

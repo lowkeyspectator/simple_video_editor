@@ -141,6 +141,35 @@ No account, no ads and no tracking. The app never goes online. Your videos stay 
 Made for sport, family videos, concerts, gaming, talks and travel. For phones and tablets with Android 10 or later.
 ```
 
+### Note for testers
+
+This comes with the test version, up to 500 characters:
+
+```text
+Thank you for testing! Please try it with your own videos:
+• Add a long video and tap “Add last 8 seconds” when something good has just happened.
+• Trim the clips, put them in order, and try music or a fade.
+• Export the film and share it.
+Does something not work, or isn’t it clear? Write to devaraventures@gmail.com.
+```
+
+### Invitation for testers
+
+To send to people you know. The link to join comes later, after Google's first review.
+
+```text
+Would you help me test an app? It’s called Simple Video Highlights and picks the best moments out of long videos and joins them into one film. Google wants at least 12 people to test it for two weeks before it can go public.
+
+You need a phone or tablet with Android 10 or later and a Google account. The app is free and has no ads, and your videos stay on your phone.
+
+1. Send me the email address you use in the Play Store.
+2. I’ll send you a link as soon as Google has checked the app. Open it, agree to be a tester and install the app from Google Play.
+3. Please stay in the test for at least 14 days without leaving it. Use the app now and then with your own videos.
+4. Tell me what works, what doesn’t and what’s missing: devaraventures@gmail.com
+
+Thank you!
+```
+
 The answers to Google's questions are in [`android/play-answers.md`](android/play-answers.md).
 
 ## Microsoft Store
