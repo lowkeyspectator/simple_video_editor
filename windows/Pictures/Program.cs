@@ -14,19 +14,58 @@ Directory.CreateDirectory(Out);
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 const ushort Ctrl = 0x11, Alt = 0x12, Esc = 0x1B, Space = 0x20, Left = 0x25;
 
-// The app shows the date of the file. Git doesn't keep it, but the films also have it inside, and their length next to it.
-var videos = Directory.CreateDirectory(Path.Combine(root, "Videos")).FullName;
-var lengths = new Dictionary<string, double>();
-foreach (var film in Directory.GetFiles(films, "*.mp4"))
+// MARK: The films
+
+/// <summary>
+/// A small film holds 24 seconds, which its index repeats until the film is over. Windows can't jump in such a film, so this
+/// makes a usual one of it, with everything in it as often as it is played. Returns how many seconds it lasts.
+/// </summary>
+double Unroll(string small, string film)
 {
-    var copy = Path.Combine(videos, Path.GetFileName(film));
-    File.Copy(film, copy);
-    var head = File.ReadAllBytes(film)[..256];
-    var about = head.AsSpan().IndexOf("mvhd"u8) + 8;
-    uint Number(int at) => BinaryPrimitives.ReadUInt32BigEndian(head.AsSpan(about + at));
-    File.SetLastWriteTimeUtc(copy, new DateTime(1904, 1, 1).AddSeconds(Number(0)));
-    lengths[Path.GetFileNameWithoutExtension(film)] = Number(12) / (double)Number(8);
+    var data = File.ReadAllBytes(small);
+    int Number(int at) => BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(at));
+    void Change(int at, int number) => BinaryPrimitives.WriteInt32BigEndian(data.AsSpan(at), number);
+    IEnumerable<(string Name, int From, int To)> Boxes(int from, int to)
+    {
+        for (var at = from; at < to; at += Number(at)) yield return (System.Text.Encoding.ASCII.GetString(data, at + 4, 4), at + 8, at + Number(at));
+    }
+    (int From, int To) Find(int from, int to, params string[] path)
+    {
+        foreach (var name in path) (_, from, to) = Boxes(from, to).First(b => b.Name == name);
+        return (from, to);
+    }
+
+    // Every second of pictures and every piece of sound: when it is played, where it is, and which entry of the index says so.
+    var pieces = new List<(double When, int Place, int Size, int Entry)>();
+    var (index, content) = (Find(0, data.Length, "moov"), Find(0, data.Length, "mdat").From);
+    foreach (var track in Boxes(index.From, index.To).Where(b => b.Name == "trak"))
+    {
+        var (from, to) = Find(track.From, track.To, "mdia", "minf", "stbl");
+        var (sizes, places, each) = (Find(from, to, "stsz").From + 12, Find(from, to, "stco").From + 8, Number(Find(from, to, "stsc").From + 12));
+        var (samples, count) = (Number(sizes - 4), Number(places - 4));
+        for (var i = 0; i < count; i++)
+            pieces.Add(((double)i / count, Number(places + 4 * i), Enumerable.Range(i * each, Math.Min(each, samples - i * each)).Sum(n => Number(sizes + 4 * n)), places + 4 * i));
+    }
+    pieces.Sort();
+    var end = content;
+    foreach (var piece in pieces) { Change(piece.Entry, end); end += piece.Size; }
+    Change(content - 8, end - content + 8);
+    using (var file = File.Create(film))
+    {
+        file.Write(data, 0, content);
+        foreach (var piece in pieces) file.Write(data, piece.Place, piece.Size);
+    }
+    // The app shows the date of the file, which Git doesn't keep. It is also in the film, counted from 1904.
+    var about = Find(index.From, index.To, "mvhd").From;
+    File.SetLastWriteTimeUtc(film, new DateTime(1904, 1, 1).AddSeconds((uint)Number(about + 4)));
+    return (double)Number(about + 16) / Number(about + 12);
 }
+
+var videos = Directory.CreateDirectory(Path.Combine(root, "Videos")).FullName;
+var lengths = Directory.GetFiles(films, "*.mp4").ToDictionary(f => Path.GetFileNameWithoutExtension(f), f => Unroll(f, Path.Combine(videos, Path.GetFileName(f))));
+Console.WriteLine($"Films: {string.Join(", ", new DirectoryInfo(videos).GetFiles().Select(f => $"{f.Name} {f.Length / 1e6:0} MB, {f.LastWriteTime:d MMMM yyyy HH:mm}"))}");
+
+// MARK: The app
 
 // The clips in the highlights. Each is shown with its picture after 4 seconds, or in its middle if it is shorter than 8.
 object Clip(string film, double start, double length, double speed = 1)

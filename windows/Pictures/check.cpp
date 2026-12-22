@@ -129,6 +129,7 @@ static double jump(const wchar_t* path, double length, int times) {
 struct Notify : RuntimeClass<RuntimeClassFlags<ClassicCom>, IMFMediaEngineNotify> {
     std::atomic<bool> ready = false, jumped = false; std::atomic<unsigned long> failed = 0;
     STDMETHODIMP EventNotify(DWORD e, DWORD_PTR kind, DWORD code) override {
+        if (e != MF_MEDIA_ENGINE_EVENT_TIMEUPDATE && e != MF_MEDIA_ENGINE_EVENT_PROGRESS) printf("    %ls: event %lu %llu 0x%08lx at %llu\n", name, e, (unsigned long long)kind, code, GetTickCount64());
         if (e == MF_MEDIA_ENGINE_EVENT_ERROR) failed = code ? code : (unsigned long)kind;
         if (e == MF_MEDIA_ENGINE_EVENT_CANPLAY) ready = true;
         if (e == MF_MEDIA_ENGINE_EVENT_SEEKED) jumped = true;
@@ -143,12 +144,15 @@ static std::vector<int> play(const wchar_t* path, const std::vector<double>& sea
     need(factory->CreateInstance(MF_MEDIA_ENGINE_FORCEMUTE, wishes.Get(), &engine));
     BSTR url = SysAllocString(path); need(engine->SetSource(url)); SysFreeString(url);
     auto until = [&](auto done) { while (!done()) { if (notify->failed) stop("FAILED", (HRESULT)notify->failed.load()); Sleep(4); } };
+    doing = "waiting until it can play";
     until([&] { return notify->ready.load(); });
     std::vector<int> seen;
     for (double seam : seams) {
         notify->jumped = false;
         need(engine->SetCurrentTime(seam - 1));
+        doing = "jumping in the player";
         until([&] { return notify->jumped.load(); });
+        doing = "playing";
         int count = 0; LONGLONG last = -1;
         need(engine->Play());
         until([&] { LONGLONG time; if (engine->OnVideoStreamTick(&time) == S_OK && time != last && time / 1e7 >= seam - 1.05) { count++; last = time; } return last / 1e7 > seam + 0.95; });
