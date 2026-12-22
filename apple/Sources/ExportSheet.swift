@@ -50,6 +50,18 @@ final class ExportChoice: ObservableObject {
     }
 }
 
+#if os(iOS)
+/// Scrolls only where the screen is too short, as on an iPhone on its side.
+/// Nothing here is typed, and the space of a keyboard used just before would push the title off the top.
+private struct Scrolling: ViewModifier {
+    func body(content: Content) -> some View {
+        ScrollView { content }
+            .scrollBounceBehavior(.basedOnSize)
+            .ignoresSafeArea(.keyboard)
+    }
+}
+#endif
+
 struct ExportSheet: View {
     @EnvironmentObject private var m: Model
     let stage: ExportStage
@@ -66,7 +78,8 @@ struct ExportSheet: View {
         #if os(macOS)
         .frame(width: 470)
         #else
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity)
+        .modifier(Scrolling())
         .presentationDetents([.large])
         #endif
     }
@@ -87,7 +100,7 @@ struct ExportSheet: View {
             .accessibilityValue((m.exportProgress ?? 0).formatted(.percent.precision(.fractionLength(0))))
             Text("Exporting highlights").font(.title2.bold())
             #if os(iOS)
-            Text("Keep the app open until this finishes.").foregroundStyle(.secondary)
+            Text("Keep the app open until this finishes.").foregroundStyle(Color.quiet)
             #endif
             Button("Cancel") { m.cancelExport() }.keyboardShortcut(.cancelAction)
         }
@@ -104,10 +117,10 @@ private struct ExportOptions: View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Export highlights").font(.title2.bold())
-                Text(summary).foregroundStyle(.secondary).monospacedDigit()
+                Text(summary).foregroundStyle(Color.quiet).monospacedDigit()
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 124), spacing: 10)], spacing: 10) {
-                if choice.allowsOriginal { tile(0, "Original", "Copies your footage") }
+                if choice.allowsOriginal { tile(0, "Original", "Full quality") }
                 ForEach(choice.heights, id: \.self) { tile($0, name($0), detail($0)) }
             }
             if choice.height != 0 {
@@ -131,7 +144,7 @@ private struct ExportOptions: View {
                 }
                 .transition(.opacity)
             }
-            Text(note).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(note).font(.callout).foregroundStyle(Color.quiet).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("Cancel") { m.export = nil }.keyboardShortcut(.cancelAction)
                 Spacer()
@@ -151,7 +164,7 @@ private struct ExportOptions: View {
         return Button { choice.height = height } label: {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.headline)
-                Text(detail).font(.caption).foregroundStyle(on ? Color.black.opacity(0.7) : .secondary)
+                Text(detail).font(.caption).foregroundStyle(on ? Color.black.opacity(0.75) : .quiet)
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(12)
             .foregroundStyle(on ? Color.black : .primary)
@@ -237,7 +250,7 @@ private struct ExportDone: View {
                 .accessibilityHidden(true)
             Text("Your highlights are ready").font(.title2.bold())
             Text("\(url.lastPathComponent)  ·  \((fileSize(url.path) ?? 0).formatted(.byteCount(style: .file)))")
-                .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .foregroundStyle(Color.quiet).multilineTextAlignment(.center)
             #if os(iOS)
             Button { save() } label: {
                 Label(saved ? "Saved to Photos" : "Save to Photos", systemImage: saved ? "checkmark" : "photo.badge.plus")

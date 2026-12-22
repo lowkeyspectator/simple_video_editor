@@ -15,6 +15,9 @@ typealias PlatformFont = UIFont
 #endif
 
 extension Color {
+    /// For less important words. The system's own grey is too faint for small text on a light background.
+    static let quiet = Color.primary.opacity(0.68)
+
     static var window: Color {
         #if os(macOS)
         Color(nsColor: .windowBackgroundColor)

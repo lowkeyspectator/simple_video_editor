@@ -25,8 +25,10 @@ private actor Catalogue {
 struct Library: View {
     @EnvironmentObject private var m: Model
     @Environment(\.compact) private var compact
+    @Environment(\.accessibilityReduceMotion) private var still
     @ViewState private var featured: Video?
     @ViewState private var search = ""
+    @FocusState private var searching: Bool
     @ViewState private var order = Order.newest
     enum Order: String, CaseIterable { case newest = "Newest", oldest = "Oldest", name = "Name" }
 
@@ -41,6 +43,22 @@ struct Library: View {
         }
     }
 
+    private var searchField: some View {
+        #if os(macOS)
+        TextField("Search", text: $search).textFieldStyle(.roundedBorder).frame(maxWidth: 220)
+        #else
+        // The system's own field is hard to read here: a pale word on a pale or black background.
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Color.quiet).accessibilityHidden(true)
+            TextField("Search", text: $search, prompt: Text("Search").foregroundStyle(Color.quiet))
+                .focused($searching).submitLabel(.search).autocorrectionDisabled()
+        }
+        .padding(.horizontal, 10).frame(minHeight: 40).frame(maxWidth: 240)
+        .background(Color.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .contentShape(Rectangle()).onTapGesture { searching = true }
+        #endif
+    }
+
     var body: some View {
         GeometryReader { geometry in
             if m.scanning {
@@ -48,7 +66,7 @@ struct Library: View {
             } else if m.videos.isEmpty {
                 Welcome()
             } else if let featured {
-                ScrollView {
+                ScrollViewReader { scroll in ScrollView {
                     Poster(video: featured, hero: true)
                         .frame(height: max(compact ? 380 : 418, geometry.size.height * (compact ? 0.56 : 0.62)))
                     if m.videos.count > 1 {
@@ -59,8 +77,7 @@ struct Library: View {
                                     .accessibilityAddTraits(.isHeader)
                                 Spacer(minLength: 8)
                                 if m.videos.count > 4 {
-                                    TextField("Search", text: $search)
-                                        .textFieldStyle(.roundedBorder).frame(maxWidth: 220)
+                                    searchField
                                     Menu {
                                         Picker("Sort by", selection: $order) {
                                             ForEach(Order.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -70,6 +87,7 @@ struct Library: View {
                                     .menuIndicator(.hidden).fixedSize().accessibilityLabel("Sort videos")
                                 }
                             }
+                            .id("results")
                             let list = listed(besides: featured)
                             if list.isEmpty {
                                 ContentUnavailableView.search(text: search).frame(maxWidth: .infinity)
@@ -87,6 +105,18 @@ struct Library: View {
                     }
                 }
                 .ignoresSafeArea(edges: .top)
+                #if os(iOS)
+                // The keyboard takes half the screen, so the results move up to just below the buttons at the top.
+                .task(id: searching ? search : nil) {
+                    guard searching else { return }
+                    try? await Task.sleep(for: .milliseconds(350))      // until the keyboard is there
+                    guard !Task.isCancelled else { return }
+                    withAnimation(still ? nil : .easeOut(duration: 0.25)) {
+                        scroll.scrollTo("results", anchor: UnitPoint(x: 0, y: min(0.5, 110 / max(1, geometry.size.height))))
+                    }
+                }
+                #endif
+                }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }

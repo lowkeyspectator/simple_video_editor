@@ -295,7 +295,7 @@ private struct ShotRow: View {
         var parts = [String(format: "%.1f s", shot.duration)]
         if shot.pace != 1 { parts.append(shot.pace.formatted() + "×") }
         if shot.loudness == 0 { parts.append("Muted") } else if shot.loudness < 1 { parts.append(shot.loudness.formatted(.percent)) }
-        return parts.joined(separator: "  ·  ")
+        return parts.joined(separator: " · ")
     }
 
     @ViewBuilder private var artwork: some View {
@@ -328,7 +328,7 @@ private struct ShotRow: View {
                     }
                 } else { Text(detail).monospacedDigit() }
             }
-            Spacer()
+            Spacer(minLength: 0)
             Image(systemName: active ? "speaker.wave.2.fill" : "line.3.horizontal")
                 #if os(iOS)
                 // Dragging the row itself scrolls the list, so only the handle reorders.

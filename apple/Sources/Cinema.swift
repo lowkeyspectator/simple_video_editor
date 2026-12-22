@@ -97,6 +97,12 @@ private extension View {
     }
 }
 
+/// How tall the controls at the bottom are, with the space below them.
+struct DockHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
 struct Cinema: View {
     @EnvironmentObject private var m: Model
     @Environment(\.accessibilityReduceMotion) private var still
@@ -219,6 +225,7 @@ struct Cinema: View {
                     #else
                     .padding(.bottom, 8)
                     #endif
+                    .background { GeometryReader { Color.clear.preference(key: DockHeight.self, value: $0.size.height) } }
                 }
             }
             if m.duration > 0, !compact {

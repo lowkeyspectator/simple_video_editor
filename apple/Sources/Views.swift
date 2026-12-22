@@ -105,6 +105,7 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var still
     @ViewState private var receiving = false
     @ViewState private var browsing = false
+    @ViewState private var dock: CGFloat = 0      // how much of the bottom the player's controls take
 
     var body: some View {
         GeometryReader { window in
@@ -124,7 +125,7 @@ struct ContentView: View {
                 }
                     .transition(still ? .opacity : .opacity.combined(with: .scale(scale: 1.04)))
             } else {
-                Cinema(browsing: $browsing)
+                Cinema(browsing: $browsing).onPreferenceChange(DockHeight.self) { dock = $0 }
                     .transition(still ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
             }
         }
@@ -136,14 +137,18 @@ struct ContentView: View {
             if browsing && !m.shots.isEmpty && !compact {
                 Color.clear.contentShape(Rectangle()).onTapGesture { browsing = false }
                     .accessibilityHidden(true)
-                Storyboard(close: { browsing = false })
-                    .frame(width: 330)
-                    .background {
-                        RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color.window)
-                            .shadow(color: .black.opacity(0.28), radius: 20, y: 6)
-                    }
-                    .padding(.top, 90).padding(.bottom, 24).padding(.trailing, 24)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                GeometryReader { area in
+                    // Above the player's controls, unless that leaves too little room for the list.
+                    let above = m.showing != .nothing && area.size.height - 90 - dock > 440
+                    Storyboard(close: { browsing = false })
+                        .frame(width: 350)
+                        .background {
+                            RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color.window)
+                                .shadow(color: .black.opacity(0.28), radius: 20, y: 6)
+                        }
+                        .padding(.top, 90).padding(.bottom, above ? dock + 12 : 24).padding(.trailing, 24)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
                     .transition(still ? .identity : .move(edge: .trailing).combined(with: .opacity))
             }
         }
@@ -224,10 +229,10 @@ struct ToastBar: View {
     let message: String
 
     var body: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 10) {
             Text(message).lineLimit(2)
             if let id = m.justAdded, m.shots.contains(where: { $0.id == id }) {
-                Button("Trim") { m.show(.shot(id)) }
+                Button { m.show(.shot(id)) } label: { Text("Trim").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
                 undo
             } else if m.toastUndoes, m.canUndo { undo }
         }
@@ -238,6 +243,6 @@ struct ToastBar: View {
     }
 
     private var undo: some View {
-        Button { m.undo() } label: { Text("Undo").frame(minHeight: 44).contentShape(Rectangle()) }
+        Button { m.undo() } label: { Text("Undo").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
     }
 }
