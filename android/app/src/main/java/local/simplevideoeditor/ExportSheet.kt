@@ -249,7 +249,7 @@ private fun Head(o: Options, c: Choice) = Column {
 @Composable
 private fun Sizes(o: Options, c: Choice, pick: (Choice) -> Unit, modifier: Modifier = Modifier) {
     val all = listOf(0).filter { o.original } + o.plan.heights
-    val across = if (LocalDensity.current.fontScale > 1.3f) 2 else when (all.size) { 1 -> 1; 2, 4 -> 2; else -> 3 }
+    val across = if (LocalDensity.current.fontScale > LARGE) 2 else when (all.size) { 1 -> 1; 2, 4 -> 2; else -> 3 }
     Column(modifier.selectableGroup(), Arrangement.spacedBy(8.dp)) {
         for (row in all.chunked(across)) Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), Arrangement.spacedBy(8.dp)) {
             for (h in row) Tile(
@@ -328,17 +328,17 @@ private fun Frame(ratio: Double, dashed: Boolean) {
 }
 
 @Composable
-private fun Setting(icon: ImageVector, text: String, modifier: Modifier, end: @Composable () -> Unit) =
+private fun Setting(icon: ImageVector, text: String, modifier: Modifier, end: @Composable () -> Unit = {}, below: @Composable () -> Unit = {}) =
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).then(modifier).heightIn(min = 54.dp)
         .padding(start = 14.dp, end = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(text, Modifier.weight(1f).padding(vertical = 8.dp), style = MaterialTheme.typography.bodyLarge)
+        Column(Modifier.weight(1f).padding(vertical = 8.dp)) { Text(text, style = MaterialTheme.typography.bodyLarge); below() }
         end()
     }
 
 @Composable
 private fun OnOff(text: Int, icon: ImageVector, on: Boolean, change: (Boolean) -> Unit) =
-    Setting(icon, stringResource(text), Modifier.toggleable(on, role = Role.Switch, onValueChange = change)) { Switch(on, null) }
+    Setting(icon, stringResource(text), Modifier.toggleable(on, role = Role.Switch, onValueChange = change), { Switch(on, null) })
 
 @Composable
 private fun Rate(plan: Plan, c: Choice, pick: (Choice) -> Unit) {
@@ -350,7 +350,7 @@ private fun Rate(plan: Plan, c: Choice, pick: (Choice) -> Unit) {
             else -> stringResource(R.string.export_rate_same, plan.fps)
         }
     }
-    Setting(Icons.Fast, stringResource(R.string.export_rate), Modifier.clickable(role = Role.DropdownList) { open = true }) {
+    val value = @Composable {
         Box {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(name(c.fps), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium.digits)
@@ -359,6 +359,9 @@ private fun Rate(plan: Plan, c: Choice, pick: (Choice) -> Unit) {
             Menu(open, { open = false }) { Options(listOf(0) + plan.rates.asReversed(), c.fps, { name(it) }) { pick(c.copy(fps = it)) } }
         }
     }
+    val change = Modifier.clickable(role = Role.DropdownList) { open = true }
+    if (LocalDensity.current.fontScale > LARGE) Setting(Icons.Fast, stringResource(R.string.export_rate), change, below = value)
+    else Setting(Icons.Fast, stringResource(R.string.export_rate), change, value)
 }
 
 /** What is good to know before pressing Export. */

@@ -53,6 +53,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -112,12 +113,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import kotlin.math.abs
 import kotlin.math.max
@@ -152,7 +153,7 @@ fun ReelStrip(editor: Editor, spots: Spots, modifier: Modifier = Modifier) {
 @Composable
 private fun Fixed(content: @Composable () -> Unit) {
     val d = LocalDensity.current
-    CompositionLocalProvider(LocalDensity provides Density(d.density, min(d.fontScale, 1.3f)), content)
+    CompositionLocalProvider(LocalDensity provides Density(d.density, min(d.fontScale, LARGE)), content)
 }
 
 @Composable
@@ -186,7 +187,7 @@ private fun Count(editor: Editor, modifier: Modifier, open: () -> Unit) {
 @Composable
 private fun Rolling(text: String, style: TextStyle, color: Color = Color.Unspecified) = AnimatedContent(text, transitionSpec = {
     (slideInVertically { it / 2 } + fadeIn()) togetherWith (slideOutVertically { -it / 2 } + fadeOut()) using SizeTransform(clip = false)
-}, label = "words") { Text(it, color = color, style = style, maxLines = 1, softWrap = false) }
+}, label = "words") { Text(it, color = color, autoSize = TextAutoSize.StepBased(10.sp, style.fontSize, 0.5.sp), maxLines = 1, softWrap = false, style = style) }
 
 @Composable
 private fun Strip(editor: Editor, spots: Spots, playing: Boolean, sides: Dp, modifier: Modifier = Modifier, faded: Boolean = false) {
@@ -306,7 +307,9 @@ fun ReelBar(editor: Editor, spots: Spots, modifier: Modifier = Modifier) {
         Surface(Modifier.fillMaxWidth(), RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 8.dp) {
             BoxWithConstraints(Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
                 val wide = maxWidth >= 600.dp
-                val words = maxWidth >= 480.dp * LocalDensity.current.fontScale
+                val scale = LocalDensity.current.fontScale
+                val words = maxWidth >= 480.dp * scale
+                val word = maxWidth >= 182.dp + 164.dp * scale
                 val strip = @Composable { m: Modifier, sides: Dp -> Strip(editor, spots, false, sides, m, faded = wide) }
                 Column(Modifier.padding(vertical = 12.dp), Arrangement.spacedBy(10.dp)) {
                     Row(Modifier.padding(start = 8.dp, end = 16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
@@ -316,7 +319,8 @@ fun ReelBar(editor: Editor, spots: Spots, modifier: Modifier = Modifier) {
                         if (words) QuietButton(stringResource(R.string.play_all), { editor.playReel() }, reel, Icons.Play)
                         else RoundButton(Icons.Play, stringResource(R.string.play_all), { editor.playReel() }, reel, 56.dp, 28.dp,
                             back = MaterialTheme.colorScheme.secondaryContainer, front = MaterialTheme.colorScheme.onSecondaryContainer)
-                        MainButton(stringResource(R.string.export), editor::openExport, icon = Icons.Export)
+                        if (word) MainButton(stringResource(R.string.export), editor::openExport, icon = Icons.Export)
+                        else RoundButton(Icons.Export, stringResource(R.string.export), editor::openExport, size = 56.dp, iconSize = 26.dp, back = Tint.yellow, front = Tint.ink)
                     }
                     if (!wide) strip(Modifier, 16.dp)
                 }
@@ -332,7 +336,8 @@ private fun Summary(editor: Editor, modifier: Modifier, open: () -> Unit) {
     val show = stringResource(R.string.clips_show)
     Column(modifier.clip(MaterialTheme.shapes.medium).clickable(onClickLabel = show, onClick = open).padding(horizontal = 12.dp, vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.highlights), Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(stringResource(R.string.highlights), Modifier.weight(1f, fill = false), autoSize = TextAutoSize.StepBased(14.sp, 22.sp, 0.5.sp), maxLines = 1, softWrap = false,
+                style = MaterialTheme.typography.titleLarge)
             Icon(Icons.Up, null, Modifier.padding(start = 2.dp).size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Rolling(summed(editor), MaterialTheme.typography.bodyMedium.digits, MaterialTheme.colorScheme.onSurfaceVariant)

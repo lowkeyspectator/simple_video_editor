@@ -197,7 +197,7 @@ object Media {
         else context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         }
-    } catch (_: Exception) { null } ?: uri.lastPathSegment ?: "Video"
+    } catch (_: Exception) { null } ?: uri.lastPathSegment?.takeIf { it.any(Char::isLetter) } ?: "Video"
 }
 
 /** Where a clip's footage can be read from. */

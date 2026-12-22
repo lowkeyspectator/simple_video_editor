@@ -141,6 +141,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInputModeManager
@@ -154,6 +155,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -161,6 +163,7 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.round
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.toRect
@@ -318,7 +321,7 @@ fun PlayerScreen(editor: Editor, spots: Spots, chrome: () -> Float, modifier: Mo
             val area = when {
                 covering -> IntRect(0, 0, w, h)
                 low -> IntRect(0, edges.getTop(this) + gap, w, h - desk.height)
-                else -> IntRect(left, bar.height, left + room, h - desk.height)
+                else -> IntRect(left, bar.height, left + room, h - desk.height - if (beside) 12.dp.roundToPx() else gap)
             }
             look.area = area
             glide.go(fit(deck.shape, area, margin), if (beside) 16.dp.toPx() else 0f, window)
@@ -948,7 +951,7 @@ private fun exact(t: Double): String {
 /** Plays just the clip, and says how long it is. */
 @Composable
 private fun Preview(editor: Editor, modifier: Modifier = Modifier) {
-    val tenths by remember(editor) { derivedStateOf { ((editor.selection?.length ?: 0.0) * 10).roundToInt() } }
+    val tenths by remember(editor) { derivedStateOf { ((editor.selection?.length ?: 0.0) / (editor.editing?.pace ?: 1.0) * 10).roundToInt() } }
     Surface(editor::preview, modifier.minimumInteractiveComponentSize(), shape = CircleShape, color = Tint.yellow.copy(alpha = 0.16f), contentColor = Tint.yellow) {
         Row(Modifier.heightIn(min = 36.dp).padding(start = 10.dp, end = 14.dp), Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
             Icon(Icons.Play, null, Modifier.size(20.dp))
@@ -1016,11 +1019,16 @@ private fun Slot(
         .semantics { contentDescription = said }.heightIn(min = 56.dp).padding(horizontal = 2.dp, vertical = 6.dp),
         Arrangement.spacedBy(3.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
         CompositionLocalProvider(LocalContentColor provides if (enabled) front else front.copy(alpha = 0.38f)) {
-            Box(Modifier.height(24.dp), Alignment.Center) { content() }
-            Label(label)
+            Box(Modifier.heightIn(min = 24.dp), Alignment.Center) { content() }
+            if (LocalDensity.current.fontScale <= LARGE) Label(label)
         }
     }
 }
+
+/** What is set, in place of an icon. */
+@Composable
+private fun Setting(text: String, usual: Boolean) = Text(text, color = if (usual) LocalContentColor.current else Tint.yellow, maxLines = 1, softWrap = false,
+    autoSize = TextAutoSize.StepBased(10.sp, 16.sp, 0.5.sp), style = MaterialTheme.typography.titleMedium.digits.copy(lineHeight = 1.15.em))
 
 /** Shrinks rather than being cut off, and stays away where even that isn't enough. */
 @Composable
@@ -1034,7 +1042,7 @@ private fun Label(text: String) {
 @Composable
 private fun Rate(editor: Editor, look: Look) = Choices(look, { open ->
     Slot(stringResource(R.string.player_speed), open, Modifier.fillMaxWidth(), stringResource(R.string.player_speed_said, plain(editor.rate))) {
-        Text(times(editor.rate), color = if (editor.rate == 1f) LocalContentColor.current else Tint.yellow, style = MaterialTheme.typography.titleMedium.digits, maxLines = 1)
+        Setting(times(editor.rate), editor.rate == 1f)
     }
 }, Modifier.fillMaxWidth()) { Options(Marks.rates.reversed(), editor.rate, { times(it) }, editor::play) }
 
@@ -1069,7 +1077,7 @@ private fun SkipButton(editor: Editor, direction: Int) {
         colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.Transparent, contentColor = LocalContentColor.current), interactionSource = touch) {
         Box(contentAlignment = Alignment.Center) {
             Icon(Icons.Skip, null, Modifier.size(38.dp).graphicsLayer { scaleX = -direction.toFloat(); rotationZ = 38f * turn.value * direction })
-            BasicText(plain(editor.jump), Modifier.width(19.dp).padding(top = 5.dp).clearAndSetSemantics {}, MaterialTheme.typography.labelMedium.digits.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center),
+            BasicText(plain(editor.jump), Modifier.width(19.dp).padding(top = 5.dp).clearAndSetSemantics {}, MaterialTheme.typography.labelMedium.digits.copy(textAlign = TextAlign.Center),
                 maxLines = 1, softWrap = false, color = { Color.White }, autoSize = TextAutoSize.StepBased(6.sp, 11.sp, 0.25.sp))
         }
     }
@@ -1152,7 +1160,9 @@ private fun AddLast(editor: Editor, look: Look, modifier: Modifier) = Row(modifi
     Button(editor::grab, ButtonShapes(RoundedCornerShape(round, slight, slight, round), RoundedCornerShape(tight, slight, slight, tight)),
         Modifier.weight(1f).fillMaxHeight().semantics { onClick(how) { editor.grab(); true } }, n > 0, colors, null,
         contentPadding = PaddingValues(start = 18.dp, end = 12.dp)) {
-        Text(words, maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(10.sp, 16.sp, 0.5.sp), style = MaterialTheme.typography.labelLarge.digits)
+        val large = LocalDensity.current.fontScale > LARGE
+        Text(words, textAlign = TextAlign.Center, maxLines = if (large) 2 else 1, softWrap = large, autoSize = TextAutoSize.StepBased(10.sp, 16.sp, 0.5.sp),
+            style = MaterialTheme.typography.labelLarge.digits.copy(lineHeight = 1.15.em))
     }
     Choices(look, { open ->
         Button(open, ButtonShapes(RoundedCornerShape(slight, round, round, slight), RoundedCornerShape(slight, tight, tight, slight)),
@@ -1176,7 +1186,7 @@ private fun Tools(editor: Editor, look: Look, modifier: Modifier) {
             shape = RoundedCornerShape(outer, inner, inner, outer), back = back)
         Choices(look, { open ->
             Slot(stringResource(R.string.player_speed), open, all, stringResource(R.string.player_speed_clip_said, plain(s.pace)), shape = RoundedCornerShape(inner), back = back) {
-                Text(times(s.pace), color = if (s.pace == 1.0) LocalContentColor.current else Tint.yellow, style = MaterialTheme.typography.titleMedium.digits, maxLines = 1)
+                Setting(times(s.pace), s.pace == 1.0)
             }
         }, each) { Options(Marks.paces.reversed(), s.pace, { times(it) }) { editor.pace(s.id, it) } }
         Choices(look, { open ->

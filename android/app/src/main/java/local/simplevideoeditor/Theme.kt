@@ -2,6 +2,7 @@ package local.simplevideoeditor
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
@@ -9,6 +10,7 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -83,8 +85,12 @@ val TextStyle.digits get() = copy(fontFeatureSettings = "tnum")
 @Composable
 fun HighlightsTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) = MaterialTheme(
     colorScheme = if (dark) local.simplevideoeditor.dark else light,
-    motionScheme = MotionScheme.expressive(), shapes = shapes, typography = type, content = content,
-)
+    motionScheme = MotionScheme.expressive(), shapes = shapes, typography = type,
+) { Readable(content) }
 
 @Composable
-fun CinemaTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme = cinema, content = content)
+fun CinemaTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme = cinema) { Readable(content) }
+
+/** Words and icons are black unless something says otherwise, also in the dark. */
+@Composable
+private fun Readable(content: @Composable () -> Unit) = CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, content)

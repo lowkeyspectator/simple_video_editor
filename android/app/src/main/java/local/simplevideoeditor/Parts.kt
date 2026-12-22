@@ -89,6 +89,9 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 
+/** Beyond this, letters are so large that things have to be arranged differently. */
+const val LARGE = 1.3f
+
 // Buttons
 
 /** The one thing most people want to do next. */
