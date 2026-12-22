@@ -1,13 +1,19 @@
 name: Windows app
+# A push starts this only when it changes something that is built or tested here, so not for texts, for what only the
+# Microsoft Store gets, or for the other apps. And then only the parts that it touches are tested again.
+# A tag whose name begins with windows-test- tests everything, which every release needs:
+#   git push origin <commit>:refs/tags/windows-test-1.2
 on:
   push:
     branches: [native-windows]
+    tags: [windows-test-*]
+    paths: [windows/App/**, windows/Core/**, windows/Media/**, windows/Tests/**, windows/Directory.*, windows/package.ps1, windows/setup.*, '!windows/Tests/Windows/store.ps1', '!**.md']
 permissions:
   contents: read
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
-# Of every test only one runs at a time, and of those that wait only the newest: many pushes come at once.
+# In every part that it touches itself, a newer push takes the place of an older one. A tag has a line of its own.
 jobs:
   changed:
     name: What changed
@@ -27,14 +33,15 @@ jobs:
       - id: look
         env: { BEFORE: "${{ github.event.before }}" }
         run: |
-          # Only what a push touches is tested again. An empty commit tests everything.
-          files=$(git diff --name-only "$BEFORE" HEAD || true)
+          # Nothing in here means everything: for a tag, or when nobody knows any more what was there before.
+          files=
+          if [ "$GITHUB_REF_TYPE" = branch ]; then files=$(git diff --name-only "$BEFORE" HEAD | grep -v '\.md$' || true); fi
           part() { if [ -z "$files" ] || grep -qE "$2" <<< "$files"; then echo "$1=true" >> "$GITHUB_OUTPUT"; fi; }
           part core '^windows/(Core|Tests/(Core|videos))/'
-          part media '^windows/(Media|Tests/Media|Core/Sound)/'
+          part media '^windows/(Media|Tests/(Media|videos)|Core/Sound)/'
           part app '^windows/App/'
-          part joined '^windows/(Core/Mp4|Tests/(Core|Windows/watch|videos))'
-          part package '^windows/(Core/|Media/|App/([^T]|T[^o])|package|Directory|Tests/Whole/|Tests/Windows/(start|whole))|^LICENSE'
+          part joined '^windows/(Core/Mp4/|Tests/(Core/(Hevc|Join|Samples)|Windows/watch|videos/))'
+          part package '^windows/(Core/|Media/|App/([^T]|T[^o])|package|Directory|Tests/Whole/|Tests/Windows/(start|whole))'
           part setup '^windows/(setup|Tests/Windows/(install|desk|greeting|update))'
           part greeting '^windows/Tests/Windows/greeting'
           cat "$GITHUB_OUTPUT"
@@ -59,6 +66,7 @@ jobs:
     name: Core
     needs: [changed, videos]
     if: needs.changed.outputs.core == 'true' || needs.changed.outputs.joined == 'true'
+    concurrency: { group: "core-${{ github.ref_type }}", cancel-in-progress: true }
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -77,7 +85,7 @@ jobs:
     name: Joined videos (${{ matrix.os }}, ${{ matrix.part }})
     needs: [changed, core]
     if: ${{ !cancelled() && needs.changed.outputs.joined == 'true' }}
-    concurrency: { group: "joined-${{ matrix.part }}-${{ matrix.os }}" }
+    concurrency: { group: "joined-${{ matrix.part }}-${{ matrix.os }}-${{ github.ref_type }}", cancel-in-progress: true }
     strategy:
       fail-fast: false
       matrix: { os: [windows-latest, windows-11-vs2026-arm], part: [play, read] }
@@ -110,7 +118,7 @@ jobs:
     name: Media (${{ matrix.os }})
     needs: [changed, videos]
     if: needs.changed.outputs.media == 'true'
-    concurrency: { group: "media-${{ matrix.os }}" }
+    concurrency: { group: "media-${{ matrix.os }}-${{ github.ref_type }}", cancel-in-progress: true }
     strategy:
       fail-fast: false
       matrix: { os: [windows-latest, windows-11-vs2026-arm] }
@@ -130,7 +138,7 @@ jobs:
     name: App (${{ matrix.os }})
     needs: changed
     if: needs.changed.outputs.app == 'true'
-    concurrency: { group: "app-${{ matrix.os }}" }
+    concurrency: { group: "app-${{ matrix.os }}-${{ github.ref_type }}", cancel-in-progress: true }
     strategy:
       fail-fast: false
       matrix: { os: [windows-latest, windows-11-vs2026-arm] }
@@ -152,7 +160,7 @@ jobs:
     needs: changed
     if: needs.changed.outputs.package == 'true' || needs.changed.outputs.setup == 'true'
     # Those for the installer wait in a line of their own. Otherwise the next push would take their place, and nobody would try the installer.
-    concurrency: { group: "zip-${{ matrix.os }}${{ needs.changed.outputs.setup == 'true' && '-setup' || '' }}" }
+    concurrency: { group: "zip-${{ matrix.os }}${{ needs.changed.outputs.setup == 'true' && '-setup' || '' }}-${{ github.ref_type }}", cancel-in-progress: true }
     strategy:
       fail-fast: false
       matrix: { os: [windows-latest, windows-11-vs2026-arm] }
@@ -176,7 +184,7 @@ jobs:
     needs: [videos, package]
     # Also if one of the two packages failed, to know about the other.
     if: ${{ !cancelled() && needs.videos.result == 'success' && (needs.package.result == 'success' || needs.package.result == 'failure') }}
-    concurrency: { group: "whole-${{ matrix.os }}" }
+    concurrency: { group: "whole-${{ matrix.os }}-${{ github.ref_type }}", cancel-in-progress: true }
     strategy:
       fail-fast: false
       matrix: { os: [windows-latest, windows-11-vs2026-arm] }
@@ -204,7 +212,7 @@ jobs:
     needs: [changed, package]
     # Only when the installer itself changed, or for a release. Also if the app doesn't start, to know about the rest.
     if: ${{ !cancelled() && needs.changed.outputs.setup == 'true' && (needs.package.result == 'success' || needs.package.result == 'failure') }}
-    concurrency: { group: "installer" }
+    concurrency: { group: "installer-${{ github.ref_type }}", cancel-in-progress: true }
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
@@ -219,7 +227,7 @@ jobs:
     name: Install (${{ matrix.os }})
     needs: installer
     if: ${{ !cancelled() && needs.installer.result == 'success' }}
-    concurrency: { group: "install-${{ matrix.os }}" }
+    concurrency: { group: "install-${{ matrix.os }}-${{ github.ref_type }}", cancel-in-progress: true }
     strategy:
       fail-fast: false
       matrix: { os: [windows-latest, windows-11-vs2026-arm] }
@@ -254,7 +262,7 @@ jobs:
     name: Update from the last release (${{ matrix.os }})
     needs: [videos, installer]
     if: ${{ !cancelled() && needs.videos.result == 'success' && needs.installer.result == 'success' }}
-    concurrency: { group: "update-${{ matrix.os }}" }
+    concurrency: { group: "update-${{ matrix.os }}-${{ github.ref_type }}", cancel-in-progress: true }
     strategy:
       fail-fast: false
       matrix: { os: [windows-latest, windows-11-vs2026-arm] }
@@ -283,7 +291,7 @@ jobs:
     needs: [changed, installer]
     if: ${{ !cancelled() && needs.changed.outputs.greeting == 'true' && needs.installer.result == 'success' }}
     continue-on-error: true
-    concurrency: { group: "greeting-${{ matrix.os }}" }
+    concurrency: { group: "greeting-${{ matrix.os }}-${{ github.ref_type }}", cancel-in-progress: true }
     strategy:
       fail-fast: false
       matrix: { os: [windows-latest, windows-11-vs2026-arm] }
