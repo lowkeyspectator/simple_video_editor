@@ -1,0 +1,49 @@
+name: Windows pictures
+# Takes the pictures for the Microsoft Store. windows/Pictures/README.md says how to use it.
+on:
+  push:
+    branches: [windows-store-pictures]
+permissions:
+  contents: read
+concurrency: { group: windows-pictures, cancel-in-progress: true }
+env:
+  # The version of the app in the pictures: its release, and the checksum of its download for Arm, as the release page shows it.
+  RELEASE: windows-v1.0
+  SHA256: 9e57af2a7d2c2dd933a42639448984ade1e43b35006d88fc20fd8a3f835fe741
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+jobs:
+  pictures:
+    name: Pictures
+    # The one with the looks of Windows 11. The others are Windows Server.
+    runs-on: windows-11-vs2026-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get the app
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download $env:RELEASE --pattern '*-windows-arm64.zip' --output app.zip
+          if ((Get-FileHash app.zip).Hash -ne $env:SHA256) { throw 'This is not the download that belongs to the checksum.' }
+          Expand-Archive app.zip app
+      - name: Build the film check
+        shell: cmd
+        run: windows\Pictures\check.cmd
+      - name: Try the films with Windows' own player
+        shell: pwsh
+        run: |
+          $check = (Resolve-Path check.exe).Path
+          $failed = Get-ChildItem windows\Pictures\films\*.mp4 | ForEach-Object -Parallel { & $using:check $_.FullName | Out-Host; if ($LASTEXITCODE) { $_.Name } } -ThrottleLimit 4
+          if ($failed) { throw "Not fine: $failed" }
+      - name: Take the pictures
+        shell: pwsh
+        run: |
+          dotnet build windows/Pictures -c Release --nologo -v quiet -clp:'NoSummary;ErrorsOnly'
+          if ($LASTEXITCODE) { exit 1 }
+          $tool = Get-ChildItem windows\artifacts\bin\Pictures -Recurse -Filter pictures.exe | Select-Object -First 1
+          & $tool.FullName (Get-ChildItem app -Recurse -Filter simple_video_editor.exe).FullName windows\Pictures\films pictures
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: pictures, path: pictures, if-no-files-found: ignore }
