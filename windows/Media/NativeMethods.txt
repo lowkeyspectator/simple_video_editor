@@ -132,3 +132,6 @@ DeleteObject
 MFCreateDXGISurfaceBuffer
 // The sound of MP4 files, packet by packet
 IMFTransform
+// Another index for the pictures of long videos
+MFCreateMFByteStreamOnStream
+MFCreateSourceReaderFromByteStream

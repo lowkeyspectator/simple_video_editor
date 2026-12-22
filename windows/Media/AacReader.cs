@@ -225,10 +225,8 @@ internal sealed unsafe class AacReader : ISoundSource
 /// <summary>Opens the sound of videos in the quickest way that each of them allows.</summary>
 internal static class Sounds
 {
-    /// <summary>How many packets to remember the places of. Three hours have half a million, and they take 6 MB.</summary>
-    private const int Most = 1_500_000;
-    // The one that was used last comes last.
-    private static readonly List<(string File, long Bytes, DateTime Modified, Packets? Packets)> known = [];
+    /// <summary>Those of the videos used last. Three hours have half a million packets, and they take 6 MB.</summary>
+    private static readonly Remembered<Packets> known = new(file => Movie.TryRead(file) is { } movie ? Packets.Of(movie) : null, p => 12L * p.Count, 18_000_000);
 
     public static ISoundSource Open(MediaInfo video)
     {
@@ -241,29 +239,5 @@ internal static class Sounds
     }
 
     /// <summary>Null when Windows has to find the sound in the file.</summary>
-    public static Packets? PacketsOf(string file)
-    {
-        var now = new FileInfo(file);
-        var (bytes, modified) = now.Exists ? (now.Length, now.LastWriteTimeUtc) : default;
-        lock (known)
-        {
-            var i = known.FindIndex(k => k.File == file && k.Bytes == bytes && k.Modified == modified);
-            if (i >= 0)
-            {
-                var found = known[i];
-                known.RemoveAt(i);
-                known.Add(found);
-                return found.Packets;
-            }
-        }
-        var packets = Movie.TryRead(file) is { } movie ? Packets.Of(movie) : null;
-        lock (known)
-        {
-            known.RemoveAll(k => k.File == file);
-            known.Add((file, bytes, modified, packets));
-            // Short ones count too, or there could be endlessly many of them.
-            while (known.Count > 1 && known.Sum(k => 5000L + (k.Packets?.Count ?? 0)) > Most) known.RemoveAt(0);
-        }
-        return packets;
-    }
+    public static Packets? PacketsOf(string file) => known.Of(file);
 }

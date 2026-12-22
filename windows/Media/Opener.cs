@@ -108,7 +108,7 @@ internal sealed unsafe class Opener(string cache)
         var times = new List<(double, double)>();
         if (track.Timeline.Length == 0) return times;
         var start = track.Timeline[0];
-        using var reader = Mf.Open(file);
+        using var reader = Mf.Open(file, pictures: stream == Mf.Video);
         if (!Mf.Only(reader, stream)) return times;
         // Uncompressed sound comes in other portions than the index lists, so only their size tells how long each one is.
         using var type = track.Loose ? Mf.Native(reader, stream) : null;

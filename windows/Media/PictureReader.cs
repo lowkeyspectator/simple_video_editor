@@ -126,7 +126,7 @@ internal sealed unsafe class PictureReader : IDisposable
 
     private static Com<IMFSourceReader>? Open(string file, Com<IMFDXGIDeviceManager>? chip, bool convert = false, bool makers = false)
     {
-        var reader = Mf.Open(file, chip, convert, makers);
+        var reader = Mf.Open(file, chip, convert, makers, pictures: true);
         if (Mf.Only(reader, Mf.Video))
             // Only videos with ten bits offer the first.
             foreach (var kind in Shallow(reader, file) ? new[] { PInvoke.MFVideoFormat_NV12 } : [PInvoke.MFVideoFormat_P010, PInvoke.MFVideoFormat_NV12])
