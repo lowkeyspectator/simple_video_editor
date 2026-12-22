@@ -32,13 +32,6 @@
     <ProjectReference Include="../Media/Media.csproj" Condition="'$(Standin)' != 'true'" />
     <ProjectReference Include="Tour/Standin/Standin.csproj" Condition="'$(Standin)' == 'true'" />
   </ItemGroup>
-  <!-- WinUI brings its own few words in 86 languages, each in a folder of its own. The app speaks English, and whoever
-       opens its folder should find the app in it. -->
-  <Target Name="OnlyEnglish" AfterTargets="ComputeResolvedFilesToPublishList">
-    <ItemGroup>
-      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.mui' and !$([System.String]::Copy('%(RelativePath)').ToLowerInvariant().StartsWith('en-us'))" />
-    </ItemGroup>
-  </Target>
   <ItemGroup>
     <!-- For the window. As Content it would be listed twice, because it is also the program's icon. -->
     <Content Remove="Assets/icon.ico" />

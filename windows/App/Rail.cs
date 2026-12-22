@@ -185,6 +185,7 @@ public sealed partial class Rail : Grid
 
     // MARK: Dragging
 
+    private static readonly InputCursor arrow = InputSystemCursor.Create(InputSystemCursorShape.Arrow), sideways = InputSystemCursor.Create(InputSystemCursorShape.SizeWestEast);
     private Grid? grabbed;              // a handle, or this for the line itself
     private double down;
     private Selection? initial;
@@ -222,7 +223,7 @@ public sealed partial class Rail : Grid
         if (grabbed is null)
         {
             var near = trimming && Math.Min(Math.Abs(x - start.X - Grip / 2), Math.Abs(x - end.X - Grip / 2)) <= 13;
-            ProtectedCursor = InputSystemCursor.Create(near ? InputSystemCursorShape.SizeWestEast : InputSystemCursorShape.Arrow);
+            ProtectedCursor = near ? sideways : arrow;
             return;
         }
         e.Handled = true;

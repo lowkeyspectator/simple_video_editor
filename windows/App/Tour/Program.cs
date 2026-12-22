@@ -104,6 +104,19 @@ void Part(string name, Action run)
     Console.WriteLine($"        {clock.Elapsed.TotalSeconds:0} s");
 }
 
+Part("start", () =>
+{
+    Desktop.Dark(false);
+    var home = Home("main", videos);
+    for (var round = 1; round <= 2; round++)
+    {
+        using var app = Launch(exe, home);
+        Film($"start-{round}", 3);
+        app.CloseMainWindow();
+        if (!app.WaitForExit(8000)) app.Kill();
+    }
+});
+
 Part("welcome", () =>
 {
     Desktop.Dark(false);

@@ -55,6 +55,22 @@ internal static unsafe partial class Desktop
         return picture;
     }
 
+    /// <summary>Whether something visible has changed between two pictures of the same place.</summary>
+    public static bool Differ(Bitmap a, Bitmap b)
+    {
+        var all = new Rectangle(default, a.Size);
+        BitmapData x = a.LockBits(all, ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb), y = b.LockBits(all, ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+        var changed = 0;
+        for (var row = 0; row < all.Height; row += 7)
+        {
+            byte* p = (byte*)x.Scan0 + (long)row * x.Stride, q = (byte*)y.Scan0 + (long)row * y.Stride;
+            for (var i = 0; i < all.Width * 3; i += 21) if (Math.Abs(p[i] - q[i]) > 6) changed++;
+        }
+        a.UnlockBits(x);
+        b.UnlockBits(y);
+        return changed > 40;
+    }
+
     [StructLayout(LayoutKind.Sequential)] private struct Place { public int X, Y; }
     [DllImport("user32")] private static extern nint WindowFromPoint(Place point);
     [DllImport("user32")] private static extern nint GetAncestor(nint window, uint which);

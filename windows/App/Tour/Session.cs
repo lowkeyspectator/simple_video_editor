@@ -43,6 +43,29 @@ internal sealed class Session : IDisposable
         if (!Desktop.Front(0)) Check(false, "the app's window comes to the front");
     }
 
+    /// <summary>Watches the middle of the screen for some seconds, and keeps a picture whenever it has changed.</summary>
+    public static void Film(string name, double seconds)
+    {
+        var area = System.Drawing.Rectangle.Inflate(Desktop.Whole, -Desktop.Whole.Width / 7, -Desktop.Whole.Height / 20);
+        var clock = Stopwatch.StartNew();
+        System.Drawing.Bitmap? before = null;
+        var taken = new List<(double At, System.Drawing.Bitmap Picture)>();
+        while (clock.Elapsed.TotalSeconds < seconds)
+        {
+            var at = clock.Elapsed.TotalMilliseconds;
+            var now = Desktop.Capture(area);
+            if (before is not null && !Desktop.Differ(before, now)) { now.Dispose(); continue; }
+            taken.Add((at, before = now));
+        }
+        Console.WriteLine($"        {name}: the screen changed after {string.Join(", ", taken.Skip(1).Select(t => $"{t.At:0}"))} ms");
+        foreach (var (at, picture) in taken.Skip(1).Take(14))
+        {
+            using var small = new System.Drawing.Bitmap(picture, picture.Width / 2, picture.Height / 2);
+            small.Save(Path.Combine(Out, $"{name}-{at:0000}.png"), ImageFormat.Png);
+        }
+        foreach (var (_, picture) in taken) picture.Dispose();
+    }
+
     // MARK: Finding things
 
     /// <summary>Menus are windows of their own, so all windows of the app are searched.</summary>
