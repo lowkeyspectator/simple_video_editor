@@ -96,35 +96,39 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
 
     // MARK: Converting
 
+    /// <summary>The graphics chip does as much as it can. If its driver lets us down, the processor starts over.</summary>
     private void Convert(string draft)
     {
-        // The graphics chip does it all if it can. If its driver lets us down, the processor starts over.
-        var gpu = new Gpu();
-        try { Convert(draft, gpu); }
-        catch (Exception e) when (gpu.Real && Worth(e))
+        var unreadable = false;
+        foreach (var (draws, compresses) in new[] { (true, true), (true, false), (false, false) })
         {
-            gpu.Dispose();
-            gpu = new(software: true);
-            Delete(draft);
-            Convert(draft, gpu);
+            using var gpu = new Gpu(software: !draws);
+            if (compresses && !(Encoder.OnChip(PInvoke.MFVideoFormat_H264, gpu) || settings.Smaller && Encoder.OnChip(PInvoke.MFVideoFormat_HEVC, gpu))) continue;
+            if (draws && (unreadable || !gpu.Real)) continue;
+            try { Convert(draft, gpu, compresses); return; }
+            catch (Exception e) when (draws && Worth(e)) { Delete(draft); unreadable = e is Unreadable; }
         }
-        finally { gpu.Dispose(); }
     }
 
-    /// <summary>Whether trying again without the graphics chip could help.</summary>
+    /// <summary>Whether trying again in another way could help.</summary>
     private static bool Worth(Exception problem) => problem is not (OperationCanceledException or IOException or UnauthorizedAccessException)
         && (uint)problem.HResult is not (0x80070070 or 0x80070027);
 
-    private void Convert(string draft, Gpu gpu)
+    /// <param name="chip">Let the graphics chip compress it, too.</param>
+    private void Convert(string draft, Gpu gpu, bool chip)
     {
         var size = reel.Size(settings);
         // Every PC can make H.264, but some can't make HEVC, or not at every size.
-        var smaller = settings.Smaller && Encoder.Can(PInvoke.MFVideoFormat_HEVC, size.Height, gpu);
-        var kind = smaller ? PInvoke.MFVideoFormat_HEVC : PInvoke.MFVideoFormat_H264;
-        Write(draft, gpu, Encoder.OnChip(kind, gpu), new(kind, size.Width, size.Height, reel.Timing(settings), Colours.Usual, false,
+        var hevc = PInvoke.MFVideoFormat_HEVC;
+        var smaller = settings.Smaller && (Encoder.InSoftware(hevc, size.Height) || chip && Encoder.OnChip(hevc, gpu));
+        var kind = smaller ? hevc : PInvoke.MFVideoFormat_H264;
+        Write(draft, gpu, chip && Encoder.OnChip(kind, gpu), new(kind, size.Width, size.Height, reel.Timing(settings), Colours.Usual, false,
             (settings with { Smaller = smaller }).PictureBits(size.Width, size.Height, reel.RateFor(settings), reel.Flow), Sound: reel.HasSound));
         Check(draft, gpu);
     }
+
+    /// <summary>A recording is damaged.</summary>
+    private sealed class Unreadable(Piece piece, double time, Exception problem) : EditorException($"“{piece.Shot.Title}” can't be read at {Clock.Text(time)}. The file seems to be damaged.", problem);
 
     private void Write(string draft, Gpu gpu, bool chip, Recipe recipe)
     {
@@ -142,7 +146,10 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
             cancel.ThrowIfCancellationRequested();
             if (marks.Count == 0 || marks[^1].Piece != piece) marks.Add((encoder.Time, piece, time));
             var reader = readers.For(piece.Source);
-            var picture = reader.At(time, 0, cancel) ?? throw EditorException.NoVideo(piece.Shot.Title);
+            Decoded? picture;
+            try { picture = reader.At(time, 0, cancel); }
+            catch (Exception e) when (e is not OperationCanceledException) { throw new Unreadable(piece, time, e); }
+            if (picture is null) throw EditorException.NoVideo(piece.Shot.Title);
             var place = Reel.Place(piece.Source, size, settings.Fill);
             using (var blank = encoder.Blank(cancel))
             {

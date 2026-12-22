@@ -92,6 +92,7 @@ internal static class Exports
             Check.That(Directory.GetFiles(folder).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal).SequenceEqual(["Game 2.mp4", "Game.mp4"]), "the folder holds " + string.Join(", ", Directory.GetFiles(folder)));
             Check.Near(Movie.Read(Path.Combine(folder, "Game 2.mp4")).Duration, 1.5, 0.05, "length");
         });
+        await Check.Run("Copes with damaged recordings", () => Damage(engine));
         Directory.Delete(Folder, true);
 
         Task Test(string name, Clip[] clips, ExportSettings settings) => Check.Run(name, async () =>
@@ -108,6 +109,53 @@ internal static class Exports
             Check.That(Directory.GetFiles(Folder).Length == 1, "left something behind: " + string.Join(", ", Directory.GetFiles(Folder)));
             File.Delete(file);
         });
+    }
+
+    /// <summary>Bad copies, and cards that were pulled out too early. The engine may say that it can't go on, but it must never crash or hang.</summary>
+    private static async Task Damage(Engine engine)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(Folder, "damage")).FullName;
+        var noisy = File.ReadAllBytes(Films.At("x264.mp4"));
+        new Random(3).NextBytes(noisy.AsSpan(noisy.Length * 2 / 5, noisy.Length / 20));
+        // With the index in front, a file seems to be complete even if its end is missing.
+        var whole = Path.Combine(folder, "whole.mp4");
+        Splicer.Join([new(Films.At("x264.mp4"), 0, 20)], whole);
+        var cut = File.ReadAllBytes(whole);
+        foreach (var (name, data) in new[] { ("noisy.mp4", noisy), ("short.mp4", cut[..(cut.Length * 3 / 5)]) })
+        {
+            var file = Path.Combine(folder, name);
+            File.WriteAllBytes(file, data);
+            MediaInfo video;
+            try { video = await engine.OpenAsync(file); }
+            catch (EditorException e) { Check.Note($"{name}: {e.Message}"); continue; }
+            var numbers = new List<int>();
+            var end = "";
+            await Task.Run(() =>
+            {
+                using var gpu = new Gpu();
+                using var eye = new Eye(gpu, video);
+                try { for (var i = 0; i < video.Frames.Count; i++) numbers.Add(eye.Number(video.Frames.At(i))); }
+                catch (Exception e) { end = $", then {e.GetType().Name}: {e.Message}"; }
+            });
+            Check.Note($"{name}: {video.Duration:0.0} s, numbers {Facts.Ranges(numbers)}{end}");
+            Check.That(numbers.Take(200).Index().All(n => n.Item == n.Index), "even the good part is wrong");
+            var picture = await engine.PictureAsync(new(file, 19, 160, 0));
+            Check.Note($"a small picture of its end: {(picture is null ? "none" : "#" + Films.Number(picture))}; {(await engine.MomentsAsync(file)).Count} moments");
+            foreach (var settings in new[] { Small, ExportSettings.Original })
+            {
+                var target = Path.Combine(folder, "made.mp4");
+                var watch = Stopwatch.StartNew();
+                try
+                {
+                    await engine.ExportAsync(await Plan(engine, [new(file, 7, 14)]), settings, target);
+                    Check.Note($"exported in {watch.Elapsed.TotalSeconds:0.0} s: {Movie.Read(target).Duration:0.0} s");
+                }
+                catch (EditorException e) { Check.Note($"after {watch.Elapsed.TotalSeconds:0.0} s: {e.Message} {e.InnerException?.Message}"); }
+                File.Delete(target);
+            }
+            Check.That(Directory.GetFiles(folder).Length == 2, "left something behind: " + string.Join(", ", Directory.GetFiles(folder)));
+            File.Delete(file);
+        }
     }
 
     private sealed class Direct(Action<double> report) : IProgress<double> { public void Report(double value) => report(value); }

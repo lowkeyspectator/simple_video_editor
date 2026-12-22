@@ -33,7 +33,6 @@ internal sealed unsafe class Encoder : IDisposable
     private const int Tallest = 2560;
 
     private readonly Recipe recipe;
-    private readonly Com<IMFByteStream> disk;
     private readonly Com<IMFSinkWriter> sink;
     private readonly Com<IMFVideoSampleAllocatorEx> pool;
     private readonly uint video, sound;
@@ -47,9 +46,9 @@ internal sealed unsafe class Encoder : IDisposable
     /// <summary>Whether the graphics chip can compress this kind of video.</summary>
     public static bool OnChip(Guid kind, Gpu gpu) => gpu.Manager is not null && Mf.Names(PInvoke.MFT_CATEGORY_VIDEO_ENCODER, kind, input: false, hardware: true).Count > 0;
 
-    /// <summary>Whether anything on this PC can.</summary>
-    public static bool Can(Guid kind, int height, Gpu gpu) => OnChip(kind, gpu)
-        || Mf.Names(PInvoke.MFT_CATEGORY_VIDEO_ENCODER, kind, input: false, hardware: false).Count > 0 && (kind != PInvoke.MFVideoFormat_HEVC || height <= Tallest);
+    /// <summary>Whether the processor can. Every PC has what it takes for H.264.</summary>
+    public static bool InSoftware(Guid kind, int height) => (kind != PInvoke.MFVideoFormat_HEVC || height <= Tallest)
+        && Mf.Names(PInvoke.MFT_CATEGORY_VIDEO_ENCODER, kind, input: false, hardware: false).Count > 0;
 
     /// <param name="chip">Encode on the graphics chip. The pictures are textures then.</param>
     public Encoder(string file, Recipe recipe, Com<IMFDXGIDeviceManager>? chip)
@@ -59,22 +58,13 @@ internal sealed unsafe class Encoder : IDisposable
         options.Ptr->SetGUID(PInvoke.MF_TRANSCODE_CONTAINERTYPE, PInvoke.MFTranscodeContainerType_MPEG4);
         // The number of pictures is limited, and that alone keeps us from running ahead.
         options.Ptr->SetUINT32(PInvoke.MF_SINK_WRITER_DISABLE_THROTTLING, 1);
-        // With the index in front, a video can be watched while it is still being downloaded.
-        options.Ptr->SetUINT32(PInvoke.MF_MPEG4SINK_MOOV_BEFORE_MDAT, 1);
         if (chip is not null)
         {
             options.Ptr->SetUnknown(PInvoke.MF_SINK_WRITER_D3D_MANAGER, chip.Unknown);
             options.Ptr->SetUINT32(PInvoke.MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1);
         }
-        // Windows writes the index last and then makes room for it. So it has to read the file too, which its own way of
-        // opening one doesn't allow.
-        IMFByteStream* bytes;
-        PInvoke.MFCreateFile(MF_FILE_ACCESSMODE.MF_ACCESSMODE_READWRITE, MF_FILE_OPENMODE.MF_OPENMODE_DELETE_IF_EXIST, MF_FILE_FLAGS.MF_FILEFLAGS_NONE, file, &bytes).ThrowOnFailure();
-        disk = new(bytes);
         IMFSinkWriter* writer;
-        var result = PInvoke.MFCreateSinkWriterFromURL(file, bytes, options, &writer);
-        if (result.Failed) disk.Dispose();
-        result.ThrowOnFailure();
+        PInvoke.MFCreateSinkWriterFromURL(file, null, options, &writer).ThrowOnFailure();
         sink = new(writer);
         try
         {
@@ -95,7 +85,7 @@ internal sealed unsafe class Encoder : IDisposable
             writer->BeginWriting();
             pool = Pool(given, chip);
         }
-        catch { sink.Dispose(); disk.Dispose(); throw; }
+        catch { sink.Dispose(); throw; }
     }
 
     private Com<IMFMediaType> Pictures(Guid kind)
@@ -232,6 +222,5 @@ internal sealed unsafe class Encoder : IDisposable
     {
         sink.Dispose();
         pool.Dispose();
-        disk.Dispose();
     }
 }

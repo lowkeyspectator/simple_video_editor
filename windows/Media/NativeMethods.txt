@@ -8,7 +8,6 @@ MFCreate2DMediaBuffer
 MFCreateDXGIDeviceManager
 MFCreateSourceReaderFromURL
 MFCreateSinkWriterFromURL
-MFCreateFile
 MFCreateVideoSampleAllocatorEx
 MFTEnumEx
 IMFSourceReader
