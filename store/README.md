@@ -24,3 +24,10 @@ The app looks for new videos when it opens. On a simulator, copy the sample vide
     xcrun simctl io DEVICE screenshot --type=png picture.png
 
 Apple takes 1206 × 2622 pixels for an iPhone and 2752 × 2064 for an iPad on its side, without transparency. For Google Play, use the landscapes and not the football match: Google can reject an app whose pictures look made for children.
+
+## Apple's review
+
+- Reviewers open the app on an iPad with no videos on it, so they need one. The note to them links to `Sunday-match.mp4` on the branch `sample-video`, and the same file is attached in App Store Connect, which takes at most 10 MB. Keep the branch while a version is in review. The film was made in `footage/` with `film . 6 24 78 0.75 1280 720 0 Sunday-match.mp4`, after building `film` as `make.sh` does.
+- The build has to be uploaded with `UPLOAD=store`. One uploaded with `UPLOAD=test` can never be submitted.
+- The version on the App Store page has to be the one of the build, and Apple takes each build number only once.
+- The version is set to "Manually release", so approval alone doesn't make it public.
