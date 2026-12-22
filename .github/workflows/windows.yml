@@ -215,39 +215,6 @@ jobs:
         run: windows/setup.ps1 zips
       - uses: actions/upload-artifact@v7
         with: { path: windows/artifacts/package/*-setup.exe, archive: false }
-  # Only once: does the test notice the app that took the Arm machine down (the first one), and does today's app always get through?
-  proof:
-    name: Proof (${{ matrix.run }}, ${{ matrix.try }})
-    strategy:
-      fail-fast: false
-      matrix: { include: [{ run: 51002644547, try: 1 }, { run: 51008418027, try: 1 }, { run: 51008418027, try: 2 }] }
-    runs-on: windows-11-vs2026-arm
-    timeout-minutes: 4
-    permissions: { contents: read, actions: read }
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with: { pattern: simple_video_editor-*-setup.exe, path: setup, merge-multiple: true, run-id: "${{ matrix.run }}", github-token: "${{ github.token }}" }
-      - name: Install it by hand
-        if: ${{ !cancelled() }}
-        shell: pwsh
-        timeout-minutes: 3
-        run: windows/Tests/Windows/install.ps1 setup install
-      - name: Open a video with it
-        if: ${{ !cancelled() }}
-        shell: pwsh
-        timeout-minutes: 3
-        run: windows/Tests/Windows/install.ps1 setup open
-      - name: Update it while it runs
-        if: ${{ !cancelled() }}
-        shell: pwsh
-        timeout-minutes: 3
-        run: windows/Tests/Windows/install.ps1 setup update
-      - name: Remove it while it runs
-        if: ${{ !cancelled() }}
-        shell: pwsh
-        timeout-minutes: 3
-        run: windows/Tests/Windows/install.ps1 setup remove
   install:
     name: Install (${{ matrix.os }})
     needs: installer
