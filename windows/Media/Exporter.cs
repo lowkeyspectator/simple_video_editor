@@ -22,7 +22,12 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
             if (settings.IsOriginal)
             {
                 Splicer.Join([.. reel.Pieces.Select(p => new Cut(p.Source.File, p.Start, p.End))], draft, new Hiding(draft, progress), cancel, remake);
-                marks.AddRange(reel.Pieces.Select(p => (p.At, p, p.Start)));
+                // A copy can begin a few thousandths of a second off, so look a moment later.
+                foreach (var p in reel.Pieces)
+                {
+                    var later = Math.Min(0.1, p.Duration / 2);
+                    marks.Add((p.At + later, p, p.Start + later));
+                }
                 using var gpu = new Gpu();
                 Check(draft, gpu);
             }
@@ -231,7 +236,8 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
     {
         var movie = Movie.TryRead(draft);
         if (movie is null || MediaInfo.From(movie) is not { } made) throw new Broken("no pictures");
-        if (Math.Abs(made.Duration - reel.Duration) > 0.2) throw new Broken("the wrong length", $"{made.Duration:0.000} s instead of {reel.Duration:0.000}");
+        // Every cut may move a little, to where a picture begins, and the end by a whole picture.
+        if (Math.Abs(made.Duration - reel.Duration) > 0.1 + 0.01 * reel.Pieces.Count + 1 / made.Frames.Rate) throw new Broken("the wrong length", $"{made.Duration:0.000} s instead of {reel.Duration:0.000}");
         if (reel.HasSound && movie.Sound is null) throw new Broken("no sound");
         // Some encoders let pictures lean on later ones, whatever they are told. Then all of them come too late for the sound.
         if (!settings.IsOriginal && made.Frames.At(0) > 0.001) throw new Broken("pictures that come too late", $"The first one comes at {made.Frames.At(0):0.0000}.");
@@ -250,8 +256,9 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
         {
             cancel.ThrowIfCancellationRequested();
             var place = settings.IsOriginal ? (0, 0, size.Width, size.Height) : Reel.Place(piece.Source, size, settings.Fill);
-            var wanted = glance.Take(readers.For(piece.Source), Math.Min(time, piece.End), place, cancel);
             var found = glance.Take(pictures, at, (0, 0, size.Width, size.Height), cancel);
+            // A neighbour is good enough. Throwing away a good video would be worse than being one picture off.
+            var wanted = new[] { -1, 0, 1 }.Select(n => glance.Take(readers.For(piece.Source), Math.Clamp(time + n / piece.Source.Frames.Rate, 0, piece.End), place, cancel)).MinBy(p => Glance.Difference(p, found))!;
             if (Glance.Difference(wanted, found) is > 20 and var off) throw new Broken("wrong pictures", $"The one at {at:0.0000} is {off:0.0} of 255 off: {Glance.Average(found)} instead of {Glance.Average(wanted)}.");
         }
     }

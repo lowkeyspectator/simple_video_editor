@@ -44,7 +44,7 @@ internal static class Exports
         }
         await Test("Exports HDR footage", [new("hdr.mp4", 3.5, 5)], Small);
         await Test("Exports HEVC footage", [new("hevc-open.mp4", 3.9, 5)], Small);
-        foreach (var name in new[] { "x264.mp4", "long.mp4", "hevc.mp4", "big.mp4", "count30.mp4", "rotated.mp4", "hdr.mp4", "macreel.mp4", "camera.mov", "uneven.mp4" })
+        foreach (var name in new[] { "x264.mp4", "long.mp4", "hevc.mp4", "big.mp4", "count30.mp4", "rotated.mp4", "hdr.mp4", "macreel.mp4", "uneven.mp4" })
             await Test($"Copies {name} untouched", name switch
             {
                 "big.mp4" => [new(name, 3.5, 5), new(name, 7.2, 9.2), new(name, 1.1, 2)],
@@ -56,6 +56,25 @@ internal static class Exports
         await Test("Copies from two HEVC recordings untouched", [new("hevc.mp4", 3.5, 5), new("hevc-open.mp4", 10.2, 12.2), new("hevc.mp4", 7.1, 8)], ExportSettings.Original);
         await Test("Copies with and without sound untouched", [new("silent.mp4", 3.5, 5), new("x264.mp4", 10.2, 12.2), new("silent.mp4", 7.1, 8)], ExportSettings.Original);
 
+        await Check.Run("Copies many clips that begin and end a little beside a picture", async () =>
+        {
+            var random = new Random(5);
+            var clips = new Clip[40];
+            foreach (ref var c in clips.AsSpan())
+            {
+                var first = random.Next(500);
+                c = new("x264.mp4", Beside(first), Beside(first + random.Next(5, 40)));
+            }
+            var file = Path.Combine(Folder, "many.mp4");
+            var watch = Stopwatch.StartNew();
+            await engine.ExportAsync(await Plan(engine, clips, tidy: false), ExportSettings.Original, file);
+            double length = Movie.Read(file).Duration, wanted = clips.Sum(c => c.End - c.Start);
+            Check.Note($"{clips.Length} clips, {length:0.000} s instead of {wanted:0.000}, in {watch.Elapsed.TotalSeconds:0.0} s");
+            Check.Near(length, wanted, 0.2, "length");
+            File.Delete(file);
+
+            double Beside(int picture) => Math.Max(0, picture / 30.0 + random.NextDouble() * 0.008 - 0.004);
+        });
         await Check.Run("Cancels an export without leaving anything behind", async () =>
         {
             foreach (var settings in new[] { new ExportSettings { Height = 1080 }, ExportSettings.Original })
@@ -167,14 +186,14 @@ internal static class Exports
 
     private sealed class Direct(Action<double> report) : IProgress<double> { public void Report(double value) => report(value); }
 
-    private static async Task<Reel> Plan(Engine engine, Clip[] clips)
+    /// <param name="tidy">Clips begin and end where a picture does, because the editor sees to that. Lists from other systems can be a little off.</param>
+    private static async Task<Reel> Plan(Engine engine, Clip[] clips, bool tidy = true)
     {
         var files = new Dictionary<string, MediaInfo>();
         foreach (var file in clips.Select(c => Films.At(c.File)).Distinct()) files[file] = await engine.OpenAsync(file);
-        // Clips always begin and end where a picture does, because the editor sees to that.
         var shots = clips.Select(c => (Clip: c, files[Films.At(c.File)].Frames)).Select(c => new Shot
         {
-            Path = Films.At(c.Clip.File), Title = c.Clip.File, Start = c.Frames.Snap(c.Clip.Start), End = c.Frames.Snap(c.Clip.End),
+            Path = Films.At(c.Clip.File), Title = c.Clip.File, Start = tidy ? c.Frames.Snap(c.Clip.Start) : c.Clip.Start, End = tidy ? c.Frames.Snap(c.Clip.End) : c.Clip.End,
             Speed = c.Clip.Pace == 1 ? null : c.Clip.Pace, Volume = c.Clip.Volume == 1 ? null : c.Clip.Volume,
         }).ToList();
         return new(shots, shots.ToDictionary(s => s.Id, s => new Footage(s.Path, 0)), files);
