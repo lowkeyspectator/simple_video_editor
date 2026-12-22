@@ -1,11 +1,12 @@
 #!/bin/bash
-# Builds the iPhone and iPad app from one commit, checks it, signs it and uploads it to App Store Connect.
-# The upload is only for testing: nobody gets the app before you add testers there or send it for review.
+# Builds the iPhone and iPad app from one commit, checks it and signs it for the App Store.
+# With UPLOAD=1 it also uploads it to App Store Connect. The upload is only for testing: nobody gets the app
+# before you add testers there or send it for review.
 #
 #   release-ios.sh COMMIT EMPTY_FOLDER        (run it from inside the repository)
 #
-# Needs Xcode, signed in to the developer account that the app belongs to, and the app's entry in App Store Connect.
-# The first run registers the app's identifier and makes a certificate for the App Store.
+# Needs Xcode, signed in to the developer account that the app belongs to. The first run registers the app's
+# identifier there and makes a certificate for the App Store. The upload also needs the app's entry in App Store Connect.
 # DRY=1 stops after the checks, before anything is signed or sent.
 
 set -euo pipefail
@@ -30,6 +31,18 @@ info() { plutil -extract "$1" raw "$app/Info.plist"; }
 echo "built     $COMMIT"
 echo "version   $(info CFBundleShortVersionString) ($(info CFBundleVersion)). Apple takes each build number only once."
 [ -z "${DRY:-}" ] || { echo "Stopped here because of DRY. Nothing was signed or sent."; exit 0; }
+
+options app-store-connect export "$OUT/export.plist"
+quietly sign xcodebuild -exportArchive -archivePath "$OUT/app.xcarchive" -exportPath "$OUT/signed" -exportOptionsPlist "$OUT/export.plist" -allowProvisioningUpdates
+ipa=$(echo "$OUT/signed/"*.ipa)
+unzip -q "$ipa" -d "$OUT/unpacked"
+signed=$(echo "$OUT/unpacked/Payload/"*.app)
+codesign --verify --strict "$signed"
+[[ "$(codesign -dvv "$signed" 2>&1)" == *"Authority=Apple Distribution"* ]] || stop "The app isn't signed for the App Store."
+ends=$(security cms -D -i "$signed/embedded.mobileprovision" | plutil -extract ExpirationDate raw -)
+echo "signed    until $ends"
+echo "file      $ipa ($(($(stat -f %z "$ipa") / 1024)) KB)"
+[ -n "${UPLOAD:-}" ] || { echo "Nothing was sent. UPLOAD=1 also uploads it to App Store Connect."; exit 0; }
 
 options app-store-connect upload "$OUT/upload.plist"
 quietly send xcodebuild -exportArchive -archivePath "$OUT/app.xcarchive" -exportPath "$OUT/upload" -exportOptionsPlist "$OUT/upload.plist" -allowProvisioningUpdates

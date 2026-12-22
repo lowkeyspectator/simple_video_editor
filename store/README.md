@@ -3,7 +3,7 @@
 What it takes to publish the apps: release scripts, checks, and the pictures for the stores. The store texts say the same as [the privacy policy](https://github.com/lowkeyspectator/simple_video_editor/blob/main/PRIVACY.md): if an app starts to store or send something new, change the policy first.
 
 - **`release-mac.sh COMMIT FOLDER`** builds the Mac app, signs it, has Apple check it, and packs it for GitHub.
-- **`release-ios.sh COMMIT FOLDER`** builds the iPhone and iPad app, checks it with `check-ios.sh`, signs it and uploads it to App Store Connect. The upload is only for testing until someone sends it for review.
+- **`release-ios.sh COMMIT FOLDER`** builds the iPhone and iPad app, checks it with `check-ios.sh` and signs it for the App Store. With `UPLOAD=1` it also uploads it to App Store Connect, where it's only for testing until someone sends it for review.
 - **`android/release-android.sh COMMIT FOLDER`** builds and signs the Android app for GitHub and Google Play. The key and its password come from the environment and are never in here.
 - **`android/check-apk.sh APK`** checks an Android app before people get it: the key, the permissions, the version, and private names left inside.
 - **`android/notes-android-1.0.md`** and **`android/play-answers.md`** are drafts: the text for the first download, and the answers to Google Play's questions.
@@ -12,7 +12,7 @@ What it takes to publish the apps: release scripts, checks, and the pictures for
 - **`art/`** makes the icon and banner for Google Play and the pictures for the Microsoft Store: `art/make.sh`.
 - **`check-ios.sh APP`** checks a built iPhone app for what Apple's upload check rejects: the icon, the privacy file, missing explanations for permissions, private names left inside, and more.
 
-The other release scripts publish nothing by themselves. They end with the command that does.
+None of them publishes a release by itself. The ones for GitHub end with the command that does.
 
 ## Screenshots
 
