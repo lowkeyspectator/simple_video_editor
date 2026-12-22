@@ -197,6 +197,7 @@ internal static class Exports
         // Joining can leave a few pictures in the file that are gone in a blink, or only begin when it is over.
         var shown = seen.Pictures.Where((p, i) => (i + 1 == seen.Pictures.Count ? movie.Duration : seen.Pictures[i + 1].Time) - p.Time > 0.0005).ToList();
         Check.Note($"{reel.Duration:0.00} s in {took:0.00} s, {shown.Count} pictures ({seen.Pictures.Count - shown.Count} hidden), {new FileInfo(file).Length / 1000} kB, {movie.Video!.Codec}, beeps {string.Join(" ", seen.Beeps.Select(b => $"{b.At:0.000}/{b.Pitch:0}Hz/{b.Level:0.00}"))}");
+        Check.That(Boxes.IndexFirst(file), "the index isn't in front");
         // Pictures with ten bits per colour can't be made again everywhere.
         if (original && Path.GetFileName(first.File) != "hdr.mp4") Check.That(shown.Count == seen.Pictures.Count, "the pictures at the cuts weren't made again");
         if (!original) Check.That(movie.Video!.Codec == (settings.Smaller && reel.Size(settings).Height <= 2560 ? "hvc1" : "avc1"), "another kind of video: " + movie.Video!.Codec);

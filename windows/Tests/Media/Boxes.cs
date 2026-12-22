@@ -8,6 +8,13 @@ internal static class Boxes
 {
     private static readonly HashSet<string> Folders = ["moov", "trak", "mdia", "minf", "stbl", "edts"];
 
+    /// <summary>Whether the index comes before the pictures.</summary>
+    public static bool IndexFirst(string file)
+    {
+        var data = File.ReadAllBytes(file).AsSpan();
+        return data.IndexOf("moov"u8) is > 0 and var index && index < data.IndexOf("mdat"u8);
+    }
+
     public static void Print(string file)
     {
         using var f = File.OpenRead(file);

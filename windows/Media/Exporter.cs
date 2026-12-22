@@ -124,6 +124,7 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
         var kind = smaller ? hevc : PInvoke.MFVideoFormat_H264;
         Write(draft, gpu, chip && Encoder.OnChip(kind, gpu), new(kind, size.Width, size.Height, reel.Timing(settings), Colours.Usual, false,
             (settings with { Smaller = smaller }).PictureBits(size.Width, size.Height, reel.RateFor(settings), reel.Flow), Sound: reel.HasSound));
+        Contents.ToFront(draft, cancel);
         Check(draft, gpu);
     }
 
