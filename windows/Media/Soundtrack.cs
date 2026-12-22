@@ -12,7 +12,6 @@ internal sealed class Soundtrack : IDisposable
 {
     private const int Ahead = Resample.Rate;            // frames mixed in advance
     private const int Reach = Resample.Rate / 25;       // frames the device usually has in advance. A pause or a new volume is heard after them
-    private const int Enough = Reach / 2;               // frames to begin with
     private const int Fade = Resample.Rate / 200;       // frames in which sound dies away
 
     private readonly Func<ISpeaker?> find;
@@ -22,6 +21,7 @@ internal sealed class Soundtrack : IDisposable
     private readonly AutoResetEvent wake = new(false);
     private readonly Thread mixer, feeder;
     private Mix? mix;           // what should be heard
+    private int needed = Reach; // frames that have to be mixed before it can begin
     private bool leaving, closing;
     private double volume = 1;
 
@@ -159,7 +159,7 @@ internal sealed class Soundtrack : IDisposable
             to.Blocks.Enqueue(block);
             var before = to.Ready;
             to.Ready += block.Length / Resample.Channels;
-            if (before < Enough && to.Ready >= Enough) wake.Set();
+            if (before < needed && to.Ready >= needed) wake.Set();
             return true;
         }
     }
@@ -254,7 +254,12 @@ internal sealed class Soundtrack : IDisposable
                     var late = wanted.FrameAt(clock.At(now + Stopwatch.Frequency / 50, now)) - wanted.Taken;
                     if (late > 0) late -= Take(wanted, late);
                     bool enough, over;
-                    lock (gate) (enough, over) = (wanted.Done || wanted.Ready >= Enough, wanted.Done && wanted.Ready == 0);
+                    lock (gate)
+                    {
+                        // Some devices take a lot at once, and would run dry with less than they should have in advance.
+                        needed = speaker is null ? Reach : Voice.Reaches(speaker);
+                        (enough, over) = (wanted.Done || wanted.Ready >= needed, wanted.Done && wanted.Ready == 0);
+                    }
                     if (speaker is null || over)
                     {
                         lock (gate) if (mix == wanted) clock.Go(now);
@@ -311,16 +316,17 @@ internal sealed class Soundtrack : IDisposable
     private sealed class Voice(Soundtrack track, Mix mix, ISpeaker speaker, long shift)
     {
         private readonly WaitHandle[] news = [track.wake, speaker.Hungry];
-        // Some devices take more in one go than others, and some can hold less.
-        private readonly int reach = Math.Min(Math.Max(Reach, 3 * speaker.Period), speaker.Room);
-        private readonly int least = Math.Max(Enough / 2, speaker.Period);
-        private readonly float[] block = new float[Math.Max(Reach, 3 * speaker.Period) * Resample.Channels];
+        private readonly int reach = Reaches(speaker);
+        private readonly float[] block = new float[Math.Max(Reach, Reaches(speaker)) * Resample.Channels];
         private float level = shift == 0 ? (float)track.Volume : 0;     // the mix fades in at its beginning, but not anywhere else
         private long given, taken;      // frames handed over, and how many of them the device has begun to play
         private long moved;             // when that last went up
         private bool started;
 
         public Mix Mix => mix;
+
+        /// <summary>Frames that a device should have in advance. Some take more in one go than others, and some can hold less.</summary>
+        public static int Reaches(ISpeaker speaker) => Math.Min(Math.Max(Reach, 3 * speaker.Period), speaker.Room);
 
         /// <summary>
         /// Hands over what the device should have by now, tells the clock how far it is, and waits until there is more to
@@ -377,7 +383,7 @@ internal sealed class Soundtrack : IDisposable
                 var sound = n > 0;
                 if (!sound)
                 {
-                    if (late >= 0 && (mix.Done || !started || waiting > least)) return;
+                    if (late >= 0 && (mix.Done || !started || waiting > Math.Max(Resample.Rate / 100, speaker.Period))) return;
                     n = (int)Math.Min(reach - waiting, late < 0 ? -late : Resample.Rate / 100);
                     block.AsSpan(0, n * Resample.Channels).Clear();
                     level = 0;

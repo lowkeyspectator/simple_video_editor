@@ -57,6 +57,8 @@ internal static class SoundtrackTests
     {
         "ruler" => new Made(t => (float)(t / 100)),
         "hum" => new Made(t => 0.4f * MathF.Sin((float)(2 * Math.PI * 220 * t % (2 * Math.PI)))),
+        // Every fiftieth of a second takes a moment to read, so at first there is hardly anything to play.
+        "lazy" => new Made(t => { if ((long)Math.Round(t * 48000) % 960 == 0) Thread.Sleep(3); return 0.4f * MathF.Sin((float)(2 * Math.PI * 220 * t % (2 * Math.PI))); }),
         "broken" => new Made(t => t < 0.5 ? (float)(t / 100) : throw new IOException("The disk is broken.")),
         "slow" => new Made(t => { if (t is >= 1 and < 1.00001) Thread.Sleep(1700); return (float)(t / 100); }),
         _ => new SoundReader(video.Playable, video.SoundLead),
@@ -367,10 +369,10 @@ internal static class SoundtrackTests
 
     private static void TakesALot()
     {
-        // As some do that have no cable: 30 ms each time.
+        // As some do that have no cable: 30 ms each time. That is more than what is mixed first.
         var speaker = new FakeSpeaker { Period = 1440 };
         using var track = Track(speaker);
-        track.Play([new("hum", 0, 90)], Recording, 1, 1);
+        track.Play([new("lazy", 0, 90)], Recording, 1, 1);
         Thread.Sleep(900);
         track.Stop();
         Until(() => speaker.Runs is [.., { Ended: true }], "it goes on after Stop");
