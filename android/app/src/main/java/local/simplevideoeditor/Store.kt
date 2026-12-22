@@ -7,6 +7,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -42,6 +43,7 @@ data class Shelf(val videos: List<Video> = emptyList())
 class Store(val home: File) {
     private val list = File(home, "highlights.json")
     private val backup = File(home, "highlights-backup.json")
+    private val marker = File(home, "highlights-emptied")
     private val shelf = File(home, "library.json")
     val copies = File(home, "Shots")
     /** Videos shared from other apps, which only lend them for a moment. */
@@ -53,7 +55,10 @@ class Store(val home: File) {
     class Opened(val shots: List<Shot>, val finish: Finish, val used: Set<String>, val setAside: String? = null)
 
     fun open(now: Long = System.currentTimeMillis()): Opened {
-        if (!list.exists()) return Opened(emptyList(), Finish(), used())
+        if (!list.exists()) {
+            runCatching { marker.delete() }
+            return Opened(emptyList(), Finish(), used())
+        }
         return try {
             val text = list.readText()
             val all = json.parseToJsonElement(text).jsonObject
@@ -62,11 +67,23 @@ class Store(val home: File) {
             val music = all["music"]?.let { runCatching { json.decodeFromJsonElement<Music>(it) }.getOrNull() }
             val fade = Fade.entries.firstOrNull { it.key != null && JsonPrimitive(it.key) == all["fade"] }
             others = all - setOfNotNull("shots", music?.let { "music" }, fade?.let { "fade" })
+            // Only a list that says itself that it has no clips. After a damaged one the backup may be all that is left.
+            val emptied = (all["shots"] as? JsonArray)?.isEmpty() == true && home.list()?.none { it.startsWith("${list.nameWithoutExtension}-unreadable-") } == true
+            // The second start in a row without clips lets go of the backup, and so of the copies it names.
+            runCatching {
+                if (emptied && marker.exists()) {
+                    if (!backup.exists() || backup.delete()) marker.delete()
+                } else {
+                    marker.delete()
+                    if (emptied && backup.exists()) write(marker, "")
+                }
+            }
             val used = used()
             // The list as it was when the app opened, in case something goes wrong later.
             if (shots.isNotEmpty()) runCatching { write(backup, text) }
             Opened(shots, Finish(fade ?: Fade.NONE, music), used)
         } catch (e: Exception) {
+            runCatching { marker.delete() }
             Opened(emptyList(), Finish(), used(), setAside(list, now))
         }
     }

@@ -25,6 +25,7 @@ class StoreTest {
     private lateinit var store: Store
     private val list get() = File(home, "highlights.json")
     private val backup get() = File(home, "highlights-backup.json")
+    private val marker get() = File(home, "highlights-emptied")
 
     @Before fun prepare() {
         home = File(folder.root, "Highlights")
@@ -270,6 +271,79 @@ class StoreTest {
         assertEquals("the backup still names it", setOf(copyName(1), copyName(2)), store.copies.list()!!.toSet())
         store.tidy(store.open().used)
         assertEquals(setOf(copyName(1)), store.copies.list()!!.toSet())
+    }
+
+    @Test fun copiesGoAtTheSecondEmptiedStart() {
+        store.save(listOf(clip(1), clip(2)))
+        store.open()
+        store.save(emptyList())
+        copied(copyName(1), copyName(2))
+        store.tidy(store.open().used)
+        assertEquals("the backup still names them", setOf(copyName(1), copyName(2)), store.copies.list()!!.toSet())
+        assertTrue(backup.exists() && marker.exists())
+        store.tidy(store.open().used)
+        assertEquals(setOf<String>(), store.copies.list()!!.toSet())
+        assertFalse(backup.exists())
+        assertFalse(marker.exists())
+    }
+
+    @Test fun aListWithoutShotsNeverFreesAnything() {
+        store.save(listOf(clip(1), clip(2)))
+        store.open()
+        copied(copyName(1), copyName(2))
+        list.writeText("""{"version": 4}""")
+        repeat(3) {
+            val o = store.open()
+            assertTrue(o.shots.isEmpty())
+            assertNull(o.setAside)
+            store.tidy(o.used)
+        }
+        assertEquals(setOf(copyName(1), copyName(2)), store.copies.list()!!.toSet())
+        assertTrue(backup.exists() && list.exists())
+        assertFalse(marker.exists())
+    }
+
+    @Test fun aDamagedListKeepsTheBackupForGood() {
+        store.save(listOf(clip(1), clip(2)))
+        store.open()
+        copied(copyName(1), copyName(2))
+        list.writeText("not json")
+        assertTrue(store.open().setAside!!.startsWith("highlights-unreadable-"))
+        store.save(emptyList())
+        repeat(3) { store.tidy(store.open().used) }
+        assertEquals("the backup still names them", setOf(copyName(1), copyName(2)), store.copies.list()!!.toSet())
+        assertTrue(backup.exists())
+        assertFalse(marker.exists())
+    }
+
+    @Test fun aClipBeginsTheEmptiedCountAgain() {
+        store.save(listOf(clip(1)))
+        store.open()
+        copied(copyName(1), copyName(2))
+        store.save(emptyList())
+        store.open()
+        store.save(listOf(clip(2)))
+        store.tidy(store.open().used)
+        assertEquals(setOf(copyName(1), copyName(2)), store.copies.list()!!.toSet())
+        store.save(emptyList())
+        store.tidy(store.open().used)
+        assertEquals("the count began again", setOf(copyName(2)), store.copies.list()!!.toSet())
+        assertTrue(backup.exists())
+        store.tidy(store.open().used)
+        assertEquals(setOf<String>(), store.copies.list()!!.toSet())
+        assertFalse(backup.exists())
+    }
+
+    @Test fun musicNamedByAnEmptiedListStays() {
+        val (song, footage) = copied(musicName(1), copyName(1))
+        store.save(listOf(clip(1)), Finish(music = Music(song.name, "Song")))
+        store.open()
+        store.save(emptyList(), Finish(music = Music(song.name, "Song")))
+        store.tidy(store.open().used)
+        assertTrue(song.exists() && footage.exists())
+        store.tidy(store.open().used)
+        assertTrue(song.exists())
+        assertFalse(footage.exists())
     }
 
     @Test fun aFailedSaveKeepsTheOldList() {
