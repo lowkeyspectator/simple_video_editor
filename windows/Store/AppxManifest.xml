@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What Windows and the Microsoft Store need to know about the app. pack.ps1 fills in the version and the processor.
+
+     The three PLACEHOLDER values are given by Partner Center, under Product management, Product identity. They have to
+     be exactly what it shows there. They can stay out of this file: pack.ps1 also takes them from outside.
+     Both DisplayNames have to be a name that is reserved there.
+
+     Once the app is published, the Application's Id must never change. -->
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         IgnorableNamespaces="uap uap10 rescap">
+  <Identity Name="IDENTITY-NAME-PLACEHOLDER" Publisher="CN=PUBLISHER-PLACEHOLDER" Version="1.0.0.0" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>simple_video_editor</DisplayName>
+    <PublisherDisplayName>PUBLISHER-DISPLAY-NAME-PLACEHOLDER</PublisherDisplayName>
+    <Logo>Logos\StoreLogo.png</Logo>
+  </Properties>
+  <Dependencies>
+    <!-- The same oldest Windows as in App.csproj: Windows 10 version 2004. -->
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="en-US" />
+  </Resources>
+  <Applications>
+    <!-- A normal desktop app with the rights of the person who uses it, not one in a sandbox. -->
+    <Application Id="App" Executable="simple_video_editor.exe" uap10:RuntimeBehavior="packagedClassicApp" uap10:TrustLevel="mediumIL">
+      <uap:VisualElements DisplayName="simple_video_editor"
+                          Description="Watch your videos, press one button to keep the best moments, and share them."
+                          BackgroundColor="transparent"
+                          Square150x150Logo="Logos\Square150x150Logo.png"
+                          Square44x44Logo="Logos\Square44x44Logo.png">
+        <!-- Only Windows 10 has tiles. -->
+        <uap:DefaultTile Square71x71Logo="Logos\Square71x71Logo.png"
+                         Wide310x150Logo="Logos\Wide310x150Logo.png"
+                         Square310x310Logo="Logos\Square310x310Logo.png">
+          <uap:ShowNameOnTiles>
+            <uap:ShowOn Tile="square150x150Logo" />
+            <uap:ShowOn Tile="wide310x150Logo" />
+            <uap:ShowOn Tile="square310x310Logo" />
+          </uap:ShowNameOnTiles>
+        </uap:DefaultTile>
+      </uap:VisualElements>
+      <Extensions>
+        <!-- Offers the app under "Open with", for the same videos as setup.iss and Editor.cs. -->
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="videos">
+            <uap:SupportedFileTypes>
+              <uap:FileType>.mp4</uap:FileType>
+              <uap:FileType>.mov</uap:FileType>
+              <uap:FileType>.m4v</uap:FileType>
+              <uap:FileType>.mkv</uap:FileType>
+              <uap:FileType>.webm</uap:FileType>
+              <uap:FileType>.avi</uap:FileType>
+              <uap:FileType>.wmv</uap:FileType>
+              <uap:FileType>.mts</uap:FileType>
+              <uap:FileType>.m2ts</uap:FileType>
+              <uap:FileType>.3gp</uap:FileType>
+            </uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <!-- The only one it needs. It uses neither the internet nor the camera or microphone. -->
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>
