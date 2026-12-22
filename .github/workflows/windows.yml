@@ -85,8 +85,16 @@ jobs:
         run: |
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
           if "%PROCESSOR_ARCHITECTURE%"=="ARM64" (call "%VS%\VC\Auxiliary\Build\vcvarsall.bat" arm64) else (call "%VS%\VC\Auxiliary\Build\vcvarsall.bat" x64)
-          cl /nologo /EHsc /std:c++20 /O2 /W3 /DUNICODE /D_UNICODE windows\Tests\Windows\watch.cpp /Fe:watch.exe || exit /b 1
-          for %%f in (joined\*.mp4 windows\Tests\videos\others\*.mp4) do watch.exe %%f
+          cl /nologo /EHsc /std:c++20 /O2 /W3 /DUNICODE /D_UNICODE windows\Tests\Windows\watch.cpp /Fe:watch.exe
+      - shell: pwsh
+        run: |
+          $watch = (Resolve-Path watch.exe).Path
+          $others = 'windows\Tests\videos\others\*.mp4'
+          Get-ChildItem joined\*.mp4, $others | ForEach-Object -Parallel { (& $using:watch read $_.FullName) -join "`n" } -ThrottleLimit 4
+          '=== In real time, one at a time'
+          $some = 'x264', 'big', 'long', 'hevc', 'hevc-open', 'hdr', 'mixed', 'uneven' | ForEach-Object { "joined\made-$_.mp4" }
+          & $watch play $some joined\joined-x264.mp4 joined\joined-big.mp4 (Get-ChildItem $others).FullName
+          exit 0
   media:
     name: Media (${{ matrix.os }})
     needs: [changed, videos]

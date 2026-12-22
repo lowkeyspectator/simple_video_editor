@@ -1,6 +1,6 @@
-// watch.exe <video> ...: what Windows itself shows of the numbered test videos, as a second opinion on our own code.
-// Decodes every picture and compares the number drawn in it with its time, jumps around, and plays part of the file
-// in real time with the media engine that Windows' own players use. Prints; never fails.
+// What Windows itself shows of the numbered test videos, as a second opinion on our own code. Prints; never fails.
+// watch.exe read <video>: decodes every picture and compares the number drawn in it with its time, and jumps around.
+// watch.exe play <video> ...: plays five seconds in real time with the media engine that Windows' own players use.
 #include <windows.h>
 #include <mfapi.h>
 #include <mfidl.h>
@@ -65,7 +65,7 @@ static bool next(IMFSourceReader* r, Seen& s, double* length = nullptr) {
 }
 static std::vector<Seen> visible(const std::vector<Seen>& all) { std::vector<Seen> v; for (size_t i = 0; i < all.size(); i++) if (i + 1 == all.size() || all[i + 1].time - all[i].time > 0.0005) v.push_back(all[i]); return v; }
 
-static std::vector<Seen> pictures(const wchar_t* path) {
+static std::vector<Seen> pictures(const wchar_t* path, bool jumping) {
     ComPtr<IMFSourceReader> r; if (bad(MFCreateSourceReaderFromURL(path, nullptr, &r), "open")) return {};
     PROPVARIANT d; PropVariantInit(&d); if (SUCCEEDED(r->GetPresentationAttribute((DWORD)MF_SOURCE_READER_MEDIASOURCE, MF_PD_DURATION, &d))) printf("  duration %.4f", d.uhVal.QuadPart / 1e7);
     ComPtr<IMFMediaType> native; if (SUCCEEDED(r->GetNativeMediaType(Video, 0, &native))) { UINT32 a = 0, b = 0; MFGetAttributeRatio(native.Get(), MF_MT_FRAME_RATE, &a, &b); UINT32 bits = 0; native->GetUINT32(MF_MT_AVG_BITRATE, &bits); printf(", frame rate %u/%u, %u bits/s", a, b, bits); }
@@ -79,6 +79,7 @@ static std::vector<Seen> pictures(const wchar_t* path) {
     int odd = 0; for (size_t i = 0; i + 1 < all.size(); i++) if (all[i + 1].time - all[i].time > 0.0005 && std::abs(lengths[i] - (all[i + 1].time - all[i].time)) > 0.002) odd++;
     printf("  pictures %zu, seen %zu: %s\n  pictures whose stated length is wrong: %d\n", all.size(), seen.size(), runs(seen).c_str(), odd);
 
+    if (!jumping) return seen;
     // Jumping: read on from wherever Windows starts to the picture on screen at that time.
     int wrong = 0, jumps = 0; srand(5); double slowest = 0;
     for (int i = 0; i < 25 && !seen.empty(); i++) {
@@ -156,13 +157,13 @@ static void play(const wchar_t* path, const std::vector<Seen>& seen, double seco
 }
 
 int wmain(int c, wchar_t** v) {
-    setvbuf(stdout, nullptr, _IONBF, 0); CoInitializeEx(nullptr, COINIT_MULTITHREADED); if (bad(MFStartup(MF_VERSION), "MFStartup")) return 1;
-    for (int i = 1; i < c; i++) {
+    setvbuf(stdout, nullptr, _IONBF, 0); CoInitializeEx(nullptr, COINIT_MULTITHREADED); if (c < 3 || bad(MFStartup(MF_VERSION), "MFStartup")) return 1;
+    bool playing = wcscmp(v[1], L"play") == 0;
+    for (int i = 2; i < c; i++) {
         wchar_t full[MAX_PATH]; GetFullPathNameW(v[i], MAX_PATH, full, nullptr); const wchar_t* name = wcsrchr(full, L'\\') + 1;
         bool apple = wcsncmp(name, L"apple", 5) == 0; cells = apple ? 10 : 16; row = apple ? 0.9 : 0.125;
-        printf("== %ls\n", name); auto seen = pictures(full); sound(full);
-        // Playing takes as long as the video does, so not all of them.
-        if (!seen.empty() && (wcsncmp(name, L"joined-", 7) || wcsstr(name, L"x264.mp4") || wcsstr(name, L"big"))) play(full, seen, 5);
+        printf("== %ls\n", name); auto seen = pictures(full, !playing);
+        if (!playing) sound(full); else if (!seen.empty()) play(full, seen, 5);
     }
     return 0;
 }
