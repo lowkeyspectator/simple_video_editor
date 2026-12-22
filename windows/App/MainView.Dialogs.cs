@@ -40,6 +40,8 @@ public sealed partial class MainView
             {
                 if (await AskAsync("An export is still running", "If you close the app now, the video won't be saved.", "Close anyway", "Keep exporting") != ContentDialogResult.Primary) return false;
                 editor.CancelExport();
+                // It still has to put its unfinished file away.
+                for (var left = 100; editor.Exporting && left > 0; left--) await Task.Delay(50);
             }
             if (await editor.FinishAsync(TimeSpan.FromSeconds(editor.Securing ? 1 : 5))) return true;
             using var done = new CancellationTokenSource();

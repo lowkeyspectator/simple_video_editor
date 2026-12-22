@@ -27,6 +27,12 @@ internal static partial class Native
         SetForegroundWindow(window);
     }
 
+    [LibraryImport("kernel32")] private static partial nint GetCurrentProcess();
+    [LibraryImport("kernel32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool TerminateProcess(nint process, uint code);
+    /// <summary>Ends the app at once, without asking any part of it. Whatever matters has to be saved by now.</summary>
+    public static void End() => TerminateProcess(GetCurrentProcess(), 0);
+    public static void Hide(nint window) => ShowWindow(window, 0);
+
     [LibraryImport("dwmapi")] private static partial int DwmSetWindowAttribute(nint window, int what, in int value, int size);
     /// <summary>A cloaked window is there in every way, only nobody can see it.</summary>
     public static void Cloak(nint window, bool on) => DwmSetWindowAttribute(window, 13, on ? 1 : 0, sizeof(int));

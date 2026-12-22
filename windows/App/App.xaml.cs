@@ -40,6 +40,12 @@ public sealed partial class App : Application
             if (e.Exception is OperationCanceledException) return;
             lock (behind) { behind.Enqueue(e.Exception); if (behind.Count > 4) behind.Dequeue(); }
         };
+#if DRIVE
+        AppDomain.CurrentDomain.FirstChanceException += (_, e) =>
+        {
+            if (Slowly || e.Exception is not OperationCanceledException) Jot("thrown.txt", $"{DateTime.Now:HH:mm:ss.fff} {e.Exception.GetType()}: {e.Exception.Message}\n{Environment.StackTrace}\n\n");
+        };
+#endif
         InitializeComponent();
         UnhandledException += (_, e) =>
         {
@@ -76,7 +82,37 @@ public sealed partial class App : Application
             };
             Window.DispatcherQueue.TryEnqueue(() => Open(words));
         };
+#if DRIVE
+        // Only once: does the app live on after a mistake in one of these?
+        var queue = Window.DispatcherQueue;
+        switch (Environment.GetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_TRY"))
+        {
+            case "a timer":
+                held = queue.CreateTimer();
+                held.Interval = TimeSpan.FromSeconds(1);
+                held.IsRepeating = false;
+                held.Tick += (_, _) => throw new InvalidOperationException("On purpose, in a timer.");
+                held.Start();
+                break;
+            case "the queue": Task.Delay(1000).ContinueWith(_ => queue.TryEnqueue(() => throw new InvalidOperationException("On purpose, in the queue."))); break;
+            case "a method that waits": Later(); break;
+            case "an event of XAML": Window.View.SizeChanged += (_, _) => throw new InvalidOperationException("On purpose, in an event of XAML."); break;
+            case "an event of the window": Window.AppWindow.Changed += (_, _) => throw new InvalidOperationException("On purpose, in an event of the window."); break;
+        }
+
+        static async void Later()
+        {
+            await Task.Delay(1000);
+            throw new InvalidOperationException("On purpose, after waiting.");
+        }
+#endif
     }
+
+#if DRIVE
+    private static Microsoft.UI.Dispatching.DispatcherQueueTimer? held;
+    // Only once: what crashes the app when its window closes in the usual way?
+    public static readonly bool Slowly = Environment.GetEnvironmentVariable("SIMPLE_VIDEO_EDITOR_SLOWLY") is not null;
+#endif
 
     /// <summary>Icons grow with the text size that is chosen in Windows, but half as much, so the words keep their room.</summary>
     private void GrowIcons()
@@ -103,7 +139,20 @@ public sealed partial class App : Application
     public static void Reached(string what, bool last = false)
     {
         reached.Append($"{what} {(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds:0}, ");
-        if (last) File.AppendAllText(Path.Combine(Home, "start.txt"), $"{reached}\n");
+        if (last) Jot("start.txt", $"{reached}\n");
+    }
+
+    [ThreadStatic] private static bool jotting;
+
+    /// <summary>Writes something down for the tour, which may be reading it right now. It only counts in a build for that.</summary>
+    [System.Diagnostics.Conditional("DRIVE")]
+    public static void Jot(string file, string words)
+    {
+        if (jotting) return;
+        jotting = true;
+        try { File.AppendAllText(Path.Combine(Home, file), words); }
+        catch (IOException) { }
+        jotting = false;
     }
 
     /// <summary>Keeps the details of something unexpected, for a bug report.</summary>

@@ -44,11 +44,11 @@ public sealed partial class MainWindow : Window
         AppWindow.Closing += async (_, e) =>
         {
             Remember();
-            if (!App.Editor.Unfinished && !App.Editor.Exporting) { Leave(); return; }
+            if (!App.Editor.Unfinished && !App.Editor.Exporting) { End(); return; }
             e.Cancel = true;
             if (asking) return;
             asking = true;
-            if (await View.MayCloseAsync()) { Leave(); Close(); }
+            if (await View.MayCloseAsync()) { End(); Close(); }
             asking = false;
         };
 #if DRIVE
@@ -60,17 +60,18 @@ public sealed partial class MainWindow : Window
         each.Interval = TimeSpan.FromSeconds(1);
         each.Tick += (_, _) =>
         {
-            File.AppendAllText(Path.Combine(App.Home, "work.txt"), $"{layouts}/{frames}/{slowest:0} ");
+            App.Jot("work.txt", $"{layouts}/{frames}/{slowest:0} ");
             (layouts, frames, slowest) = (0, 0, 0);
         };
         each.Start();
-        FocusManager.GotFocus += (_, e) => File.AppendAllText(Path.Combine(App.Home, "focus.txt"), $"{e.NewFocusedElement?.GetType().Name ?? "nothing"} ");
+        FocusManager.GotFocus += (_, e) => App.Jot("focus.txt", $"{e.NewFocusedElement?.GetType().Name ?? "nothing"} ");
 #endif
         Closed += (_, _) =>
         {
-            App.Editor.Dispose();
-            App.Player.Dispose();
-            App.Engine.Dispose();
+#if DRIVE
+            if (App.Slowly) { PutAway(); return; }
+#endif
+            End();
         };
     }
 
@@ -110,8 +111,30 @@ public sealed partial class MainWindow : Window
         void Next(object? sender, object e) { if (frames > 0 && ++later == 2) painted.TrySetResult(); }
     }
 
-    /// <summary>The layout still changes while the window closes, but its title bar is gone by then.</summary>
-    private void Leave() => View.LayoutUpdated -= KeepButtonsClickable;
+    /// <summary>
+    /// Ends the app right here. If the window closed in the usual way, WinUI would take itself apart while pictures and
+    /// messages still come in from other threads, and whatever finds only half of it there makes the app crash.
+    /// </summary>
+    private void End()
+    {
+#if DRIVE
+        if (App.Slowly) { View.LayoutUpdated -= KeepButtonsClickable; return; }
+#endif
+        Native.Hide(Handle);
+        PutAway();
+        Native.End();
+    }
+
+    private static void PutAway()
+    {
+        try
+        {
+            App.Editor.Dispose();
+            App.Player.Dispose();
+            App.Engine.Dispose();
+        }
+        catch (Exception e) { App.Note(e); }
+    }
 
     // MARK: Where it is
 
