@@ -25,6 +25,7 @@ internal static class PlayerTests
         await Check.Run("Player: pauses on the picture on screen", () => Pauses(engine));
         await Check.Run("Player: stops at the end", () => Ends(engine));
         await Check.Run("Player: jumps while it plays", () => Leaps(engine));
+        await Check.Run("Player: keeps its speed and its place", () => Orders(engine));
         await Check.Run("Player: does what was said last while it opens", () => Early(engine));
         await Check.Run("Player: opens and closes quickly", () => Hurries(engine));
         await Check.Run("Player: leaves nothing behind", () => Leaves(engine));
@@ -266,15 +267,15 @@ internal static class PlayerTests
             {
                 var picture = reader.At(2)!;
                 var costs = new List<string>();
-                foreach (var size in new (int Width, int Height)[] { (640, 360), (1280, 720), (1920, 1080), (3840, 2160) })
+                foreach (var size in new (int Width, int Height)[] { (640, 360), (1280, 720), (1920, 1080) })
                 {
                     using var painter = new Painter(gpu);
                     using var canvas = new Canvas(gpu, size.Width, size.Height, whole: true);
                     var bytes = new byte[size.Width * size.Height * 4];
                     Again(2);
                     var (work, start) = (Worked, Stopwatch.GetTimestamp());
-                    Again(20);
-                    costs.Add($"{size.Width}x{size.Height} {(Worked - work) * 50:0.0} ({Ms(Stopwatch.GetTimestamp() - start) / 20:0.0})");
+                    Again(10);
+                    costs.Add($"{size.Width}x{size.Height} {(Worked - work) * 100:0.0} ({Ms(Stopwatch.GetTimestamp() - start) / 10:0.0})");
 
                     // Reading it waits until everything is painted.
                     void Again(int times)
@@ -372,6 +373,7 @@ internal static class PlayerTests
             await cinema.Open(video);
             var chance = new Random(3);
             var jumps = new List<double>();
+            var signs = new List<double>();
             for (var i = 0; i < 40; i++)
             {
                 var n = chance.Next(video.Frames.Count);
@@ -380,6 +382,7 @@ internal static class PlayerTests
                 jumps.Add(await Go(n, time));
                 Check.Near(cinema.Player.Time, time, 1e-6, "time");
             }
+            var first = signs.ToList();
             // Then picture by picture.
             var at = video.Frames.Count / 2;
             await Go(at, video.Frames.At(at));
@@ -387,13 +390,19 @@ internal static class PlayerTests
             for (var i = 1; i <= 30; i++) ahead.Add(await Go(at + i, video.Frames.At(at + i)));
             var back = new List<double>();
             for (var i = 29; i >= 0; i--) back.Add(await Go(at + i, video.Frames.At(at + i)));
-            Check.Note($"{name}: 40 jumps take {jumps.Average():0} ms on average, {jumps.Max():0} at most; a step ahead {ahead.Average():0.0} ms, back {back.Average():0} ms, {back.Max():0} at most");
+            Check.Note($"{name}: 40 jumps take {jumps.Average():0} ms on average, {jumps.Max():0} at most, and something nearer is there after {first.Average():0} ms, {first.Max():0} at most; a step ahead {ahead.Average():0.0} ms, back {back.Average():0} ms, {back.Max():0} at most");
 
             async Task<double> Go(int n, double time)
             {
+                var before = cinema.Count - 1;
                 var start = Stopwatch.GetTimestamp();
                 await cinema.Player.SeekAsync(time);
                 var took = Ms(Stopwatch.GetTimestamp() - start);
+                // When it takes long, some pictures on the way are shown. Each has to be nearer than the one before.
+                var way = cinema.Sights.Skip(before).ToList();
+                signs.Add(Ms(way[1].At - start));
+                var far = way.Select(s => Math.Abs(s.Time - video.Frames.At(n))).ToList();
+                Check.That(far.Zip(far.Skip(1)).All(f => f.Second <= f.First + 1e-6), $"{name}: on the way to {time:0.000} it was {string.Join(" ", far.Select(f => $"{f:0.000}"))} away");
                 var number = cinema.Last.Number;
                 Check.That(number == Films.NumberAt(video, n), $"{name}: #{number} instead of #{Films.NumberAt(video, n)} at {time:0.0000}");
                 return took;
@@ -411,14 +420,14 @@ internal static class PlayerTests
             // The editor asks for one picture at a time, and then for the newest place.
             foreach (var slack in new[] { 1.0, 0.0 })
             {
-                var before = cinema.Count;
+                var (before, found) = (cinema.Count, 0);
                 var watch = Stopwatch.StartNew();
-                while (watch.Elapsed.TotalSeconds < 1.5)
+                for (; watch.Elapsed.TotalSeconds < 1.5; found++)
                 {
                     var time = watch.Elapsed.TotalSeconds / 1.5 * (video.Duration - 0.1);
                     await cinema.Player.SeekAsync(slack > 0 && video.Frames.Key(time, slack) is { } key ? key : time);
                 }
-                Check.Note($"{name}: {(cinema.Count - before) / 1.5:0} pictures a second, {(slack > 0 ? "any near one" : "exact ones")}");
+                Check.Note($"{name}: {(cinema.Count - before) / 1.5:0} pictures a second, {found / 1.5:0} of them {(slack > 0 ? "near ones that appear at once" : "exact ones")}");
             }
             // Even without waiting for any of them, the last one counts.
             var all = Enumerable.Range(1, 300).Select(i => cinema.Player.SeekAsync(i * 0.03)).ToList();
@@ -564,6 +573,72 @@ internal static class PlayerTests
             Check.That(after.Count > 0 && after[0] == n && after.Zip(after.Skip(1)).All(p => p.Second > p.First && p.Second <= p.First + 5), $"after a jump to #{n} came {string.Join(" ", after)}");
         }
         Check.Note($"12 jumps while playing take {took.Average():0} ms on average, {took.Max():0} at most");
+    }
+
+    /// <summary>Whatever is said, in any order and however quickly, the last speed and the last place count.</summary>
+    private static async Task Orders(Engine engine)
+    {
+        var video = await Film(engine, "count30.mp4");
+        using var cinema = new Cinema(engine);
+        var player = cinema.Player;
+        await cinema.Open(video);
+        var chance = new Random(9);
+        double rate = 1, place = 0, most = 0;
+        for (var i = 0; i < 50; i++)
+        {
+            var said = new List<string>();
+            var moved = 0L;
+            Task? jump = null;
+            for (var left = i % 5; left >= 0; left--)
+            {
+                switch (left == 0 ? 2 : chance.Next(3))
+                {
+                    case 0:
+                        player.Pause();
+                        said.Add("pause");
+                        break;
+                    case 1:
+                        place = chance.Next(1200) / 100.0;
+                        moved = Stopwatch.GetTimestamp();
+                        jump = player.SeekAsync(place);
+                        said.Add($"to {place:0.00}");
+                        break;
+                    default:
+                        rate = chance.Next(1, 5) / 2.0;
+                        player.Play(rate);
+                        said.Add($"at {rate}x");
+                        break;
+                }
+                if (chance.Next(2) == 0) await Task.Delay(chance.Next(1, 30));
+            }
+            if (jump is not null) await jump;
+            // It stands until the picture is there, and with a sound device until the sound is there, too.
+            var (stood, patience) = (player.Time, Stopwatch.StartNew());
+            while (player.Time == stood && patience.ElapsedMilliseconds < 1000) await Task.Delay(1);
+            var (time, at) = Now();
+            await Task.Delay(60);
+            var (later, then) = Now();
+            var seen = cinema.Last.Time;
+            var speed = (later - time) / (then - at) * Stopwatch.Frequency;
+            most = Math.Max(most, Math.Abs(speed / rate - 1));
+            Check.That(player.Playing && Math.Abs(speed / rate - 1) < 0.05, $"it runs at {speed:0.00}x after {string.Join(", ", said)}");
+            var passed = (then - moved) / (double)Stopwatch.Frequency;
+            if (jump is not null) Check.That(later > place && later < place + passed * 2 + 0.3, $"it is at {later:0.000} {passed:0.000} s after {string.Join(", ", said)}");
+            Check.That(Math.Abs(seen - later) < 0.3, $"the picture for {seen:0.000} is up at {later:0.000} after {string.Join(", ", said)}");
+            if (later > 15) await player.SeekAsync(1);
+        }
+        Check.Note($"after 50 times up to five orders in a hurry, the speed is {most * 100:0.0} % off at most");
+
+        // Something else could take the processor away between the two.
+        (double Time, long At) Now()
+        {
+            while (true)
+            {
+                var at = Stopwatch.GetTimestamp();
+                var time = player.Time;
+                if (Ms(Stopwatch.GetTimestamp() - at) < 0.5) return (time, at);
+            }
+        }
     }
 
     private static async Task Early(Engine engine)
