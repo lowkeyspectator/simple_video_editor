@@ -44,36 +44,45 @@ class Store(val home: File) {
     class Opened(val shots: List<Shot>, val used: Set<String>, val setAside: String? = null)
 
     fun open(now: Long = System.currentTimeMillis()): Opened {
-        if (!list.exists()) return Opened(emptyList(), copiesIn(backup))
+        if (!list.exists()) return Opened(emptyList(), used())
         return try {
             val text = list.readText()
             val shots = json.decodeFromString<Project>(text).shots
-            // Keep whatever the list or its backup still refers to.
-            val used = shots.mapNotNull { it.copy?.file }.toSet() + copiesIn(backup)
+            val used = used()
             // The list as it was when the app opened, in case something goes wrong later.
             if (shots.isNotEmpty()) runCatching { write(backup, text) }
             Opened(shots, used)
         } catch (e: Exception) {
-            val aside = File(home, "highlights-unreadable-${now / 1000}.json")
-            list.renameTo(aside)
-            Opened(emptyList(), copiesIn(backup), aside.name)
+            Opened(emptyList(), used(), setAside(list, now))
         }
     }
 
-    private fun copiesIn(file: File): Set<String> =
-        runCatching { json.decodeFromString<Project>(file.readText()).shots.mapNotNull { it.copy?.file }.toSet() }.getOrDefault(emptySet())
+    private fun setAside(file: File, now: Long): String {
+        val aside = File(home, "${file.nameWithoutExtension}-unreadable-${now / 1000}.json")
+        file.renameTo(aside)
+        return aside.name
+    }
+
+    /** Everything the lists say, also the backup and those that can't be read any more. What they name must not be thrown away. */
+    fun lists(): String = home.listFiles { f: File -> f.name.endsWith(".json") }.orEmpty()
+        .joinToString("\n") { runCatching { it.readText() }.getOrDefault("") }
+
+    private fun used(): Set<String> = COPY.findAll(lists()).map { it.value }.toSet()
 
     @Throws(IOException::class)
     fun save(shots: List<Shot>) = write(list, json.encodeToString(Project(shots)))
 
-    fun videos(): List<Video> = runCatching { json.decodeFromString<Shelf>(shelf.readText()).videos }.getOrDefault(emptyList())
+    fun videos(now: Long = System.currentTimeMillis()): List<Video> {
+        if (!shelf.exists()) return emptyList()
+        return try { json.decodeFromString<Shelf>(shelf.readText()).videos } catch (e: Exception) { setAside(shelf, now); emptyList() }
+    }
 
     @Throws(IOException::class)
     fun save(videos: Shelf) = write(shelf, json.encodeToString(videos))
 
     /** Removes copies nothing refers to any more. Only touches files the app named itself. */
     fun tidy(used: Set<String>) {
-        copies.listFiles()?.forEach { if (it.name !in used && OURS.matches(it.name)) it.delete() }
+        copies.listFiles()?.forEach { if (it.name !in used && (COPY.matches(it.name) || it.name.startsWith(".tmp-"))) it.delete() }
     }
 
     private fun write(file: File, text: String) {
@@ -93,7 +102,7 @@ class Store(val home: File) {
             encodeDefaults = true
             explicitNulls = false
         }
-        private val OURS = Regex("""[0-9A-F\-]{36}-\d+-\d+\.mp4|\.tmp-.+""")
+        private val COPY = Regex("""[0-9A-F\-]{36}-\d+-\d+\.mp4""")
     }
 }
 

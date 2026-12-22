@@ -133,7 +133,7 @@ class Editor(
         private set
 
     /** How far the skip buttons move, in seconds. */
-    var jump by mutableDoubleStateOf(Marks.jumps.firstOrNull { it == settings.getFloat("jump", 1f).toDouble() } ?: 1.0)
+    var jump by mutableDoubleStateOf(Marks.jumps.firstOrNull { it.toFloat() == settings.getFloat("jump", 1f) } ?: 1.0)
         private set
     /** How fast videos play while looking for something. Clips and the reel always play as they will be exported. */
     var rate by mutableFloatStateOf(1f)
@@ -156,12 +156,12 @@ class Editor(
     val leaving get() = screen != Screen.Library && !choosing && trail.isEmpty()
     private var offset by mutableDoubleStateOf(0.0)     // source time minus the time in the open file
     private var untouched = false       // the selection is the one a short video opens with
+    private val loading: Job
     private var bringing: Job? = null
     private var opening: Job? = null
     private var finding: Job? = null
     private var hearing: Job? = null
     private var talking: Job? = null
-    private var tidying: Job? = null
     private var wanted: Int? = null     // which way to go once the loud moments are known
     private var heard = 0f              // how much of the open video the app has listened to
     private val copying = HashMap<String, Job>()
@@ -177,14 +177,14 @@ class Editor(
             bundleOf("screen" to Json.encodeToString<Screen>(screen), "at" to if (screen == Screen.Library) 0.0 else deck.moment,
                 "from" to (now?.start ?: -1.0), "to" to (now?.end ?: -1.0))
         }
-        viewModelScope.launch {
+        loading = viewModelScope.launch {
             val (opened, list) = withContext(Dispatchers.IO) { store.open() to store.videos() }
             for (s in opened.shots) s.copy?.let { made.getOrPut(s.id, ::ArrayList) += it }
             shots = opened.shots
             videos = list
             opened.setAside?.let { trouble = text(R.string.list_unreadable, it) }
             ready = true
-            tidying = launch(Dispatchers.IO) { store.tidy(opened.used); letGo(list, opened.shots) }
+            launch(Dispatchers.IO) { store.tidy(opened.used); letGo(list, opened.shots) }
             find()
             if (place != null) runCatching { Json.decodeFromString<Screen>(place.getString("screen")!!) }.getOrNull()?.let {
                 if (it != Screen.Library) show(it, place.getDouble("at"), Span(place.getDouble("from"), place.getDouble("to")).takeIf { r -> r.start >= 0 })
@@ -239,6 +239,7 @@ class Editor(
         val before = bringing
         bringing = viewModelScope.launch {
             before?.join()
+            loading.join()      // a video may be what opened the app
             val failed = ArrayList<String>()
             var last: Video? = null
             try {
@@ -321,9 +322,11 @@ class Editor(
     /** Gives back access to videos nothing uses any more, and deletes copies that were made of them. */
     private fun letGo(videos: List<Video>, shots: List<Shot>) {
         val needed = videos.map { it.uri }.toSet() + shots.map { it.path }
-        for (p in app.contentResolver.persistedUriPermissions) if (p.uri.toString() !in needed)
+        val lists = store.lists()       // also those that couldn't be read, because someone may still rescue them
+        fun unused(uri: Uri) = uri.toString() !in needed && "\"$uri\"" !in lists
+        for (p in app.contentResolver.persistedUriPermissions) if (unused(p.uri))
             runCatching { app.contentResolver.releasePersistableUriPermission(p.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-        store.brought.listFiles()?.forEach { if (it.toUri().toString() !in needed) it.delete() }
+        store.brought.listFiles()?.forEach { if (unused(it.toUri())) it.delete() }
     }
 
     fun sort(by: Order) { order = by; settings.edit { putInt("order", by.ordinal) } }
@@ -737,7 +740,7 @@ class Editor(
         securing += id
         val job = viewModelScope.launch {
             delay(400)      // an edge may still be moving
-            tidying?.join()
+            loading.join()
             oneAtATime.withLock {
                 val s = shots.firstOrNull { it.id == id } ?: return@withLock
                 val copy = withContext(Dispatchers.IO) {

@@ -1,6 +1,8 @@
 package local.simplevideoeditor
 
 import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
@@ -77,8 +79,10 @@ class VideoName(file: String, recorded: LocalDateTime? = null, locale: Locale = 
         if (id != null) name = name.removeRange(id.range)
         name = name.replace(QUALITY, "").trim()
 
-        val taken = CAMERA.find(name)?.destructured?.let { (date, time) ->
-            runCatching { LocalDateTime.parse(date + time, DateTimeFormatter.ofPattern("yyyyMMddHHmmss")) }.getOrNull()
+        val taken = CAMERA.find(name)?.destructured?.let { (camera, date, time) ->
+            val t = runCatching { LocalDateTime.parse(date + time, DateTimeFormatter.ofPattern("yyyyMMddHHmmss")) }.getOrNull()
+            // Pixel phones put Greenwich time in the name.
+            if (camera == "PXL") t?.atOffset(ZoneOffset.UTC)?.atZoneSameInstant(ZoneId.systemDefault())?.toLocalDateTime() else t
         }
         // The photo picker hands out bare numbers instead of names.
         val moment = taken ?: recorded.takeIf { name.isEmpty() || name.all(Char::isDigit) }
@@ -90,7 +94,7 @@ class VideoName(file: String, recorded: LocalDateTime? = null, locale: Locale = 
         val CLIP = Regex("""\s*\[clip ([0-9hms]+)-([0-9hms]+)]""")
         val ID = Regex("""\s*\[([A-Za-z0-9_\-]{11})]""")
         val QUALITY = Regex("""\s+\d{3,4}p\d*\s*$""")
-        val CAMERA = Regex("""^(?:VID|PXL|MOV|IMG|MVIMG)?[_-]?(20\d{6})[_-](\d{6})\d{0,3}(?:[._~-].*)?$""")
+        val CAMERA = Regex("""^(VID|PXL|MOV|IMG|MVIMG)?[_-]?(20\d{6})[_-](\d{6})\d{0,3}(?:[._~-].*)?$""")
 
         fun seconds(s: String): Double {
             var total = 0.0

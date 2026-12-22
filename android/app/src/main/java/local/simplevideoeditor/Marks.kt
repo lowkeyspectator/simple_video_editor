@@ -35,14 +35,20 @@ object Marks {
 
     /** The next moment to visit. Compared with the moment itself, not the start of its clip, so repeated presses move on. */
     fun next(moments: List<Double>, direction: Int, at: Double, now: Span?, quick: Double): Double? {
-        val here = now?.let { it.start + quick * 0.65 } ?: at
+        val here = when {
+            now == null -> at
+            // So close to the beginning of the video that less than usual fits in front of it.
+            now.start <= 0 -> min(quick * 0.65, now.end - quick * 0.35)
+            else -> now.start + quick * 0.65
+        }
         return if (direction > 0) moments.firstOrNull { it > here + 1 } else moments.lastOrNull { it < here - 1 }
     }
 
     /** A close-up that leaves some room around the clip. */
     fun fitStrip(length: Double) = max(10.0, min(length * 1.8, max(30.0, length * 1.2)))
 
-    fun zoom(span: Double, duration: Double) = span.coerceIn(min(1.0, duration), max(min(1.0, duration), min(120.0, duration)))
+    /** From one second up to the whole video. */
+    fun zoom(span: Double, duration: Double) = span.coerceIn(min(1.0, duration), duration)
 
     /** Which seconds a strip of [span] seconds shows, keeping the clip in view when it fits. */
     fun window(center: Double, span: Double, range: Span, duration: Double): Double {
