@@ -11,6 +11,7 @@ internal sealed class Stills(Gpus gpus) : IDisposable
     private static readonly TimeSpan Rest = TimeSpan.FromSeconds(2);
 
     private readonly List<Job> waiting = [];
+    private readonly List<Job> goals = [];      // what each thread is on its way to
     private int workers, idle;
     private bool closed;
 
@@ -31,38 +32,68 @@ internal sealed class Stills(Gpus gpus) : IDisposable
         return job.Result.Task;
     }
 
-    /// <summary>Null when there has been nothing to do for a while.</summary>
-    private Job? Next()
+    /// <summary>Null when there has been nothing to do for a while. The thread has to end then.</summary>
+    private Job? Next(ref Job? goal)
     {
         lock (waiting)
-            while (!closed)
+        {
+            while (true)
             {
-                if (waiting.Count > 0)
+                if (goal is not null) goals.Remove(goal);
+                goal = null;
+                if (closed) break;
+                waiting.RemoveAll(GivenUp);
+                if (Choose() is var (job, last))
                 {
-                    var job = waiting[^1];
-                    waiting.RemoveAt(waiting.Count - 1);
-                    if (!job.Cancel.IsCancellationRequested) return job;
-                    job.Result.TrySetCanceled(job.Cancel);
-                    continue;
+                    waiting.Remove(job);
+                    goals.Add(goal = last);
+                    if (idle > 0 && waiting.Count > 0) Monitor.Pulse(waiting);
+                    return job;
                 }
                 idle++;
                 var woken = Monitor.Wait(waiting, Rest);
                 idle--;
                 if (!woken && waiting.Count == 0) break;
             }
-        return null;
+            workers--;
+            return null;
+        }
+    }
+
+    private static bool GivenUp(Job job)
+    {
+        if (!job.Cancel.IsCancellationRequested) return false;
+        job.Result.TrySetCanceled(job.Cancel);
+        return true;
+    }
+
+    /// <summary>
+    /// The newest wish counts most. But getting to it means decoding everything since the last key picture, so whatever
+    /// else is wanted from that stretch is taken along, the earliest first. No two threads work on the same stretch.
+    /// </summary>
+    private (Job Job, Job Goal)? Choose()
+    {
+        if (waiting.FindLast(j => !goals.Exists(g => Together(g, j))) is not { } goal) return null;
+        return (waiting.Where(j => j.Request.Time <= goal.Request.Time && Together(j, goal)).MinBy(j => j.Request.Time)!, goal);
+    }
+
+    /// <summary>Whether two pictures can be decoded in one go, because there is no key picture between them.</summary>
+    private static bool Together(Job a, Job b)
+    {
+        double from = Math.Min(a.Request.Time, b.Request.Time), length = Math.Abs(a.Request.Time - b.Request.Time);
+        return a == b || a.Video == b.Video && length < 10 && a.Video.Frames.Key(from + length / 2, length / 2) is null;
     }
 
     private void Work()
     {
         using var desk = new Desk();
-        while (Next() is { } job)
+        Job? goal = null;
+        while (Next(ref goal) is { } job)
         {
             try { job.Result.TrySetResult(Make(desk, job)); }
             catch (OperationCanceledException) { job.Result.TrySetCanceled(job.Cancel); }
             catch (Exception) { job.Result.TrySetResult(null); }
         }
-        lock (waiting) workers--;
     }
 
     private Picture? Make(Desk desk, Job job)

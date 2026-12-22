@@ -34,6 +34,9 @@ internal sealed unsafe class PictureReader : IDisposable
     /// <summary>Decoding on is quicker than starting afresh when the wanted picture is this close, in seconds.</summary>
     private const double Near = 1.5;
 
+    /// <summary>Whether to start afresh to get to a later picture. That is no help without a key picture on the way.</summary>
+    private bool Far(double from, double to) => to > from + Near && (video.Movie is null || video.Frames.Key((from + to) / 2, (to - from) / 2) is not null);
+
     private readonly MediaInfo video;
     private readonly Com<IMFSourceReader> reader;
     private readonly double slack;
@@ -129,7 +132,7 @@ internal sealed unsafe class PictureReader : IDisposable
     public Decoded? At(double time, double early = 0, CancellationToken cancel = default)
     {
         var until = time + slack;
-        if (now is null || until < since || !ended && until > (next ?? now).Time + Near) Jump(time, cancel);
+        if (now is null || until < since || !ended && Far((next ?? now).Time, until)) Jump(time, cancel);
         while (true)
         {
             cancel.ThrowIfCancellationRequested();

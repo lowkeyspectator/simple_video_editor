@@ -14,6 +14,8 @@ internal sealed unsafe class Gpu : IDisposable
     public Com<ID3D11DeviceContext> Context { get; }
     /// <summary>Lets Windows decode and compress video on the chip. Null when it can't do that.</summary>
     public Com<IMFDXGIDeviceManager>? Manager { get; }
+    /// <summary>False for Windows' stand-in, which leaves the work to the processor.</summary>
+    public bool Real { get; }
 
     private readonly Com<ID3D11Multithread> gate;
 
@@ -23,10 +25,9 @@ internal sealed unsafe class Gpu : IDisposable
     {
         Mf.Start();
         const D3D11_CREATE_DEVICE_FLAG colours = D3D11_CREATE_DEVICE_FLAG.D3D11_CREATE_DEVICE_BGRA_SUPPORT, video = D3D11_CREATE_DEVICE_FLAG.D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
-        var made = (software ? null : Create(D3D_DRIVER_TYPE.D3D_DRIVER_TYPE_HARDWARE, colours | video) ?? Create(D3D_DRIVER_TYPE.D3D_DRIVER_TYPE_HARDWARE, colours))
-            ?? Create(D3D_DRIVER_TYPE.D3D_DRIVER_TYPE_WARP, colours)
-            ?? throw new EditorException("Windows can't draw pictures on this PC. Installing its updates may help.");
-        (Device, Context) = made;
+        var made = software ? null : Create(D3D_DRIVER_TYPE.D3D_DRIVER_TYPE_HARDWARE, colours | video) ?? Create(D3D_DRIVER_TYPE.D3D_DRIVER_TYPE_HARDWARE, colours);
+        Real = made is not null;
+        (Device, Context) = made ?? Create(D3D_DRIVER_TYPE.D3D_DRIVER_TYPE_WARP, colours) ?? throw new EditorException("Windows can't draw pictures on this PC. Installing its updates may help.");
         // Windows' decoders use the same device from their own threads.
         gate = Context.As<ID3D11Multithread>()!;
         gate.Ptr->SetMultithreadProtected(true);

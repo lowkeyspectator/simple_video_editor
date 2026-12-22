@@ -18,6 +18,7 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
         try
         {
             Free(destination);
+            Tidy(folder);
             if (settings.IsOriginal)
             {
                 Splicer.Join([.. reel.Pieces.Select(p => new Cut(p.Source.File, p.Start, p.End))], draft, new Hiding(draft, progress), cancel, remake);
@@ -39,17 +40,30 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
     private static void Free(string destination)
     {
         if (!File.Exists(destination)) return;
+        if (File.GetAttributes(destination).HasFlag(FileAttributes.ReadOnly)) throw new EditorException($"“{Path.GetFileName(destination)}” is write-protected. Choose another name.");
         using var open = File.Open(destination, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+    }
+
+    /// <summary>Deletes what is left from exports that were cut short because the PC lost its power.</summary>
+    private static void Tidy(string folder)
+    {
+        foreach (var old in Directory.EnumerateFiles(folder, ".simple_video_editor-*.mp4").Where(f => File.GetLastWriteTimeUtc(f) < DateTime.UtcNow.AddDays(-1)).ToList())
+            try { File.Delete(old); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     private static void Keep(string draft, string destination)
     {
         // Virus scanners like to look at new files, which takes them a moment.
-        for (var left = 20; ; left--)
+        for (var left = 20; left > 0; left--)
         {
             try { File.Move(draft, destination, overwrite: true); return; }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException && left > 0) { Thread.Sleep(100); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Thread.Sleep(100); }
         }
+        // Somebody opened the old file in the meantime. That is no reason to throw away the new one.
+        var name = Path.GetFileNameWithoutExtension(destination);
+        var free = Enumerable.Range(2, 1000).Select(n => Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination))!, $"{name} {n}.mp4")).First(f => !File.Exists(f));
+        File.Move(draft, free);
+        throw new EditorException($"“{Path.GetFileName(destination)}” is open in another app, so the finished video is called “{Path.GetFileName(free)}” instead.");
     }
 
     private static void Delete(string file)
@@ -86,19 +100,13 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
     {
         // The graphics chip does it all if it can. If its driver lets us down, the processor starts over.
         var gpu = new Gpu();
-        var chip = gpu.Manager is not null && Mf.Names(PInvoke.MFT_CATEGORY_VIDEO_ENCODER, Kind, input: false, hardware: true).Count > 0;
-        try
-        {
-            Convert(draft, gpu, chip);
-            Check(draft, gpu);
-        }
-        catch (Exception e) when (gpu.Manager is not null && Worth(e))
+        try { Convert(draft, gpu); }
+        catch (Exception e) when (gpu.Real && Worth(e))
         {
             gpu.Dispose();
             gpu = new(software: true);
             Delete(draft);
-            Convert(draft, gpu, chip: false);
-            Check(draft, gpu);
+            Convert(draft, gpu);
         }
         finally { gpu.Dispose(); }
     }
@@ -107,14 +115,21 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
     private static bool Worth(Exception problem) => problem is not (OperationCanceledException or IOException or UnauthorizedAccessException)
         && (uint)problem.HResult is not (0x80070070 or 0x80070027);
 
-    private Guid Kind => settings.Smaller ? PInvoke.MFVideoFormat_HEVC : PInvoke.MFVideoFormat_H264;
-
-    private void Convert(string draft, Gpu gpu, bool chip)
+    private void Convert(string draft, Gpu gpu)
     {
         var size = reel.Size(settings);
-        var timing = reel.Timing(settings);
-        var bits = settings.PictureBits(size.Width, size.Height, reel.RateFor(settings), reel.Flow);
-        using var encoder = new Encoder(draft, new(Kind, size.Width, size.Height, timing, Colours.Usual, false, bits, Sound: reel.HasSound), chip ? gpu.Manager : null);
+        // Every PC can make H.264, but some can't make HEVC, or not at every size.
+        var smaller = settings.Smaller && Encoder.Can(PInvoke.MFVideoFormat_HEVC, size.Height, gpu);
+        var kind = smaller ? PInvoke.MFVideoFormat_HEVC : PInvoke.MFVideoFormat_H264;
+        Write(draft, gpu, Encoder.OnChip(kind, gpu), new(kind, size.Width, size.Height, reel.Timing(settings), Colours.Usual, false,
+            (settings with { Smaller = smaller }).PictureBits(size.Width, size.Height, reel.RateFor(settings), reel.Flow), Sound: reel.HasSound));
+        Check(draft, gpu);
+    }
+
+    private void Write(string draft, Gpu gpu, bool chip, Recipe recipe)
+    {
+        var size = (recipe.Width, recipe.Height);
+        using var encoder = new Encoder(draft, recipe, chip ? gpu.Manager : null);
         File.SetAttributes(draft, FileAttributes.Hidden);
         using var painter = new Painter(gpu);
         using var canvas = chip ? null : new Canvas(gpu, size.Width, size.Height, whole: false);
@@ -122,7 +137,7 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
         using var sound = reel.HasSound ? new Ahead(reel, cancel) : null;
         Decoded? drawn = null;
         marks.Clear();
-        foreach (var (piece, time) in reel.Pictures(timing))
+        foreach (var (piece, time) in reel.Pictures(recipe.Timing))
         {
             cancel.ThrowIfCancellationRequested();
             if (marks.Count == 0 || marks[^1].Piece != piece) marks.Add((encoder.Time, piece, time));
@@ -207,7 +222,7 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
     {
         var movie = Movie.TryRead(draft);
         if (movie is null || MediaInfo.From(movie) is not { } made) throw new Broken("no pictures");
-        if (Math.Abs(made.Duration - reel.Duration) > 0.2) throw new Broken("the wrong length");
+        if (Math.Abs(made.Duration - reel.Duration) > 0.2) throw new Broken("the wrong length", $"{made.Duration:0.000} s instead of {reel.Duration:0.000}");
         if (reel.HasSound && movie.Sound is null) throw new Broken("no sound");
 
         // Encoders can go wrong without saying so. Small pictures are enough to notice, right after the last few cuts and at the end.

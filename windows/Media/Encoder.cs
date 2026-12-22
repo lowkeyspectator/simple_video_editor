@@ -21,7 +21,6 @@ internal sealed unsafe class Encoder : IDisposable
     private static readonly Guid
         RateMode = new("1c0608e9-370c-4710-8a58-cb6181c42423"),
         Quality = new("fcbf57a3-7ea5-4b0c-9644-69b40c39c391"),
-        Care = new("98332df8-03cd-476b-89fa-3f9e442dec9f"),
         Bits = new("f7222374-2144-4815-b550-a37f8e12ee52"),
         MostBits = new("9651eae4-39b9-4ebf-85ef-d7f444ec7465"),
         KeyEvery = new("95f31b26-95a4-41aa-9303-246a7fc6eef1"),
@@ -30,7 +29,11 @@ internal sealed unsafe class Encoder : IDisposable
     /// <summary>Encoders hold on to some pictures. With this many, none has to wait for another.</summary>
     private const int Most = 20;
 
+    /// <summary>Windows' own encoder for HEVC crashes with taller pictures, and takes the app with it.</summary>
+    private const int Tallest = 2560;
+
     private readonly Recipe recipe;
+    private readonly Com<IMFByteStream> disk;
     private readonly Com<IMFSinkWriter> sink;
     private readonly Com<IMFVideoSampleAllocatorEx> pool;
     private readonly uint video, sound;
@@ -40,6 +43,13 @@ internal sealed unsafe class Encoder : IDisposable
     public double Time => pictures * (double)recipe.Timing.Seconds / recipe.Timing.Count;
     public double SoundTime => heard / (double)Rate;
     private const int Rate = 48000;
+
+    /// <summary>Whether the graphics chip can compress this kind of video.</summary>
+    public static bool OnChip(Guid kind, Gpu gpu) => gpu.Manager is not null && Mf.Names(PInvoke.MFT_CATEGORY_VIDEO_ENCODER, kind, input: false, hardware: true).Count > 0;
+
+    /// <summary>Whether anything on this PC can.</summary>
+    public static bool Can(Guid kind, int height, Gpu gpu) => OnChip(kind, gpu)
+        || Mf.Names(PInvoke.MFT_CATEGORY_VIDEO_ENCODER, kind, input: false, hardware: false).Count > 0 && (kind != PInvoke.MFVideoFormat_HEVC || height <= Tallest);
 
     /// <param name="chip">Encode on the graphics chip. The pictures are textures then.</param>
     public Encoder(string file, Recipe recipe, Com<IMFDXGIDeviceManager>? chip)
@@ -56,8 +66,15 @@ internal sealed unsafe class Encoder : IDisposable
             options.Ptr->SetUnknown(PInvoke.MF_SINK_WRITER_D3D_MANAGER, chip.Unknown);
             options.Ptr->SetUINT32(PInvoke.MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1);
         }
+        // Windows writes the index last and then makes room for it. So it has to read the file too, which its own way of
+        // opening one doesn't allow.
+        IMFByteStream* bytes;
+        PInvoke.MFCreateFile(MF_FILE_ACCESSMODE.MF_ACCESSMODE_READWRITE, MF_FILE_OPENMODE.MF_OPENMODE_DELETE_IF_EXIST, MF_FILE_FLAGS.MF_FILEFLAGS_NONE, file, &bytes).ThrowOnFailure();
+        disk = new(bytes);
         IMFSinkWriter* writer;
-        PInvoke.MFCreateSinkWriterFromURL(file, null, options, &writer).ThrowOnFailure();
+        var result = PInvoke.MFCreateSinkWriterFromURL(file, bytes, options, &writer);
+        if (result.Failed) disk.Dispose();
+        result.ThrowOnFailure();
         sink = new(writer);
         try
         {
@@ -67,20 +84,18 @@ internal sealed unsafe class Encoder : IDisposable
                 : (uint)(recipe.Deep ? eAVEncH265VProfile.eAVEncH265VProfile_Main_420_10 : eAVEncH265VProfile.eAVEncH265VProfile_Main_420_8));
             writer->AddStream(made, out video);
             using var given = Pictures(recipe.Deep ? PInvoke.MFVideoFormat_P010 : PInvoke.MFVideoFormat_NV12);
-            using var how = How();
-            try { writer->SetInputMediaType(video, given, how); }
-            catch (Exception) when (chip is not null)
+            // Some graphics chips refuse wishes that they don't know. Then only the most important ones are left, and at last none.
+            for (var wishes = 2; ; wishes--)
             {
-                // Some encoders refuse wishes that they don't know. Only a few really matter then.
-                using var less = Mf.Attributes();
-                Basics(less);
-                writer->SetInputMediaType(video, given, less);
+                using var how = How(wishes);
+                try { writer->SetInputMediaType(video, given, how); break; }
+                catch (Exception) when (chip is not null && wishes > 0) { }
             }
             if (recipe.Sound) sound = AddSound();
             writer->BeginWriting();
             pool = Pool(given, chip);
         }
-        catch { sink.Dispose(); throw; }
+        catch { sink.Dispose(); disk.Dispose(); throw; }
     }
 
     private Com<IMFMediaType> Pictures(Guid kind)
@@ -96,25 +111,22 @@ internal sealed unsafe class Encoder : IDisposable
         return type;
     }
 
-    private Com<IMFAttributes> How()
+    private Com<IMFAttributes> How(int wishes)
     {
         var how = Mf.Attributes();
+        if (wishes == 0) return how;
+        // Players can jump to any second without decoding much.
+        how.Ptr->SetUINT32(KeyEvery, (uint)Math.Round(2.0 * recipe.Timing.Count / recipe.Timing.Seconds));
+        // Pictures that lean on later ones would save a few bits. But Windows' files then show every picture a little too
+        // late for the sound, because they lack the note about it.
+        how.Ptr->SetUINT32(InBetween, 0);
+        if (wishes == 1) return how;
         how.Ptr->SetUINT32(RateMode, (uint)(recipe.Quality is null ? eAVEncCommonRateControlMode.eAVEncCommonRateControlMode_PeakConstrainedVBR : eAVEncCommonRateControlMode.eAVEncCommonRateControlMode_Quality));
         if (recipe.Quality is { } quality) how.Ptr->SetUINT32(Quality, (uint)quality);
         how.Ptr->SetUINT32(Bits, (uint)recipe.Bits);
         // Busy moments may take twice as much.
         how.Ptr->SetUINT32(MostBits, (uint)Math.Min(recipe.Bits * 2L, 240_000_000));
-        Basics(how);
         return how;
-    }
-
-    private void Basics(IMFAttributes* how)
-    {
-        // Players can jump to any second without decoding much.
-        how->SetUINT32(KeyEvery, (uint)Math.Round(2.0 * recipe.Timing.Count / recipe.Timing.Seconds));
-        // Pictures that lean on later ones would save a few bits. But Windows' files then show every picture a little too
-        // late for the sound, because they lack the note about it.
-        how->SetUINT32(InBetween, 0);
     }
 
     private uint AddSound()
@@ -220,5 +232,6 @@ internal sealed unsafe class Encoder : IDisposable
     {
         sink.Dispose();
         pool.Dispose();
+        disk.Dispose();
     }
 }

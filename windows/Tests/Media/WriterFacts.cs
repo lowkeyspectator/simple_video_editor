@@ -18,7 +18,7 @@ internal static class WriterFacts
         await Check.Run("Facts about writing upright 4K", () => Make("4k-tall.mp4", "tall.mp4", PInvoke.MFVideoFormat_H264, 2160, 3840, 20, 40_000_000));
         await Check.Run("Facts about writing HEVC", () => Make("hevc.mp4", "x264.mp4", PInvoke.MFVideoFormat_HEVC, 640, 360, 150, 2_000_000, sound: true, details: true));
         await Check.Run("Facts about writing HEVC in full HD", () => Make("hevc-hd.mp4", "big.mp4", PInvoke.MFVideoFormat_HEVC, 1920, 1080, 120, 12_000_000, timing: (60, 1)));
-        foreach (var (width, height) in new[] { (1080, 1920), (3840, 2160), (2160, 3840), (1440, 2560), (4096, 2304), (854, 480) })
+        foreach (var (width, height) in new[] { (1080, 1920), (3840, 2160), (2160, 3840), (1440, 2560), (4096, 2304), (854, 480), (2160, 2880), (1080, 2720), (1728, 3072), (1440, 3200), (1080, 3840) })
             await Check.Apart($"Facts about writing HEVC at {width} x {height}", () => Make("hevc-size.mp4", "tall.mp4", PInvoke.MFVideoFormat_HEVC, width, height, 20, 20_000_000));
         foreach (var name in new[] { "x264.mp4", "big.mp4", "hevc.mp4", "hdr.mp4" })
             foreach (var quality in new[] { 85, 90 })
@@ -112,7 +112,8 @@ internal static class WriterFacts
             {
                 var picture = pictures.At(video.Frames.At(from + i))!;
                 var f = picture.Format;
-                encoder ??= new(file, new(hevc ? PInvoke.MFVideoFormat_HEVC : PInvoke.MFVideoFormat_H264, f.Shown.Width, f.Shown.Height, (30, 1), f.Colours, f.Deep, 20_000_000, quality), null);
+                try { encoder ??= new(file, new(hevc ? PInvoke.MFVideoFormat_HEVC : PInvoke.MFVideoFormat_H264, f.Shown.Width, f.Shown.Height, (30, 1), f.Colours, f.Deep, 20_000_000, quality), null); }
+                catch (Exception e) when (f.Deep) { throw new NotHere("The encoder doesn't take ten bits per colour. " + e.Message); }
                 using var blank = encoder.Blank(default);
                 Check.That(Remaker.Copy(picture, blank, gpu), "the picture wasn't copied");
                 encoder.Add(blank);

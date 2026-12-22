@@ -22,7 +22,7 @@ internal sealed unsafe class Remaker(Func<string, MediaInfo> find, string folder
             try
             {
                 using var gpu = new Gpu(software: !chip);
-                if (chip && (gpu.Manager is null || Mf.Names(PInvoke.MFT_CATEGORY_VIDEO_ENCODER, kind, input: false, hardware: true).Count == 0)) continue;
+                if (chip ? !Encoder.OnChip(kind, gpu) : !Encoder.Can(kind, like.Video!.Stored.Height, gpu)) continue;
                 return Make(kind, like, patches, gpu, progress, cancel);
             }
             catch (Exception e) when (e is not OperationCanceledException) { }

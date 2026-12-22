@@ -33,7 +33,12 @@ internal static class Exports
         await Test("Exports a video made by the Mac app", [new("macreel.mp4", 0.5, 4.2)], Small);
         await Test("Exports a trimmed video", [new("trimmed.mp4", 0, 2.3), new("trimmed.mp4", 7.6, 9)], Small);
         await Test("Exports full HD", [new("big.mp4", 3.3, 5.8), new("big.mp4", 7.2, 8)], new() { Height = 1080 });
-        if (engine.MakesSmaller) await Test("Exports HEVC", Usual, Small with { Smaller = true });
+        if (engine.MakesSmaller)
+        {
+            await Test("Exports HEVC", Usual, Small with { Smaller = true });
+            await Test("Exports HEVC in full HD", [new("tall.mp4", 3.5, 4.5)], new() { Height = 1080, Smaller = true });
+            await Test("Exports what is too tall for HEVC", [new("tall.mp4", 3.5, 4)], new() { Height = 2160, Smaller = true });
+        }
         await Test("Exports HDR footage", [new("hdr.mp4", 3.5, 5)], Small);
         await Test("Exports HEVC footage", [new("hevc-open.mp4", 3.9, 5)], Small);
         foreach (var name in new[] { "x264.mp4", "long.mp4", "hevc.mp4", "big.mp4", "count30.mp4", "rotated.mp4", "hdr.mp4", "macreel.mp4" })
@@ -69,6 +74,23 @@ internal static class Exports
             using var busy = File.Create(target);
             try { await engine.ExportAsync(await Plan(engine, Usual), Small, target); Check.That(false, "went ahead"); }
             catch (EditorException e) { Check.Note(e.Message); }
+        });
+        await Check.Run("Keeps the new video when the old one can't be replaced", async () =>
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(Folder, "opened")).FullName;
+            string target = Path.Combine(folder, "Game.mp4"), left = Path.Combine(folder, ".simple_video_editor-left.mp4");
+            File.WriteAllText(target, "the old one");
+            File.WriteAllText(left, "from last week");
+            File.SetLastWriteTimeUtc(left, DateTime.UtcNow.AddDays(-7));
+            FileStream? busy = null;
+            var reel = await Plan(engine, [new("x264.mp4", 3.5, 5)]);
+            // Somebody opens the old video while the new one is being made.
+            try { await engine.ExportAsync(reel, Small, target, new Direct(v => { if (v > 0.5) busy ??= File.OpenRead(target); })); Check.That(false, "replaced it anyway"); }
+            catch (EditorException e) { Check.Note(e.Message); }
+            finally { busy?.Dispose(); }
+            Check.That(File.ReadAllText(target) == "the old one", "the old file is gone");
+            Check.That(Directory.GetFiles(folder).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal).SequenceEqual(["Game 2.mp4", "Game.mp4"]), "the folder holds " + string.Join(", ", Directory.GetFiles(folder)));
+            Check.Near(Movie.Read(Path.Combine(folder, "Game 2.mp4")).Duration, 1.5, 0.05, "length");
         });
         Directory.Delete(Folder, true);
 
@@ -127,6 +149,9 @@ internal static class Exports
         // Joining can leave a few pictures in the file that are gone in a blink, or only begin when it is over.
         var shown = seen.Pictures.Where((p, i) => (i + 1 == seen.Pictures.Count ? movie.Duration : seen.Pictures[i + 1].Time) - p.Time > 0.0005).ToList();
         Check.Note($"{reel.Duration:0.00} s in {took:0.00} s, {shown.Count} pictures ({seen.Pictures.Count - shown.Count} hidden), {new FileInfo(file).Length / 1000} kB, {movie.Video!.Codec}, beeps {string.Join(" ", seen.Beeps.Select(b => $"{b.At:0.000}/{b.Pitch:0}Hz/{b.Level:0.00}"))}");
+        // Pictures with ten bits per colour can't be made again everywhere.
+        if (original && Path.GetFileName(first.File) != "hdr.mp4") Check.That(shown.Count == seen.Pictures.Count, "the pictures at the cuts weren't made again");
+        if (!original) Check.That(movie.Video!.Codec == (settings.Smaller && reel.Size(settings).Height <= 2560 ? "hvc1" : "avc1"), "another kind of video: " + movie.Video!.Codec);
         Check.That(shown.Count == expected.Count, $"{shown.Count} pictures instead of {expected.Count}: {Facts.Ranges([.. shown.Select(p => p.Number)])}");
         if (!turned)
         {
@@ -142,9 +167,10 @@ internal static class Exports
         foreach (var p in reel.Pieces)
             foreach (var b in Films.BeepsOf(p.Source))
                 if (b >= p.Start - 0.0005 && b < p.End - 0.03 && p.Shot.Loudness > 0) beeps.Add((p.At + (b - p.Start) / p.Shot.Pace, p.Shot.Loudness * Films.Loud(p.Source)));
-        // Copied sound is cut in packets of 21 ms, so up to half a packet of a beep on the other side of a cut can be left.
-        var seams = reel.Starts.Concat(reel.Pieces.SelectMany(p => Films.SeamsOf(p.Source).Select(s => p.At + s - p.Start))).ToList();
-        var heard = original ? seen.Beeps.Where(h => !seams.Exists(s => Math.Abs(s - h.At) < 0.017) || beeps.Exists(b => Math.Abs(b.At - h.At) < 0.017)).ToList() : seen.Beeps;
+        // Of a beep that begins right before a cut, only a click is left. And copied sound is cut in packets of 21 ms, so up
+        // to half a packet of a beep on the other side of a cut can be left as well.
+        var seams = reel.Starts.Append(reel.Duration).Concat(reel.Pieces.SelectMany(p => Films.SeamsOf(p.Source).Select(s => p.At + s - p.Start))).ToList();
+        var heard = seen.Beeps.Where(h => !seams.Exists(s => h.At > s - 0.032 && h.At < s + (original ? 0.017 : -0.001)) || beeps.Exists(b => Math.Abs(b.At - h.At) < 0.017)).ToList();
         Check.That(heard.Count == beeps.Count, $"{heard.Count} beeps instead of {beeps.Count}: expected {string.Join(" ", beeps.Select(b => $"{b.At:0.000}"))}");
         var slack = original ? 0.0165 : reel.Pieces.Any(p => p.Shot.Pace != 1) ? 0.012 : 0.004;
         foreach (var (h, b) in heard.Zip(beeps))

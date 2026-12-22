@@ -145,12 +145,14 @@ internal static unsafe class Mf
     public static bool Has(Guid category, Guid kind, bool input) => Names(category, kind, input).Count > 0;
 
     /// <summary>The names of those decoders or encoders. The ones on the graphics chip come first.</summary>
-    public static List<string> Names(Guid category, Guid kind, bool input, bool hardware = false)
+    /// <param name="hardware">Only the ones on the chip, or only the others.</param>
+    public static List<string> Names(Guid category, Guid kind, bool input, bool? hardware = null)
     {
         Start();
         var names = new List<string>();
         var wanted = new MFT_REGISTER_TYPE_INFO { guidMajorType = PInvoke.MFMediaType_Video, guidSubtype = kind };
-        var which = hardware ? MFT_ENUM_FLAG.MFT_ENUM_FLAG_HARDWARE : MFT_ENUM_FLAG.MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG.MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG.MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG.MFT_ENUM_FLAG_LOCALMFT;
+        const MFT_ENUM_FLAG others = MFT_ENUM_FLAG.MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG.MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG.MFT_ENUM_FLAG_LOCALMFT;
+        var which = hardware switch { true => MFT_ENUM_FLAG.MFT_ENUM_FLAG_HARDWARE, false => others, null => MFT_ENUM_FLAG.MFT_ENUM_FLAG_HARDWARE | others };
         if (PInvoke.MFTEnumEx(category, which | MFT_ENUM_FLAG.MFT_ENUM_FLAG_SORTANDFILTER, input ? wanted : null, input ? null : wanted, out var list, out var count).Failed) return names;
         for (var i = 0; i < count; i++)
         {
