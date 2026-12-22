@@ -54,7 +54,7 @@ The zip for your kind of processor is then in `windows\artifacts\package`. GitHu
 | `Media` | Video through Windows' Media Foundation and Direct3D: decoding, playback, thumbnails, re-encoded export |
 | `App` | The window, in WinUI 3 |
 | `App/Tour` | Starts the app, uses it like a person would, and takes screenshots |
-| `Tests` | Checks for `Core` and `Media`. `Windows/watch.cpp` shows what Windows itself makes of our files, and `Windows/install.ps1` installs, updates and removes the app |
+| `Tests` | Checks for `Core` and `Media`. `Windows/watch.cpp` shows what Windows itself makes of our files, and `Windows/install.ps1` installs, updates and removes the app. `Apple/every.swift` runs on a Mac, and checks that Apple's players find every picture of them |
 
 ## How "Original" joins without re-encoding
 
