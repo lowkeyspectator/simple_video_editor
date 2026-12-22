@@ -4,7 +4,7 @@ The package is made on the branch `windows-store`: `windows/Store/` has its mani
 
 ## Tested on 22 December 2026
 
-[This run](https://github.com/lowkeyspectator/simple_video_editor/actions/runs/51057657509) (commit `92d7f26`, with version 1.0 of the app and the start of 1.1, whose new parts are still switched off) used virtual machines with Windows Server 2025 (x64) and Windows 11 (Arm). The package installs, starts from the Start menu, shows its licences, opens a video whether it's closed or already open, plays it, adds a clip, exports it and can be removed. Its settings go away with it, and the highlights in Videos stay.
+[This run](https://github.com/lowkeyspectator/simple_video_editor/actions/runs/51086210287) (commit `ae4dc66`: version 1.1, as released, and two changed lines in the test) used virtual machines with Windows Server 2025 (x64) and Windows 11 (Arm). The package installs, starts from the Start menu, shows its licences, opens a video whether it's closed or already open, plays it, adds a clip, exports it and can be removed. Its settings go away with it, and the highlights in Videos stay.
 
 A Store copy and a downloaded copy use the same highlights list. So only one of them stays open: the one that was started second ends and brings the other to the front.
 
@@ -14,13 +14,13 @@ Not tried: Windows 10, Windows 11 on x64, S mode, sharing, an update from one ve
 
 ## Before it can go out
 
-- `windows-store` was merged into `native-windows` on 22 December 2026 (`82ea109`). The Store version keeps its settings in `%LOCALAPPDATA%\Packages\<package>\LocalCache\Local\simple_video_editor\`.
-- The package is called "Simple Video Highlights", like the app in the other stores. From version 1.1 on, the window of the Store version shows that name too. When 1.1 comes into `windows-store`, the two window titles in `windows/Tests/Windows/store.ps1` (lines 102 and 108) have to change from "Final*simple_video_editor" to "Final*Simple Video Highlights".
+- The Store version keeps its settings in `%LOCALAPPDATA%\Packages\<package>\LocalCache\Local\simple_video_editor\`.
+- The package is called "Simple Video Highlights", like the app in the other stores, and since version 1.1 its window shows that name too. The download from GitHub still calls itself simple_video_editor.
 - For each new version, merge it into `windows-store` and let the run pass again.
 
 ## Pictures
 
-The branch `windows-store-pictures` takes the five store pictures (2432 × 1368) on GitHub's Windows machines in about two minutes; start with `windows/Pictures/README.md` there. It stays a branch of its own because its films take 57 MB. [This run](https://github.com/lowkeyspectator/simple_video_editor/actions/runs/51072407677) made those of version 1.0. They show the old name at the top of the window, so take them again with the version that goes into the Store: change the release and its checksum in the workflow and push.
+The branch `windows-store-pictures` takes the five store pictures (2432 × 1368) on one of GitHub's Windows machines in about five minutes; start with `windows/Pictures/README.md` there. It stays a branch of its own because its films take 57 MB. The machine makes the Store package from the released zips and installs it, because only that one shows the app's name from the Store. [This run](https://github.com/lowkeyspectator/simple_video_editor/actions/runs/51089726863) made those of version 1.1. GitHub keeps them for 90 days. For a new version, change the release and its two checksums in the workflow and push.
 
 ## Steps in Partner Center
 
