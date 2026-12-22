@@ -80,12 +80,48 @@ The app is our own work. It is written in Swift and SwiftUI, uses only Apple's f
 
 ## Google Play
 
+These texts are for version 1.1, the first one on Google Play. They were compared with its code at commit 1c93218 on 22 December 2026, before it was finished, so compare them again with the finished version.
+
 | Field | Text | Limit |
 |---|---|---|
 | Name | Simple Video Highlights | 30 characters |
-| Short description | Pick the best moments from long videos and join them into one film. | 80 characters |
-| Full description | The App Store description, adjusted to what the Android app can do | 4,000 characters |
+| Short description | Pick moments from long videos and join them into one film. | 80 characters |
 | Category | Video Players & Editors | one |
+| What's new | Music under the whole film, crossfades, fades through black, and a button that adds 3 to 60 seconds. | 500 characters |
+
+### Full description
+
+Up to 4,000 characters. It follows the App Store description, but only says what the Android app can do. Google doesn't want words such as "best", which sound like a ranking, in a name, and warns of capitals there. To be safe, this text has neither.
+
+```text
+Pick moments out of long videos and join them into one highlights film.
+
+Add a moment with one tap
+Watch your video. When something good has just happened, tap “Add last 8 seconds”. The video keeps playing and the moment is saved. You can set the button to other lengths, from 3 to 60 seconds.
+
+Trim it to the frame
+Drag the yellow edges, move one frame at a time and zoom in for an exact cut.
+
+Find the loud parts
+Tap “Loud moments” to mark cheers, laughter and other loud moments on the timeline. Then jump from one to the next.
+
+Change speed and sound
+Slow a clip down, speed it up, make it quieter or mute it.
+
+Add music and fades
+Put a song under the whole film. It repeats if it’s too short and fades out at the end. Let one clip fade into the next, or fade through black.
+
+Export it your way
+“Original” copies your clips as they were recorded, so they keep their full quality. Only the few pictures next to each cut are compressed again. It’s there when your clips were recorded in the same way, have normal speed and volume, and there’s no music or fade. Or choose 1080p, 720p or 480p (1440p and 4K if your footage is that sharp and your phone can make it), up to 60 frames a second, and a wide, upright, square or 4:5 picture. You can use other apps meanwhile. The film is saved in your gallery, and you can share it right from the app.
+
+Keep your footage safe
+The app keeps its own copy of the footage in your highlights, so you can delete the long originals when you need the space. While a copy is still being saved, the app tells you to keep the original.
+
+Private
+No account, no ads and no tracking. The app never goes online. Your videos stay on your phone unless you share them or move them to a new one.
+
+Made for sport, family videos, concerts, gaming, talks and travel. For phones and tablets with Android 10 or later.
+```
 
 The answers to Google's questions are in [`android/play-answers.md`](android/play-answers.md).
 
