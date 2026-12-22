@@ -196,7 +196,8 @@ Console.WriteLine($"Scale: {Desktop.Scale(175)} %");
 const int Width = 2432, Height = 1368;
 try
 {
-    using (var app = Open(Clips(0.5), "Summer evening"))
+    // The song has a short name, so that its button in the list shows all of it.
+    using (var app = Open(Clips(0.5), "Sunrise"))
     {
         Fit(app, Width, Height);
         app.Get("Watch video, Balloon festival*");
