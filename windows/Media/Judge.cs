@@ -18,8 +18,11 @@ internal readonly record struct Kind(Guid Codec, bool Deep, int Width, int Heigh
 /// <param name="make">The same chip once more, but with nobody to ask. The check has it to itself, so it never holds up a player.</param>
 internal sealed class Judge(Func<Gpu> make)
 {
-    /// <summary>How long anybody waits for an answer. If it takes longer, that says enough.</summary>
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+    /// <summary>
+    /// How long anybody waits for an answer. A small PC can need several seconds to decode a few large pictures itself. But
+    /// if it takes much longer, something hangs.
+    /// </summary>
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(25);
     private static readonly Dictionary<string, Judge> all = [];
 
     /// <summary>Everybody who uses the same chip with the same driver shares one of these.</summary>
@@ -110,7 +113,8 @@ internal sealed class Judge(Func<Gpu> make)
             var good = 0;
             foreach (var share in new[] { 0, 1 / 3.0, 2 / 3.0 })
             {
-                if (Place(video, processor, share) is not { } place || !places.Add(place)) continue;
+                // If only the first picture stands on its own, one half a second later has to do. All are complete by then.
+                if (Place(video, processor, share) is not { } place || !places.Add(place) && !places.Add(place += 0.5)) continue;
                 var wanted = truth.Take(processor, place);
                 if (wanted.Count == 0) continue;
                 // Whoever decoded them, the chip has to draw them right.

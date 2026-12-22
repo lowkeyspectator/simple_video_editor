@@ -258,14 +258,17 @@ internal sealed unsafe class Meter(Gpu gpu) : IDisposable
         open = true;
     }
 
-    /// <summary>In seconds. Null as long as the chip isn't that far, and when it changed its speed in between.</summary>
+    /// <summary>
+    /// In seconds. Null as long as the chip isn't that far, and when it changed its speed in between. Some only pretend to
+    /// have a clock, but nothing is drawn in no time at all.
+    /// </summary>
     public double? Read()
     {
         D3D11_QUERY_DATA_TIMESTAMP_DISJOINT about;
         ulong from, to;
         if (!open || !Ask(around, &about, (uint)sizeof(D3D11_QUERY_DATA_TIMESTAMP_DISJOINT)) || !Ask(first, &from, sizeof(ulong)) || !Ask(last, &to, sizeof(ulong))) return null;
         open = false;
-        return (bool)about.Disjoint || about.Frequency == 0 || to < from ? null : (to - from) / (double)about.Frequency;
+        return (bool)about.Disjoint || about.Frequency == 0 || to <= from ? null : (to - from) / (double)about.Frequency;
     }
 
     private bool Ask(Com<ID3D11Query> query, void* answer, uint size)

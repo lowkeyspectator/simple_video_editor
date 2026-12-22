@@ -331,10 +331,23 @@ string? Export(Session app, string choice, bool smaller, string name)
     app.Click("Export…", ControlType.Button);
     Rest(2);
     var file = Path.Combine(finished, $"{name}.mp4");
-    Desktop.Keys(Ctrl, 'A');
-    Desktop.Type(file);
     var clock = Stopwatch.StartNew();
-    app.Keys(Enter);
+    // A window of another program may come up and take some of what is typed.
+    for (var i = 0; i < 5; i++)
+    {
+        if (i > 0) { Desktop.Uncover(); Desktop.Activate(Numbers.GetLastActivePopup(app.Window)); }
+        try
+        {
+            Desktop.Keys(Alt, 'N');
+            Desktop.Keys(Ctrl, 'A');
+            Desktop.Type(file);
+            clock.Restart();
+            Desktop.Keys(Enter);
+        }
+        catch (Exception) when (i < 4) { continue; }
+        for (var w = 0; w < 10 && app.Has("Save As", 0); w++) Rest(0.3);
+        if (!app.Has("Save As", 0)) break;
+    }
     if (app.See(e => e.Current.Name is "Your highlights are ready" or "Something went wrong", 150)?.Current.Name is not "Your highlights are ready")
     {
         var said = string.Join(" ", app.Names().Where(n => n.Contains("“The ")));

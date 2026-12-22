@@ -67,6 +67,8 @@ internal static unsafe class Numbers
     [DllImport("gdi32")] private static extern bool GdiFlush();
 
     [DllImport("dwmapi")] private static extern int DwmFlush();
+    /// <summary>The dialog in front of a window, or the window itself when there is none.</summary>
+    [DllImport("user32")] public static extern nint GetLastActivePopup(nint window);
 
     private static nint screen, memory;
     private static byte* pixels;
