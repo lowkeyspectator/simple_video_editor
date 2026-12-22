@@ -53,6 +53,7 @@ dependencies {
     implementation(libs.androidx.core)
     implementation(libs.androidx.splash)
     implementation(libs.androidx.activity)
+    implementation(libs.androidx.navigationevent)
     implementation(libs.androidx.lifecycle)
     implementation(libs.androidx.viewmodel)
     implementation(libs.androidx.profileinstaller)
