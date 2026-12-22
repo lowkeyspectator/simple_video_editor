@@ -1,0 +1,63 @@
+name: Windows app, music and fades
+# A place to try what comes after 1.0. This file and its branch go again once all of it is in native-windows.
+on:
+  push:
+    branches: [native-windows-music]
+permissions:
+  contents: read
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  # Only checks with one of these in their names run on Windows.
+  CHECKS: "sound|song|fade|music"
+# The queues have names of their own, so nothing here takes the place of a check that the app itself waits for.
+jobs:
+  videos:
+    name: Test videos
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - id: made
+        uses: actions/cache@v6
+        with: { path: videos, key: "videos-${{ hashFiles('windows/Tests/videos/**') }}" }
+      - if: steps.made.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          windows/Tests/videos/make.sh videos
+      - uses: actions/upload-artifact@v7
+        with: { name: videos, path: videos }
+  core:
+    name: Core
+    needs: videos
+    concurrency: { group: "music-core" }
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with: { dotnet-version: 10.0.x }
+      - uses: actions/download-artifact@v8
+        with: { name: videos, path: videos }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+      - run: dotnet run --project windows/Tests/Core -c Release
+        env: { VIDEOS: "${{ github.workspace }}/videos", JOINED: "${{ github.workspace }}/joined" }
+  media:
+    name: Media (${{ matrix.os }})
+    needs: videos
+    concurrency: { group: "music-media-${{ matrix.os }}" }
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, windows-11-vs2026-arm] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: videos, path: videos }
+      - name: Install Media Foundation, which Windows Server leaves out
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: Install-WindowsFeature Server-Media-Foundation | Format-List Success
+      - shell: pwsh
+        run: dotnet run --project windows/Tests/Media -c Release -- .\videos $env:CHECKS
