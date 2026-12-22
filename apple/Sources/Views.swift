@@ -64,27 +64,40 @@ struct ActionStyle: ButtonStyle {
 
 struct FloatingSurface: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var solid
+    @Environment(\.colorScheme) private var scheme
     var radius: CGFloat
+    /// On iPhone and iPad a menu takes its colours from the surface around its button.
+    /// White menu text would be hard to read where the page behind is light.
+    var lightMenus: Bool
+    private var inside: ColorScheme {
+        #if os(iOS)
+        lightMenus ? scheme : .dark
+        #else
+        .dark
+        #endif
+    }
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         if #available(macOS 26, iOS 26, *), !solid {
             // Tinted, so white text stays readable over snow or a bright sky.
             content.foregroundStyle(.white)
                 .glassEffect(.regular.tint(Color(white: 0.06).opacity(0.62)), in: shape)
-                .environment(\.colorScheme, .dark)
+                .environment(\.colorScheme, inside)
         } else {
             content.foregroundStyle(.white)
                 .background {
                     shape.fill(Color(white: 0.075).opacity(solid ? 1 : 0.89))
                         .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
                 }
-                .environment(\.colorScheme, .dark)
+                .environment(\.colorScheme, inside)
         }
     }
 }
 
 extension View {
-    func floating(_ radius: CGFloat = 24) -> some View { modifier(FloatingSurface(radius: radius)) }
+    func floating(_ radius: CGFloat = 24, lightMenus: Bool = false) -> some View {
+        modifier(FloatingSurface(radius: radius, lightMenus: lightMenus))
+    }
 }
 
 struct ContentView: View {

@@ -18,7 +18,8 @@ cat > "$APP/Contents/Info.plist" <<'P'
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>2.0</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleVersion</key><string>3</string>
+<key>LSApplicationCategoryType</key><string>public.app-category.video</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSDownloadsFolderUsageDescription</key><string>simple_video_editor lists the videos in your Downloads folder.</string>

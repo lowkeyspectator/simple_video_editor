@@ -45,7 +45,7 @@ struct CollectionControls: View {
             MoreMenu()
         }
         .font(.system(size: 14, weight: .semibold))
-        .buttonStyle(.plain).padding(.horizontal, 10).padding(.vertical, 5).floating()
+        .buttonStyle(.plain).padding(.horizontal, 10).padding(.vertical, 5).floating(lightMenus: true)
     }
 }
 
@@ -122,6 +122,8 @@ struct MoreMenu: View {
             Button(m.shots.isEmpty ? "Use existing highlights…" : "Add whole videos…") { m.pickExisting() }
             Button("Choose video folder…") { chooseFolder(m) }
             #endif
+            Divider()
+            Link("Privacy policy", destination: URL(string: "https://github.com/lowkeyspectator/simple_video_editor/blob/main/PRIVACY.md")!)
         } label: {
             Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
                 .frame(width: 32, height: 36).contentShape(Rectangle())

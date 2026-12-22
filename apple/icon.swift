@@ -2,7 +2,7 @@ import AppKit
 // Usage: icon <iconset folder>  or  icon <file.png> ios
 let args = CommandLine.arguments
 func draw(_ n: CGFloat, full: Bool, to path: String) {
-    let r = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(n), pixelsHigh: Int(n), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    let r = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(n), pixelsHigh: Int(n), bitsPerSample: 8, samplesPerPixel: full ? 3 : 4, hasAlpha: !full, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 32)!
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: r)
     let inset = full ? 0 : n * 0.1, k = full ? 0 : n * 0.18
     let box = NSRect(x: inset, y: inset, width: n - 2 * inset, height: n - 2 * inset)
