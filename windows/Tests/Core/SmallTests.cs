@@ -240,7 +240,7 @@ public class StoreTests
     public void CutsASafeCopyOutOfALongVideo()
     {
         using var bench = new Bench();
-        var file = Footage.Get("x264.mp4");
+        var file = Samples.Get("x264.mp4");
         var shot = new Shot { Path = file, Title = "a", Start = 9, End = 11, SourceDuration = 20, SourceSize = new FileInfo(file).Length };
         var store = new Store(bench.Home);
         var copy = store.Protect(shot)!;
@@ -250,7 +250,7 @@ public class StoreTests
         Assert.Equal(copy, store.Protect(shot with { Copy = copy }));
 
         var safe = Path.Combine(store.Copies, copy.File);
-        Assert.Equal(Enumerable.Range(120, 360), Footage.Seen(safe).Select(p => p.Number));
+        Assert.Equal(Enumerable.Range(120, 360), Samples.Seen(safe).Select(p => p.Number));
         Assert.True(new FileInfo(safe).Length < shot.SourceSize * 0.8);
 
         // The original is preferred while it is there and unchanged.

@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 namespace SimpleVideoEditor.Tests;
 
 /// <summary>The videos made by Tests/videos/make.sh, and what ffmpeg sees and hears in a video, as a second opinion on our own code.</summary>
-internal static class Footage
+internal static class Samples
 {
     private static readonly string? Folder = Environment.GetEnvironmentVariable("VIDEOS");
     /// <summary>Where joined videos are left, so they can be tried on other systems too.</summary>
