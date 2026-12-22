@@ -99,6 +99,7 @@ public class EditorException(string message, Exception? inner = null) : Exceptio
     }
     public static EditorException Empty() => new("There are no clips in your highlights yet.");
     public static EditorException NoVideo(string name) => new($"“{name}” has no video that this PC can play.");
+    public static EditorException Away(string name) => new($"“{name}” is only in the cloud, and has to be downloaded first.");
     /// <param name="title">The song's.</param>
     public static EditorException NoMusic(string title) => new($"The music “{title}” can't be found or played. Choose it again, or remove it from your highlights.");
 }

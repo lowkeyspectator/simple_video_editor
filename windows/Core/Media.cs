@@ -165,8 +165,15 @@ public readonly record struct Part(string File, double Start, double End, double
 /// <summary>Reads and writes video files. Windows does the work; tests stand in for it.</summary>
 public interface IMedia
 {
-    /// <summary>Throws an <see cref="EditorException"/> when the file can't be played here.</summary>
+    /// <summary>Throws an <see cref="EditorException"/> when the file can't be played here, or is still in the cloud.</summary>
     Task<MediaInfo> OpenAsync(string file, CancellationToken cancel = default);
+
+    /// <summary>Whether a file, or a part of it, is only in the cloud: OneDrive and others show such files in a folder, and download them when somebody reads them.</summary>
+    bool Away(FileInfo file) => false;
+
+    /// <summary>Downloads such a file, and comes back when all of it is here.</summary>
+    /// <param name="progress">From 0 to 1. Some clouds don't say anything until the end.</param>
+    Task FetchAsync(string file, IProgress<double>? progress = null, CancellationToken cancel = default) => Task.CompletedTask;
 
     /// <summary>Loud moments in the sound, in seconds.</summary>
     Task<IReadOnlyList<double>> MomentsAsync(string file, CancellationToken cancel = default);

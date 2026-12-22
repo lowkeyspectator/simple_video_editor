@@ -49,6 +49,7 @@ public sealed partial class Editor
         var title = Path.GetFileNameWithoutExtension(file);
         try
         {
+            await FetchAsync([file]);
             var length = await media.SongAsync(file) ?? throw new EditorException($"“{title}” can't be used. It may be protected, or not a sound file this PC can play.");
             if (length < 1) throw new EditorException($"“{title}” is too short to use as music.");
             // Or the copy could be taken for one that nobody needs any more.
@@ -57,6 +58,7 @@ public sealed partial class Editor
             // Half as loud leaves room for the sound of the clips. Another song gets the level that was chosen for the last one.
             Change(finish with { Music = music with { Volume = finish.Music is { } last ? last.Volume : 0.5 } });
         }
+        catch (OperationCanceledException) { }      // the person stopped the download
         catch (EditorException e) { Fail(e); }
         catch (Exception e) { Problem = new($"Couldn't add “{title}”. {Why(e)}"); }
         finally { AddingMusic = false; }

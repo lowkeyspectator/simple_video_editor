@@ -138,24 +138,36 @@ public sealed partial class Store(string home)
 
     // MARK: Where the footage is
 
-    public sealed record Places(Dictionary<Guid, Footage> Found, HashSet<Guid> Safe);
+    /// <summary>Tells whether a file is only in the cloud, so that nothing here downloads it.</summary>
+    public Func<FileInfo, bool> Away { private get; set; } = _ => false;
 
-    /// <summary>The original file if it is still there and unchanged, otherwise the safe copy. Missing clips aren't in it.</summary>
+    /// <param name="Safe">The clips that have a safe copy.</param>
+    /// <param name="Away">The clips whose footage is only in the cloud. Their files are in Found all the same.</param>
+    public sealed record Places(Dictionary<Guid, Footage> Found, HashSet<Guid> Safe, HashSet<Guid> Away);
+
+    /// <summary>
+    /// The original file if it is still there and unchanged, otherwise the safe copy. That is also better than an original
+    /// which would have to be downloaded first. Missing clips aren't in it.
+    /// </summary>
     public Places Locate(IEnumerable<Shot> shots)
     {
-        var sizes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-        var result = new Places([], []);
+        var known = new Dictionary<string, (long Size, bool Away)>(StringComparer.OrdinalIgnoreCase);
+        var result = new Places([], [], []);
         foreach (var shot in shots)
         {
-            if (!sizes.TryGetValue(shot.Path, out var size)) sizes[shot.Path] = size = Size(shot.Path) ?? -1;
-            if (size >= 0 && size == shot.SourceSize) result.Found[shot.Id] = new(shot.Path, 0);
-            if (shot.Copy is not { } copy || !copy.Covers(shot)) continue;
-            var file = Path.Combine(Copies, copy.File);
-            if (!File.Exists(file)) continue;
-            result.Safe.Add(shot.Id);
-            result.Found.TryAdd(shot.Id, new(file, copy.Offset));
+            if (!known.TryGetValue(shot.Path, out var original)) known[shot.Path] = original = Look(shot.Path);
+            if (original.Size >= 0 && original.Size == shot.SourceSize) result.Found[shot.Id] = new(shot.Path, 0);
+            if (shot.Copy is { } copy && copy.Covers(shot) && Path.Combine(Copies, copy.File) is var file && File.Exists(file))
+            {
+                result.Safe.Add(shot.Id);
+                if (original.Away) result.Found[shot.Id] = new(file, copy.Offset);
+                else result.Found.TryAdd(shot.Id, new(file, copy.Offset));
+            }
+            else if (original.Away && result.Found.ContainsKey(shot.Id)) result.Away.Add(shot.Id);
         }
         return result;
+
+        (long, bool) Look(string path) => Size(path) is { } size ? (size, Away(new(path))) : (-1, false);
     }
 
     /// <summary>
@@ -197,6 +209,8 @@ public sealed partial class Store(string home)
     {
         if (shot.Copy is { } have && have.Covers(shot) && File.Exists(Path.Combine(Copies, have.File))) return have;
         if (Size(shot.Path) is not { } size || size != shot.SourceSize) return shot.Copy;
+        // Nobody asked for a download. The copy is made once somebody opens or exports the clip.
+        if (Away(new(shot.Path))) return shot.Copy;
         Directory.CreateDirectory(Copies);
 
         double from = Math.Max(0, shot.Start - 5), to = Math.Min(shot.SourceDuration, shot.End + 5);

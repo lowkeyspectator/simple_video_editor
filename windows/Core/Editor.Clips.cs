@@ -200,6 +200,15 @@ public sealed partial class Editor
         if (list.Count == 0) return;
         var fresh = new List<Shot>();
         var bad = new List<Exception>();
+        Exception? missed = null;
+        try { await FetchAsync(list); }
+        catch (Exception e)
+        {
+            // Those that are here are added all the same. Nobody has to be told about a download that they stopped.
+            if (e is not OperationCanceledException) missed = e;
+            var away = (await Task.Run(() => Away(list))).Select(f => f.FullName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            list.RemoveAll(f => away.Contains(Path.GetFullPath(f)));
+        }
         foreach (var file in list)
         {
             try
@@ -216,7 +225,8 @@ public sealed partial class Editor
             foreach (var s in fresh) Protect(s.Id);
             Say(fresh.Count == 1 ? $"Added “{fresh[0].Title}”" : $"Added {fresh.Count} clips", undoes: true);
         }
-        if (bad.Count == 1) Fail(bad[0]);
+        if (missed is not null) Fail(missed);
+        else if (bad.Count == 1) Fail(bad[0]);
         else if (bad.Count > 1) Problem = new($"{bad.Count} of the videos can't be played on this PC. {bad[0].Message}", bad.OfType<MissingCodecException>().FirstOrDefault()?.Store);
     }
 
@@ -285,6 +295,7 @@ public sealed partial class Editor
         bool Family(Shot s) => string.Equals(s.Path, lost.Path, StringComparison.OrdinalIgnoreCase) && s.SourceSize == lost.SourceSize;
         try
         {
+            await FetchAsync([file]);
             var video = await media.OpenAsync(file);
             var apart = Math.Abs(video.Duration - lost.SourceDuration);
             if (apart > 1) throw new EditorException($"That video is {Clock.Text(video.Duration)} long, but this clip came from one of {Clock.Text(lost.SourceDuration)}, so it can't be the same one.");
@@ -316,6 +327,7 @@ public sealed partial class Editor
             if (Showing.Screen == Screen.Clip && fresh.TryGetValue(Showing.Clip, out var now)) Show(Showing.Trim(now));
             Say(count == 1 ? "Footage found" : $"Footage found for {count} clips", undoes: true);
         }
+        catch (OperationCanceledException) { }      // the person stopped the download
         catch (Exception e) { Fail(e); }
     }
 
@@ -358,6 +370,7 @@ public sealed partial class Editor
             plan = await PlanAsync(CancellationToken.None);
             Export = new ExportStage.Options(new(plan, media.MakesSmaller));
         }
+        catch (OperationCanceledException) { }      // the person stopped a download
         catch (Exception e)
         {
             Fail(e);

@@ -40,7 +40,10 @@ public sealed class Engine : IMedia, IDisposable
     /// <summary>Files are looked at once, and again after they have changed.</summary>
     private Task<MediaInfo> Find(string file)
     {
-        var (bytes, modified) = new FileInfo(file) is { Exists: true } now ? (now.Length, now.LastWriteTimeUtc) : default;
+        var now = new FileInfo(file);
+        // Reading anything in it would download all of it, without a word about it.
+        if (Away(now)) throw EditorException.Away(new ClipName(file).Title);
+        var (bytes, modified) = now.Exists ? (now.Length, now.LastWriteTimeUtc) : default;
         lock (known)
         {
             var info = known.TryGetValue(file, out var k) && k.Bytes == bytes && k.Modified == modified && !k.Info.IsFaulted && !k.Info.IsCanceled ? k.Info
@@ -50,6 +53,41 @@ public sealed class Engine : IMedia, IDisposable
             if (known.Count > 64) known.Remove(known.MinBy(x => x.Value.Used).Key);
             return info;
         }
+    }
+
+    // Downloaded, although Windows still says that they are only in the cloud. Some systems never tell the difference.
+    private readonly HashSet<(string File, long Bytes, DateTime Modified)> here = [];
+
+    public bool Away(FileInfo file)
+    {
+        if (!Cloud.Away(file)) return false;
+        lock (here) return !here.Contains((file.FullName, file.Length, file.LastWriteTimeUtc));
+    }
+
+    public Task FetchAsync(string file, IProgress<double>? progress = null, CancellationToken cancel = default) => Task.Factory.StartNew(() =>
+    {
+        Cloud.Fetch(file, progress, cancel);
+        if (new FileInfo(file) is var now && Cloud.Away(now)) lock (here) here.Add((now.FullName, now.Length, now.LastWriteTimeUtc));
+    }, cancel, TaskCreationOptions.LongRunning, TaskScheduler.Default).WaitAsync(cancel);
+
+    /// <summary>How many seconds a video in the library lasts. Null when it can't be played, and for a video in the cloud when Windows doesn't know. It is never downloaded for this.</summary>
+    public async Task<double?> LengthAsync(string file, CancellationToken cancel = default)
+    {
+        if (await Known(file, f => Shell.Length(f), cancel).ConfigureAwait(false) is (true, var length)) return length;
+        try { return (await OpenAsync(file, cancel).ConfigureAwait(false)).Duration; }
+        catch (EditorException) { return null; }
+    }
+
+    // The cloud's own program may have to fetch what Windows shows, and that can take a while.
+    private readonly SemaphoreSlim asking = new(4);
+
+    /// <summary>What Windows itself knows about a video that is only in the cloud.</summary>
+    private async Task<(bool Away, T? Answer)> Known<T>(string file, Func<string, T?> ask, CancellationToken cancel)
+    {
+        if (!await Task.Run(() => Away(new(file)), cancel).ConfigureAwait(false)) return default;
+        await asking.WaitAsync(cancel).ConfigureAwait(false);
+        var answer = Task.Run(() => { try { return ask(file); } finally { asking.Release(); } }, CancellationToken.None);
+        return (true, await answer.WaitAsync(cancel).ConfigureAwait(false));
     }
 
     public Task<IReadOnlyList<double>> MomentsAsync(string file, CancellationToken cancel = default) => Task.Run<IReadOnlyList<double>>(async () =>
@@ -75,10 +113,11 @@ public sealed class Engine : IMedia, IDisposable
         return new Exporter(reel, settings, new Remaker(f => files[f], patches.Folder).Make, progress, cancel).Run(destination);
     }, cancel, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
-    /// <summary>Null when the picture can't be read.</summary>
+    /// <summary>Null when the picture can't be read. A video that is only in the cloud isn't downloaded for it: it gets the picture that Windows shows, whatever moment that is from, or none.</summary>
     public async Task<Picture?> PictureAsync(PictureRequest request, CancellationToken cancel = default)
     {
         if (shelf.Find(request) is { } kept) return kept;
+        if (await Known(request.File, f => Shell.Picture(f, request.Width), cancel).ConfigureAwait(false) is (true, var shown)) return shown;
         try
         {
             var video = await OpenAsync(request.File, cancel).ConfigureAwait(false);

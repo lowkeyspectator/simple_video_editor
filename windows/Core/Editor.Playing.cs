@@ -59,6 +59,7 @@ public sealed partial class Editor
             {
                 case Screen.Library: return;
                 case Screen.Video:
+                    await FetchAsync([what.File!], cancel);
                     var video = await media.OpenAsync(what.File!, cancel);
                     if (cancel.IsCancellationRequested) return;
                     (Open, Duration) = (video, video.Duration);
@@ -70,6 +71,7 @@ public sealed partial class Editor
                 case Screen.Clip:
                     if (Find(what.Clip) is not { } shot) { Close(); return; }
                     var place = await Task.Run(() => store.Locate([shot]).Found.TryGetValue(shot.Id, out var footage) ? footage : throw EditorException.Missing([shot.Title], clips: true), cancel);
+                    await FetchAsync([place.File], cancel);
                     var source = await media.OpenAsync(place.File, cancel);
                     if (cancel.IsCancellationRequested) return;
                     shot = Find(what.Clip) ?? shot;     // it may have been changed meanwhile
@@ -90,7 +92,11 @@ public sealed partial class Editor
                     break;
             }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException)
+        {
+            // Nothing else was opened, so the person stopped a download.
+            if (!cancel.IsCancellationRequested && !closed) Leave();
+        }
         catch (Exception e)
         {
             if (cancel.IsCancellationRequested) return;
@@ -128,8 +134,10 @@ public sealed partial class Editor
     {
         var (list, extra) = (Shots, Finish);
         var (places, music) = await Task.Run(() => (store.Locate(list).Found, extra.Music is { } m ? store.Find(m) ?? throw EditorException.NoMusic(m.Title) : null), cancel);
+        var names = places.Values.Select(p => p.File).Distinct().ToList();
+        await FetchAsync(names, cancel);
         var files = new Dictionary<string, MediaInfo>();
-        foreach (var group in places.Values.Select(p => p.File).Distinct().Chunk(4))
+        foreach (var group in names.Chunk(4))
             foreach (var info in await Task.WhenAll(group.Select(f => media.OpenAsync(f, cancel)))) files[info.File] = info;
         return new(list, places, files, extra, music);
     }
@@ -145,6 +153,12 @@ public sealed partial class Editor
     {
         Show(Showing.Library);
         before = null;
+    }
+
+    /// <summary>Goes back to where the person came from.</summary>
+    private void Leave()
+    {
+        if (IsLibraryVideo) GoHome(); else Close();
     }
 
     // MARK: Playing

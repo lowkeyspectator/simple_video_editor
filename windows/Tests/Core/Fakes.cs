@@ -49,7 +49,11 @@ internal sealed class FakeMedia : IMedia
     public bool Finishes { get; set; }
     /// <summary>The songs it can play, and how many seconds they last.</summary>
     public Dictionary<string, double> Songs { get; } = [];
-    public Task<double?> SongAsync(string file, CancellationToken cancel = default) => Task.FromResult<double?>(Songs.TryGetValue(file, out var length) ? length : null);
+    public Task<double?> SongAsync(string file, CancellationToken cancel = default)
+    {
+        Assert.False(Away(new(file)), $"{file} was opened, but it is only in the cloud");
+        return Task.FromResult<double?>(Songs.TryGetValue(file, out var length) ? length : null);
+    }
     public (Reel Reel, ExportSettings Settings, string Destination)? Exported { get; private set; }
     public TaskCompletionSource? Hold { get; set; }
     public Exception? Trouble { get; set; }
@@ -57,6 +61,27 @@ internal sealed class FakeMedia : IMedia
     public string? Instead { get; set; }
     /// <summary>While set, opening this file waits.</summary>
     public (string File, TaskCompletionSource Until)? Slow { get; set; }
+
+    /// <summary>Files that are only in the cloud. Nothing but a download may touch what is in them.</summary>
+    public HashSet<string> Distant { get; } = [];
+    public bool Away(FileInfo file) { lock (Distant) return Distant.Contains(file.FullName); }
+    /// <summary>While set, downloads get stuck half-way until it is done.</summary>
+    public TaskCompletionSource? Line { get; set; }
+    /// <summary>What goes wrong with every download.</summary>
+    public Exception? Offline { get; set; }
+    public List<string> Fetched { get; } = [];
+
+    public async Task FetchAsync(string file, IProgress<double>? progress = null, CancellationToken cancel = default)
+    {
+        await Task.Yield();
+        Assert.True(Away(new(file)), $"{file} was to be downloaded, but it is here");
+        progress?.Report(0.5);
+        if (Line is { } line) await line.Task.WaitAsync(cancel);
+        cancel.ThrowIfCancellationRequested();
+        if (Offline is { } trouble) throw trouble;
+        lock (Distant) Distant.Remove(file);
+        Fetched.Add(file);
+    }
 
     /// <summary>A file that really exists, so that finding and copying it can be tested, filled with nothing useful.</summary>
     public string Make(string folder, string name, double duration = 60, double rate = 30, int width = 1920, int height = 1080, bool sound = true)
@@ -71,6 +96,7 @@ internal sealed class FakeMedia : IMedia
     public async Task<MediaInfo> OpenAsync(string file, CancellationToken cancel = default)
     {
         await Task.Yield();
+        Assert.False(Away(new(file)), $"{file} was opened, but it is only in the cloud");
         if (Slow is { } slow && slow.File == file) await slow.Until.Task.WaitAsync(cancel);
         cancel.ThrowIfCancellationRequested();
         if (Files.TryGetValue(file, out var known)) return known;

@@ -110,5 +110,22 @@ CoUninitialize
 ID3D11Query
 D3D11_QUERY_DESC
 D3D11_QUERY_DATA_TIMESTAMP_DISJOINT
+// Videos that are only in the cloud
+CfHydratePlaceholder
+CreateFile
+GetCompressedFileSize
+CancelIoEx
+GetOverlappedResult
+SHCreateItemFromParsingName
+IShellItem2
+IShellItemImageFactory
+IPropertyStore
+PKEY_Media_Duration
+PropVariantClear
+GetObject
+CreateCompatibleDC
+GetDIBits
+DeleteDC
+DeleteObject
 // Only for tests, which imitate the decoder of a graphics chip
 MFCreateDXGISurfaceBuffer

@@ -3,7 +3,8 @@ using SimpleVideoEditor.Mp4;
 namespace SimpleVideoEditor;
 
 /// <summary>A video in the library.</summary>
-public sealed record Video(string File, DateTime Modified)
+/// <param name="Away">It is only in the cloud, and has to be downloaded before it can be used.</param>
+public sealed record Video(string File, DateTime Modified, bool Away = false)
 {
     public ClipName Name { get; } = new(File);
 }
@@ -65,6 +66,7 @@ public sealed partial class Editor : Observable, IDisposable
     {
         (this.store, this.settings, this.media, this.player) = (store, settings, media, player);
         Waveform = new(media);
+        store.Away = media.Away;
         player.Changed += PlayerChanged;
         player.Failed += e =>
         {
@@ -112,6 +114,7 @@ public sealed partial class Editor : Observable, IDisposable
         watcher?.Dispose();
         loading?.Cancel();
         moments?.Cancel();
+        fetching?.Cancel();
         exporting?.Cancel();
         waiting.Clear();
         copying?.Cancel.Cancel();
@@ -129,8 +132,7 @@ public sealed partial class Editor : Observable, IDisposable
     public void Dismiss()
     {
         Problem = null;
-        if (!stuck || Showing.Screen == Screen.Library) return;
-        if (IsLibraryVideo) GoHome(); else Close();
+        if (stuck && Showing.Screen != Screen.Library) Leave();
     }
     public Toast? Toast { get; private set => Set(ref field, value); }
 
@@ -197,13 +199,13 @@ public sealed partial class Editor : Observable, IDisposable
         if (Shots.Count > 0) Locate();
     }
 
-    private static List<Video> Scan(string folder)
+    private List<Video> Scan(string folder)
     {
         try
         {
             var options = new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = FileAttributes.Hidden | FileAttributes.System };
             return [.. new DirectoryInfo(folder).EnumerateFiles("*", options).Where(f => IsVideo(f.Name) && f.Length > 0)
-                .OrderByDescending(f => f.LastWriteTimeUtc).Select(f => new Video(f.FullName, f.LastWriteTimeUtc))];
+                .OrderByDescending(f => f.LastWriteTimeUtc).Select(f => new Video(f.FullName, f.LastWriteTimeUtc, media.Away(f)))];
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException) { return []; }
     }
@@ -217,7 +219,8 @@ public sealed partial class Editor : Observable, IDisposable
         if (SynchronizationContext.Current is not { } ui) return;
         try
         {
-            var next = new FileSystemWatcher(folder) { NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size };
+            // The attributes tell when a video was downloaded from the cloud, or is only there again.
+            var next = new FileSystemWatcher(folder) { NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.Attributes };
             var quiet = new Timer(_ => ui.Post(_ => { if (watcher == next) Refresh(); }, null));
             var over = false;
             void Touched(object sender, FileSystemEventArgs e)
@@ -334,7 +337,7 @@ public sealed partial class Editor : Observable, IDisposable
         if (places.Found.Count != Located.Count || places.Found.Any(p => !Located.TryGetValue(p.Key, out var old) || old != p.Value)) Located = places.Found;
         Looking = false;
         foreach (var s in list)
-            if (!places.Safe.Contains(s.Id) && places.Found.ContainsKey(s.Id) && !securing.Contains(s.Id) && !refused.Contains(s.Id)) Protect(s.Id);
+            if (!places.Safe.Contains(s.Id) && places.Found.ContainsKey(s.Id) && !places.Away.Contains(s.Id) && !securing.Contains(s.Id) && !refused.Contains(s.Id)) Protect(s.Id);
     }
 
     // Footage waiting to be copied, one at a time and in order, and since when.
