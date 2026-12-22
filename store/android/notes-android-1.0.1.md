@@ -35,6 +35,7 @@ Your videos stay on your phone. The app has no permission to use the internet an
 
 ## Known problems
 
+- **With little free storage, the app can close by itself** right after you add a clip, and again when you open it. Keep at least 1 GB free, and more for long clips. Your clips aren't lost: they're back once there is space. A fix is on the way.
 - **It hasn't been tried on a real phone or tablet yet.** If something doesn't work on yours, please report it with the model and the Android version.
 - **On Android 10, exports in 1080p, 720p and 480p may not work.** On the emulator they stopped with "The export didn't finish", because its own video encoder fails. "Original" worked there.
 - **4K exports, and 10-bit or HDR recordings, are untested.** The emulators can't play 10-bit and HDR videos.
