@@ -122,10 +122,10 @@ public class EditorTests
         Directory.Delete(Path.Combine(bench.Home, "Shots"), true);
 
         await editor.ShowAsync(Showing.Reel);
-        Assert.Equal("Can't find the footage for: Game", editor.Problem?.Text);
+        Assert.Equal("Can't find the footage for: Game. Choose “Find…” next to a missing clip to show where its video is now, or remove the clip.", editor.Problem?.Text);
         Assert.Equal(Screen.Library, editor.Showing.Screen);
         editor.Dismiss();
-        await Ui.Until(() => editor.Located.Count == 1 || true);
+        await Ui.Until(() => editor.Located.Count == 0 && !editor.Looking);
 
         await editor.RelinkAsync(editor.Shots[0].Id, short_);
         Assert.Contains("can't be the same one", editor.Problem?.Text);
@@ -405,6 +405,83 @@ public class EditorTests
     });
 
     [Fact]
+    public void AVideoThatWasMovedIsFoundByItsNameAndSize() => Run(async (bench, editor) =>
+    {
+        var file = await Open(bench);
+        editor.Select(10, 20);
+        editor.AddSelection();
+        editor.Select(30, 40);
+        editor.AddSelection();
+        Assert.True(await editor.FinishAsync(TimeSpan.FromSeconds(10)));
+        editor.GoHome();
+        var before = editor.Shots;
+        // Its folder was moved, the safe copies are gone, and another video there has the same name but not the same size.
+        Directory.Delete(Path.Combine(bench.Home, "Shots"), true);
+        var folder = Directory.CreateDirectory(Path.Combine(bench.Folder, "moved")).FullName;
+        var now = Path.Combine(folder, Path.GetFileName(file));
+        File.Move(file, now);
+        File.AppendAllText(now, "?");
+        editor.Folder = folder;
+        await Ui.Until(() => editor.Videos.Count == 1 && editor.Located.Count == 0 && !editor.Looking);
+        Assert.Equal(before, editor.Shots);
+
+        using (var stream = File.OpenWrite(now)) stream.SetLength(stream.Length - 1);
+        editor.Refresh();
+        await Ui.Until(() => editor.Located.Count == 2);
+        Assert.Equal([now, now], editor.Shots.Select(s => s.Path));
+        Assert.Equal(before.Select(s => s.Id), editor.Shots.Select(s => s.Id));
+        Assert.True(await editor.FinishAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal(now, new Store(bench.Home).Load().Shots[0].Path);
+        // There is nothing to undo about it. What came before is found again, too.
+        editor.Undo();
+        Assert.Single(editor.Shots);
+        await Ui.Until(() => editor.Shots[0].Path == now);
+    });
+
+    [Fact]
+    public void AsksAboutAVideoThatMayBeAnotherOne() => Run(async (bench, editor) =>
+    {
+        var file = await Open(bench);
+        editor.Select(10, 20);
+        editor.AddSelection();
+        editor.Select(590, 599.9);
+        editor.AddSelection();
+        Assert.True(await editor.FinishAsync(TimeSpan.FromSeconds(10)));
+        editor.GoHome();
+        File.Delete(file);
+        Directory.Delete(Path.Combine(bench.Home, "Shots"), true);
+        editor.Refresh();
+        await Ui.Until(() => editor.Located.Count == 0);
+        var ids = editor.Shots.Select(s => s.Id).ToList();
+        string Make(string name, double duration) => bench.Media.Make(Path.Combine(bench.Folder, "elsewhere"), name, duration);
+        var asked = new List<string>();
+        var answer = false;
+        Task<bool> Ask(string text) { asked.Add(text); return Task.FromResult(answer); }
+
+        await editor.RelinkAsync(ids[0], Make("Shorter.mkv", 599.5), Ask);
+        Assert.Contains("almost as long", Assert.Single(asked));
+        Assert.Equal(ids, editor.Shots.Select(s => s.Id));
+        await editor.RelinkAsync(ids[0], Make("Another version.mkv", 600), Ask);
+        Assert.Contains("it isn't the same file", asked[^1]);
+        Assert.Equal(file, editor.Shots[0].Path);
+
+        // Yes. Both get new identities, so that copies made of it are never taken for copies of the lost one.
+        answer = true;
+        var other = Make("Shorter.mkv", 599.5);
+        await editor.RelinkAsync(ids[0], other, Ask);
+        Assert.Equal([other, other], editor.Shots.Select(s => s.Path));
+        Assert.Equal(599.5, editor.Shots[1].End);
+        Assert.Empty(editor.Shots.Select(s => s.Id).Intersect(ids));
+        Assert.Equal("Footage found for 2 clips", editor.Toast?.Text);
+        Assert.True(await editor.FinishAsync(TimeSpan.FromSeconds(10)));
+        Assert.All(editor.Shots, s => Assert.NotNull(s.Copy));
+        editor.Undo();
+        Assert.Equal(ids, editor.Shots.Select(s => s.Id));
+        Assert.True(await editor.FinishAsync(TimeSpan.FromSeconds(10)));
+        Assert.Empty(editor.Located);
+    });
+
+    [Fact]
     public void KeepsTryingToSave() => Run(async (bench, editor) =>
     {
         await Open(bench);
@@ -637,7 +714,7 @@ public class EditorTests
         bench.Media.Trouble = new FileNotFoundException("What?");
         File.Delete(file);
         await editor.ExportAsync(choice, output);
-        Assert.Equal("The export didn't finish. Can't find the footage for: Game", editor.Problem?.Text);
+        Assert.StartsWith("The export didn't finish. Can't find the footage for: Game. ", editor.Problem?.Text);
     });
 
     private static Selection? Rounded(Selection? s) => s is { } v ? new(Math.Round(v.Start, 6), Math.Round(v.End, 6)) : null;

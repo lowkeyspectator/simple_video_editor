@@ -277,20 +277,56 @@ public sealed partial class Editor
     }
 
     /// <summary>Points clips whose video was moved or renamed at the file it is now.</summary>
-    public async Task RelinkAsync(Guid id, string file)
+    /// <param name="sure">Asks the person about a video that may be another one. Without it, the answer is yes.</param>
+    public async Task RelinkAsync(Guid id, string file, Func<string, Task<bool>>? sure = null)
     {
         if (Find(id) is not { } lost) return;
+        bool Family(Shot s) => string.Equals(s.Path, lost.Path, StringComparison.OrdinalIgnoreCase) && s.SourceSize == lost.SourceSize;
         try
         {
             var video = await media.OpenAsync(file);
-            if (Math.Abs(video.Duration - lost.SourceDuration) > 0.5)
-                throw new EditorException($"That video is {Clock.Text(video.Duration)} long, but this clip came from one of {Clock.Text(lost.SourceDuration)}, so it can't be the same one.");
-            bool Same(Shot s) => string.Equals(s.Path, lost.Path, StringComparison.OrdinalIgnoreCase) && s.SourceSize == lost.SourceSize;
-            Shot Moved(Shot s, double end) => s with { Path = file, SourceSize = video.Bytes, SourceDuration = video.Duration, Start = Math.Min(s.Start, Math.Max(0, end - 0.1)), End = end };
-            Change([.. Shots.Select(s => Same(s) ? Moved(s, Math.Min(s.End, video.Duration)) : s)]);
-            Say("Footage found", undoes: true);
+            var apart = Math.Abs(video.Duration - lost.SourceDuration);
+            if (apart > 1) throw new EditorException($"That video is {Clock.Text(video.Duration)} long, but this clip came from one of {Clock.Text(lost.SourceDuration)}, so it can't be the same one.");
+            var family = Shots.Where(Family).ToList();
+            var found = (await Task.Run(() => store.Locate(family))).Found;
+            var same = video.Bytes == lost.SourceSize;
+            if (!same && await Doubt(video, apart, family.Where(s => found.ContainsKey(s.Id)).Select(s => found[s.Id].File)) is { } doubt && sure is not null && !await sure(doubt)) return;
+
+            // The same file fits all of its clips. Another version is only for those that have nothing else, and they become
+            // new clips: a safe copy belongs to a clip, and one of a video chosen by mistake must not turn up again after undo.
+            var fresh = new Dictionary<Guid, Guid>();
+            var list = Shots.Select(s =>
+            {
+                if (!Family(s)) return s;
+                if (same) return s with { Path = file };
+                if (found.ContainsKey(s.Id)) return s;
+                var end = Math.Min(s.End, video.Duration);
+                return s with { Id = fresh[s.Id] = Guid.NewGuid(), Path = file, SourceSize = video.Bytes, SourceDuration = video.Duration, Start = Math.Min(s.Start, Math.Max(0, end - 0.1)), End = end, Copy = null };
+            }).ToList();
+            var count = list.Zip(Shots).Count(p => p.First != p.Second);
+            if (count == 0) return;
+            Change(list);
+            if (Showing.Screen == Screen.Clip && fresh.TryGetValue(Showing.Clip, out var now)) Show(Showing.Trim(now));
+            Say(count == 1 ? "Footage found" : $"Footage found for {count} clips", undoes: true);
         }
         catch (Exception e) { Fail(e); }
+    }
+
+    /// <summary>What speaks against a video being the one that was lost. Null when nothing does.</summary>
+    /// <param name="copies">Copies of parts of the lost one, which tell how big its picture was.</param>
+    private async Task<string?> Doubt(MediaInfo video, double apart, IEnumerable<string> copies)
+    {
+        var name = Path.GetFileName(video.File);
+        if (apart > 0.1) return $"“{name}” is almost as long as the missing video, but not exactly. The clips may be slightly off.";
+        foreach (var copy in copies)
+            try
+            {
+                var old = await media.OpenAsync(copy);
+                return (old.Width, old.Height) == (video.Width, video.Height) ? null
+                    : $"“{name}” is as long as the missing video, but its picture is {video.Width} × {video.Height} instead of {old.Width} × {old.Height}. It may be another version, or a different video.";
+            }
+            catch (EditorException) { }
+        return $"“{name}” is as long as the missing video, but it isn't the same file. It may be another version, or a different video.";
     }
 
     // MARK: Export
@@ -315,7 +351,11 @@ public sealed partial class Editor
             plan = await PlanAsync(CancellationToken.None);
             Export = new ExportStage.Options(new(plan, media.MakesSmaller));
         }
-        catch (Exception e) { Fail(e); }
+        catch (Exception e)
+        {
+            Fail(e);
+            Locate();
+        }
         finally { preparing = false; }
     }
 
@@ -344,7 +384,8 @@ public sealed partial class Editor
             if (cancel.IsCancellationRequested) return;
             // A drive with some of the footage may have gone meanwhile.
             var gone = await Task.Run(() => reel.Pieces.Where(p => !File.Exists(p.Source.File)).Select(p => p.Shot.Title).ToList());
-            Problem = new($"The export didn't finish. {(gone.Count > 0 ? EditorException.Missing(gone).Message : Why(e))}", (e as MissingCodecException)?.Store);
+            Problem = new($"The export didn't finish. {(gone.Count > 0 ? EditorException.Missing(gone, clips: true).Message : Why(e))}", (e as MissingCodecException)?.Store);
+            if (gone.Count > 0) Locate();
         }
 
         static bool Same(string a, string b) => string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);

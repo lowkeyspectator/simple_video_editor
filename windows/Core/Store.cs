@@ -150,6 +150,29 @@ public sealed partial class Store(string home)
         return result;
     }
 
+    /// <summary>
+    /// The obvious repair for clips whose video isn't where it was: one with the same name and exactly the same size among
+    /// the videos on screen. It is the same footage, so everything else about them stays. Null when there is none.
+    /// </summary>
+    public static List<Shot>? Mended(IReadOnlyList<Shot> shots, Places places, IEnumerable<string> videos)
+    {
+        ILookup<string, string>? named = null;
+        var moved = new Dictionary<(string Path, long Size), string?>();
+        List<Shot>? list = null;
+        for (var i = 0; i < shots.Count; i++)
+        {
+            var shot = shots[i];
+            if (places.Found.TryGetValue(shot.Id, out var place) && place.File == shot.Path) continue;
+            if (!moved.TryGetValue((shot.Path, shot.SourceSize), out var now))
+            {
+                named ??= videos.ToLookup(v => Path.GetFileName(v), StringComparer.OrdinalIgnoreCase);
+                moved[(shot.Path, shot.SourceSize)] = now = named[Path.GetFileName(shot.Path)].FirstOrDefault(v => v != shot.Path && Size(v) == shot.SourceSize);
+            }
+            if (now is not null) (list ??= [.. shots])[i] = shot with { Path = now };
+        }
+        return list;
+    }
+
     public static long? Size(string path)
     {
         try { return new FileInfo(path) is { Exists: true } file ? file.Length : null; }

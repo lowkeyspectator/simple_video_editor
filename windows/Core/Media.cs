@@ -167,6 +167,9 @@ public interface IMedia
     /// <summary>Loud moments in the sound, in seconds.</summary>
     Task<IReadOnlyList<double>> MomentsAsync(string file, CancellationToken cancel = default);
 
+    /// <summary>How loud some blocks of a video are, as <see cref="Levels.Read"/> gives it. Null when it has no sound.</summary>
+    Task<float[][]?> LevelsAsync(string file, int first, int blocks, CancellationToken cancel = default) => Task.FromResult<float[][]?>(null);
+
     /// <summary>Writes the finished video. The file at the destination is only replaced once the new one is complete and checked.</summary>
     Task ExportAsync(Reel reel, ExportSettings settings, string destination, IProgress<double>? progress = null, CancellationToken cancel = default);
 

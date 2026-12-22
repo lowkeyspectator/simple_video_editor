@@ -49,7 +49,7 @@ public sealed class Reel
     {
         if (shots.Count == 0) throw EditorException.Empty();
         var missing = shots.Where(s => !places.ContainsKey(s.Id)).Select(s => s.Title).ToList();
-        if (missing.Count > 0) throw EditorException.Missing(missing);
+        if (missing.Count > 0) throw EditorException.Missing(missing, clips: true);
 
         var pieces = new List<Piece>(shots.Count);
         var obstacles = new List<Obstacle>();

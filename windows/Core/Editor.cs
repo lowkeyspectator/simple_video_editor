@@ -64,6 +64,7 @@ public sealed partial class Editor : Observable, IDisposable
     public Editor(Store store, Settings settings, IMedia media, IPlayer player)
     {
         (this.store, this.settings, this.media, this.player) = (store, settings, media, player);
+        Waveform = new(media);
         player.Changed += PlayerChanged;
         player.Failed += e =>
         {
@@ -75,6 +76,9 @@ public sealed partial class Editor : Observable, IDisposable
         Quick = Array.IndexOf(QuickLengths, saved.Quick) >= 0 ? saved.Quick : 8;
         folder = saved.Folder ?? StartingFolder();
     }
+
+    /// <summary>The open video's sound, for the trim strip.</summary>
+    public Waveform Waveform { get; }
 
     private bool started, closed;
     private Task tidying = Task.CompletedTask;
@@ -300,16 +304,31 @@ public sealed partial class Editor : Observable, IDisposable
     public IReadOnlyDictionary<Guid, Footage> Located { get; private set => Set(ref field, value); } = new Dictionary<Guid, Footage>();
 
     private int locating;
-    /// <summary>The footage is being looked for, so a clip that isn't in Located may still turn up.</summary>
+    // Looked for the last time, and not found.
+    private HashSet<Guid> lost = [];
+    /// <summary>Some footage is being looked for the first time, so a clip that isn't in Located may still turn up.</summary>
     public bool Looking { get; private set => Set(ref field, value); }
 
     private async void Locate()
     {
         var token = ++locating;
         var list = Shots;
-        Looking = list.Count > 0;
-        var places = await Task.Run(() => store.Locate(list));
+        var videos = Videos;
+        Looking = list.Any(s => !Located.ContainsKey(s.Id) && !lost.Contains(s.Id));
+        var (places, mended) = await Task.Run(() =>
+        {
+            var found = store.Locate(list);
+            return (found, Store.Mended(list, found, videos.Select(v => v.File)));
+        });
         if (token != locating) return;
+        if (mended is not null)
+        {
+            // A repair, not a change, so there is nothing to undo. Setting the list looks for everything again.
+            Shots = mended;
+            Save();
+            return;
+        }
+        lost = [.. list.Select(s => s.Id).Where(id => !places.Found.ContainsKey(id))];
         if (places.Found.Count != Located.Count || places.Found.Any(p => !Located.TryGetValue(p.Key, out var old) || old != p.Value)) Located = places.Found;
         Looking = false;
         foreach (var s in list)

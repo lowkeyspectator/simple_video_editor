@@ -68,7 +68,7 @@ public sealed partial class Editor
                     break;
                 case Screen.Clip:
                     if (Find(what.Clip) is not { } shot) { Close(); return; }
-                    var place = await Task.Run(() => store.Locate([shot]).Found.TryGetValue(shot.Id, out var footage) ? footage : throw EditorException.Missing([shot.Title]), cancel);
+                    var place = await Task.Run(() => store.Locate([shot]).Found.TryGetValue(shot.Id, out var footage) ? footage : throw EditorException.Missing([shot.Title], clips: true), cancel);
                     var source = await media.OpenAsync(place.File, cancel);
                     if (cancel.IsCancellationRequested) return;
                     shot = Find(what.Clip) ?? shot;     // it may have been changed meanwhile
@@ -95,6 +95,7 @@ public sealed partial class Editor
             if (cancel.IsCancellationRequested) return;
             if (what.Screen == Screen.Reel) Close(); else stuck = true;
             Fail(e);
+            if (what.Screen != Screen.Video) Locate();      // so the list of clips shows what is missing
         }
 
         async Task Begin(Part[] parts, double time)

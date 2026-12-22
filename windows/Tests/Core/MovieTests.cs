@@ -21,8 +21,8 @@ public class MovieTests
         Assert.Equal(keys, some.KeyTimes());
         Assert.Throws<InvalidOperationException>(() => some.ShownTimes());
         Assert.Equal((all.Duration, all.Rate, all.Rotation, all.Shown, all.Codec, all.Cuts), (some.Duration, some.Rate, some.Rotation, some.Shown, some.Codec, some.Cuts));
-        Assert.Null(Splicer.Obstacle(movie, light, light));
-        Assert.Null(Splicer.Obstacle(light, movie, movie));
+        Assert.Equal(Splicer.Obstacle(movie, movie, movie), Splicer.Obstacle(movie, light, light));
+        Assert.Equal(Splicer.Obstacle(movie, movie, movie), Splicer.Obstacle(light, movie, movie));
 
         // What a trimmed video hides before its beginning is needed to get there.
         var start = all.Timeline[0].Media;

@@ -74,6 +74,18 @@ internal sealed class FakeMedia : IMedia
 
     public Task<IReadOnlyList<double>> MomentsAsync(string file, CancellationToken cancel = default) => Task.FromResult(Loud);
 
+    /// <summary>How loud each block of every video is. Null for videos without sound.</summary>
+    public Func<int, float>? Loudness { get; set; }
+    public List<(string File, int First, int Blocks)> Heard { get; } = [];
+
+    public async Task<float[][]?> LevelsAsync(string file, int first, int blocks, CancellationToken cancel = default)
+    {
+        Heard.Add((file, first, blocks));
+        await Task.Yield();
+        cancel.ThrowIfCancellationRequested();
+        return Loudness is { } loud ? [.. Enumerable.Range(first, blocks).Select(b => Enumerable.Repeat(loud(b), Levels.Count).ToArray())] : null;
+    }
+
     public async Task ExportAsync(Reel reel, ExportSettings settings, string destination, IProgress<double>? progress = null, CancellationToken cancel = default)
     {
         progress?.Report(0.5);

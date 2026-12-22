@@ -86,8 +86,13 @@ internal sealed partial class Json : JsonSerializerContext
 /// <summary>A problem worth telling the person about, already in plain words.</summary>
 public class EditorException(string message, Exception? inner = null) : Exception(message, inner)
 {
-    public static EditorException Missing(IEnumerable<string> names) =>
-        new("Can't find the footage for: " + string.Join(", ", names.Distinct().Order()));
+    /// <param name="clips">Whether they are clips in the highlights, where the person can do something about it.</param>
+    public static EditorException Missing(IEnumerable<string> names, bool clips = false)
+    {
+        var list = names.Distinct().Order().ToList();
+        var text = list.Count > 4 ? $"{string.Join(", ", list.Take(3))} and {list.Count - 3} more" : string.Join(", ", list);
+        return new($"Can't find the footage for: {text}{(clips ? ". Choose “Find…” next to a missing clip to show where its video is now, or remove the clip." : "")}");
+    }
     public static EditorException Empty() => new("There are no clips in your highlights yet.");
     public static EditorException NoVideo(string name) => new($"“{name}” has no video that this PC can play.");
 }
