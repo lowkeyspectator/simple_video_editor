@@ -89,6 +89,8 @@ What the app lacks and what comes next is in [docs/REVIEW.md](docs/REVIEW.md).
 
 Run `apple/build.sh` first. `apple/Tests/run.sh <empty temp folder> [folder of videos]` builds a separate copy of the Mac app, starts it twice to run two parts side by side, sends it real key, pinch and mouse events, and prints the results. It needs a 27-minute video with "Long" in its name and three 10-second ones with "Short" in theirs; without a second folder it looks in `~/Downloads/YouTube`.
 
+`apple/Tests/engine.sh <empty temp folder>` draws such videos itself, in a `clips` folder there, and runs all the checks below on them in about ten minutes.
+
 `apple/Tests/lossless/main.swift` checks that an "Original" export holds the footage's own packets everywhere but next to the cuts, and checks the size, frame rate, length and file size of the other settings.
 
 `apple/Tests/features/main.swift` checks clip speed and volume, picture shapes, H.264, loud moments, music and fades on real exports. Compile either one together with `Engine.swift`, `Soundtrack.swift` and `Joiner.swift` from `apple/Sources`.
@@ -96,6 +98,8 @@ Run `apple/build.sh` first. `apple/Tests/run.sh <empty temp folder> [folder of v
 `apple/Tests/joiner/main.swift` joins numbered, beeping clips of many kinds and checks every picture, its time and the sound. It needs the same three files.
 
 `apple/Tests/trim/main.swift` checks the sound levels along the trim strip and how a moved video is recognised. It needs those three, `Waveform.swift` and `Relink.swift`.
+
+`apple/Tests/playback/main.swift` plays six 4K clips with each kind of fade to the end. It needs the first three.
 
 ## License
 
