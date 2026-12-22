@@ -215,37 +215,6 @@ jobs:
         run: windows/setup.ps1 zips
       - uses: actions/upload-artifact@v7
         with: { path: windows/artifacts/package/*-setup.exe, archive: false }
-  # Only once: updating the app while it plays takes the Arm machine down. Is it Windows' Restart Manager, which Setup uses to close programs?
-  proof:
-    name: Proof (${{ matrix.how }})
-    strategy:
-      fail-fast: false
-      matrix: { how: [with 1, with 2, without 1, without 2, without 3] }
-    runs-on: windows-11-vs2026-arm
-    timeout-minutes: 4
-    permissions: { contents: read, actions: read, statuses: write }
-    env: { VARIANT: "restart manager ${{ matrix.how }}", TOKEN: "${{ github.token }}" }
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with: { pattern: simple_video_editor-*-setup.exe, path: setup, merge-multiple: true, run-id: 51008418027, github-token: "${{ github.token }}" }
-      - if: startsWith(matrix.how, 'without')
-        shell: pwsh
-        run: |
-          $test = Get-Item windows/Tests/Windows/install.ps1
-          (Get-Content $test -Raw).Replace("/NORESTART", "/NORESTART /NOCLOSEAPPLICATIONS") | Set-Content $test
-          Select-String NOCLOSE $test
-      - shell: pwsh
-        run: windows/Tests/Windows/install.ps1 setup install
-      - shell: pwsh
-        run: |
-          Start-Process pwsh "-NoProfile -File $PWD\windows\Tests\Windows\observer.ps1" -WindowStyle Hidden
-          Start-Sleep 3
-      - shell: pwsh
-        run: windows/Tests/Windows/install.ps1 setup use
-      - if: always()
-        shell: pwsh
-        run: Get-Content again.log | Select-String -NotMatch 'Dest filename|Registry entry|Creating or|Successfully|Key:|Value name|Time stamp|Installing the file|File entry|-- '
   install:
     name: Install (${{ matrix.os }})
     needs: installer
