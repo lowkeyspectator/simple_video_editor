@@ -6,6 +6,12 @@ Films.Folder = Path.GetFullPath(args[0]);
 Check.Only = args.ElementAtOrDefault(1);
 
 await Facts.All();
-await PlayerFacts.All();
+await Puzzles.All();
+var cache = Directory.CreateTempSubdirectory("sve-cache-").FullName;
+using (var engine = new SimpleVideoEditor.Media.Engine(cache))
+{
+    await Reads.All(engine);
+    await Exports.All(engine);
+}
 await WriterFacts.All();
 return Check.Finish();

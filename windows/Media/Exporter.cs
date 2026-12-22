@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Runtime.InteropServices;
 using SimpleVideoEditor.Mp4;
 using SimpleVideoEditor.Sound;
 using Windows.Win32;
@@ -77,7 +76,7 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
         0x80070070 or 0x80070027 => new("There isn't enough free space on the disk.", problem),
         0x80070020 or 0x80070021 => new("The file you want to replace is open in another app. Close it there, or choose another name.", problem),
         0x80070005 => new($"Files can't be saved in “{Path.GetFileName(folder)}”. Choose another folder.", problem),
-        _ => new(problem is COMException ? $"Windows couldn't make the video (0x{problem.HResult:X8})." : problem.Message, problem),
+        _ => new(problem is IOException or UnauthorizedAccessException ? problem.Message : $"Windows couldn't make the video (0x{problem.HResult:X8}).", problem),
     };
 
     // MARK: Converting
@@ -92,7 +91,7 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
             Convert(draft, gpu, chip);
             Check(draft, gpu);
         }
-        catch (Exception e) when (gpu.Manager is not null && e is COMException or Broken)
+        catch (Exception e) when (gpu.Manager is not null && Worth(e))
         {
             gpu.Dispose();
             gpu = new(software: true);
@@ -102,6 +101,10 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
         }
         finally { gpu.Dispose(); }
     }
+
+    /// <summary>Whether trying again without the graphics chip could help.</summary>
+    private static bool Worth(Exception problem) => problem is Broken || problem is not (OperationCanceledException or EditorException or IOException or UnauthorizedAccessException)
+        && (uint)problem.HResult is not (0x80070070 or 0x80070027);
 
     private Guid Kind => settings.Smaller ? PInvoke.MFVideoFormat_HEVC : PInvoke.MFVideoFormat_H264;
 

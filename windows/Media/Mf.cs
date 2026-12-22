@@ -99,6 +99,8 @@ internal static unsafe class Mf
     /// <summary>Continues at the last picture before a moment that can be decoded on its own.</summary>
     public static void Seek(IMFSourceReader* reader, long ticks)
     {
+        // Some files hold more than they say. Windows refuses to jump there, but it reads on into it.
+        if (Duration(reader) is { } end) ticks = Math.Min(ticks, Ticks(end - 0.001));
         var position = new PROPVARIANT();
         position.vt = VARENUM.VT_I8;
         position.hVal = Math.Max(0, ticks);

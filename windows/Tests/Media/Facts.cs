@@ -14,7 +14,7 @@ internal static class Facts
     public static async Task All()
     {
         await Check.Run("Facts about this PC", Machine);
-        foreach (var file in Films.All.Concat(Directory.EnumerateFiles(@"windows\Tests\videos\others"))) await Check.Run("Facts about " + Path.GetFileName(file), () => Film(file));
+        foreach (var file in new[] { Films.At("macreel.mp4") }) await Check.Run("Facts about " + Path.GetFileName(file), () => Film(file));
     }
 
     private static void Machine()

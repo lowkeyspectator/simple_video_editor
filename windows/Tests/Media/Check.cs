@@ -20,9 +20,9 @@ internal static class Check
         problems.Clear();
         var watch = Stopwatch.StartNew();
         var result = "PASS";
-        try { await check().WaitAsync(TimeSpan.FromMinutes(5)); }
+        try { await check().WaitAsync(TimeSpan.FromMinutes(2)); }
         catch (NotHere e) { result = "NOT TESTED HERE"; skipped++; Note(e.Message); }
-        catch (Exception e) { problems.Add(e.ToString()); }
+        catch (Exception e) { problems.Add(string.Join("\n", e.ToString().Split('\n').Where(l => !l.Contains("System.Threading") && !l.Contains("End of stack")).Take(9)).Trim()); }
         if (problems.Count > 0) { result = "FAIL"; failed.Add(name); }
         else if (result == "PASS") passed++;
         Console.WriteLine($"{result}  {name}  ({watch.Elapsed.TotalSeconds:0.0} s)");

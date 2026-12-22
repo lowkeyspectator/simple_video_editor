@@ -1,0 +1,157 @@
+using System.Diagnostics;
+using SimpleVideoEditor.Mp4;
+
+namespace SimpleVideoEditor.Media.Tests;
+
+/// <summary>Exports highlights in many ways and checks every picture and beep of the finished video.</summary>
+internal static class Exports
+{
+    private readonly record struct Clip(string File, double Start, double End, double Pace = 1, double Volume = 1);
+
+    private static readonly string Folder = Directory.CreateTempSubdirectory("sve exports ").FullName;
+    private static readonly Clip[] Usual = [new("x264.mp4", 3.5, 5), new("x264.mp4", 10.2, 12.2), new("x264.mp4", 7.1, 8)];
+    private static readonly ExportSettings Small = new() { Height = 480 };
+
+    public static async Task All(Engine engine)
+    {
+        await Test("Exports three clips", Usual, Small);
+        await Test("Exports from different cameras", [new("x264.mp4", 3.5, 5), new("count30.mp4", 10.2, 12.2), new("fast60.mp4", 4.1, 5.3), new("mono44.mp4", 7.1, 8), new("x264.mkv", 1.1, 2.4), new("surround.mp4", 2.6, 3.4)], Small);
+        await Test("Exports slow motion", [new("x264.mp4", 3.5, 5, 0.5), new("x264.mp4", 10.2, 11.2)], Small);
+        await Test("Exports twice as fast", [new("x264.mp4", 3.5, 8.5, 2), new("x264.mp4", 10.2, 11.2)], Small);
+        await Test("Exports quieter clips", [new("x264.mp4", 3.5, 5, 1, 0.25), new("x264.mp4", 10.2, 12.2, 1, 0), new("x264.mp4", 7.6, 8.6)], Small);
+        await Test("Exports clips without sound among others", [new("silent.mp4", 3.5, 5), new("x264.mp4", 10.2, 12.2)], Small);
+        await Test("Exports without any sound", [new("silent.mp4", 3.5, 5), new("ntsc.mp4", 1, 2)], Small);
+        await Test("Exports at 60 fps", Usual, Small with { Fps = 60 });
+        await Test("Exports at 24 fps", Usual, Small with { Fps = 24 });
+        await Test("Exports at 29.97 fps", [new("ntsc.mp4", 1, 4)], Small);
+        await Test("Exports uneven footage", [new("uneven.mp4", 3.5, 6.5)], Small);
+        await Test("Exports footage turned upright", [new("rotated.mp4", 3.5, 5), new("tall.mp4", 7.1, 8)], Small);
+        await Test("Exports upright with black bars", Usual, Small with { Shape = Shape.Tall });
+        await Test("Exports upright, cropped", Usual, Small with { Shape = Shape.Tall, Fill = true });
+        await Test("Exports a square", Usual, Small with { Shape = Shape.Square });
+        await Test("Exports upright footage in a wide picture", [new("tall.mp4", 3.5, 5)], Small with { Shape = Shape.Wide });
+        await Test("Exports a video made by the Mac app", [new("macreel.mp4", 0.5, 4.2)], Small);
+        await Test("Exports a trimmed video", [new("trimmed.mp4", 0, 2.3), new("trimmed.mp4", 7.6, 9)], Small);
+        await Test("Exports full HD", [new("big.mp4", 3.3, 5.8), new("big.mp4", 7.2, 8)], new() { Height = 1080 });
+        if (engine.MakesSmaller) await Test("Exports HEVC", Usual, Small with { Smaller = true });
+        await Test("Exports HDR footage", [new("hdr.mp4", 3.5, 5)], Small);
+        await Test("Exports HEVC footage", [new("hevc-open.mp4", 3.9, 5)], Small);
+        foreach (var name in new[] { "x264.mp4", "long.mp4", "hevc.mp4", "big.mp4", "count30.mp4", "rotated.mp4", "hdr.mp4", "macreel.mp4" })
+            await Test($"Copies {name} untouched", name switch
+            {
+                "big.mp4" => [new(name, 3.5, 5), new(name, 7.2, 9.2), new(name, 1.1, 2)],
+                "macreel.mp4" => [new(name, 0.4, 2.1), new(name, 2.6, 4.2)],
+                _ => [new(name, 3.5, 5), new(name, 10.2, 12.2), new(name, 7.1, 8)],
+            }, ExportSettings.Original);
+
+        await Check.Run("Cancels an export without leaving anything behind", async () =>
+        {
+            foreach (var settings in new[] { new ExportSettings { Height = 1080 }, ExportSettings.Original })
+            {
+                var folder = Directory.CreateDirectory(Path.Combine(Folder, "cancel")).FullName;
+                var target = Path.Combine(folder, "old.mp4");
+                File.WriteAllText(target, "still here");
+                using var cancel = new CancellationTokenSource();
+                var watch = new Stopwatch();
+                var progress = new Direct(v => { if (v > 0.1 && !cancel.IsCancellationRequested) { watch.Start(); cancel.Cancel(); } });
+                try { await engine.ExportAsync(await Plan(engine, [new("big.mp4", 0.1, 9)]), settings, target, progress, cancel.Token); Check.That(false, "wasn't cancelled"); }
+                catch (OperationCanceledException) { }
+                Check.Note($"stopped {watch.ElapsedMilliseconds} ms after it was asked to");
+                Check.That(watch.ElapsedMilliseconds < 1500, "took too long to stop");
+                Check.That(File.ReadAllText(target) == "still here", "the old file is gone");
+                Check.That(Directory.GetFileSystemEntries(folder).Length == 1, "left something behind: " + string.Join(", ", Directory.GetFileSystemEntries(folder)));
+            }
+        });
+
+        await Check.Run("Doesn't start when the file to replace is in use", async () =>
+        {
+            var target = Path.Combine(Folder, "busy.mp4");
+            using var busy = File.Create(target);
+            try { await engine.ExportAsync(await Plan(engine, Usual), Small, target); Check.That(false, "went ahead"); }
+            catch (EditorException e) { Check.Note(e.Message); }
+        });
+        Directory.Delete(Folder, true);
+
+        Task Test(string name, Clip[] clips, ExportSettings settings) => Check.Run(name, async () =>
+        {
+            if (clips.Any(c => c.File is "hevc.mp4" or "hevc-open.mp4" or "hdr.mp4") && !Mf.Has(Windows.Win32.PInvoke.MFT_CATEGORY_VIDEO_DECODER, Windows.Win32.PInvoke.MFVideoFormat_HEVC, input: true)) throw new NotHere("This PC has no HEVC decoder.");
+            var reel = await Plan(engine, clips);
+            var file = Path.Combine(Folder, name + ".mp4");
+            var reported = new List<double>();
+            var watch = Stopwatch.StartNew();
+            await engine.ExportAsync(reel, settings, file, new Direct(reported.Add));
+            var took = watch.Elapsed.TotalSeconds;
+            Verify(reel, settings, file, took);
+            Check.That(reported.Count > 3 && reported.Zip(reported.Skip(1)).All(p => p.Second >= p.First) && reported[^1] <= 1, "the progress jumps about: " + string.Join(" ", reported.Take(20).Select(r => r.ToString("0.00"))));
+            Check.That(Directory.GetFiles(Folder).Length == 1, "left something behind: " + string.Join(", ", Directory.GetFiles(Folder)));
+            File.Delete(file);
+        });
+    }
+
+    private sealed class Direct(Action<double> report) : IProgress<double> { public void Report(double value) => report(value); }
+
+    private static async Task<Reel> Plan(Engine engine, Clip[] clips)
+    {
+        var files = new Dictionary<string, MediaInfo>();
+        foreach (var file in clips.Select(c => Films.At(c.File)).Distinct()) files[file] = await engine.OpenAsync(file);
+        // Clips always begin and end where a picture does, because the editor sees to that.
+        var shots = clips.Select(c => (Clip: c, files[Films.At(c.File)].Frames)).Select(c => new Shot
+        {
+            Path = Films.At(c.Clip.File), Title = c.Clip.File, Start = c.Frames.Snap(c.Clip.Start), End = c.Frames.Snap(c.Clip.End),
+            Speed = c.Clip.Pace == 1 ? null : c.Clip.Pace, Volume = c.Clip.Volume == 1 ? null : c.Clip.Volume,
+        }).ToList();
+        return new(shots, shots.ToDictionary(s => s.Id, s => new Footage(s.Path, 0)), files);
+    }
+
+    private static void Verify(Reel reel, ExportSettings settings, string file, double took)
+    {
+        var original = settings.IsOriginal;
+        var first = reel.Pieces[0].Source;
+        var turned = original && first.Movie!.Video!.Rotation != 0;
+        var movie = Movie.Read(file);
+        var seen = new Seen(file, original ? null : (w, h) => Reel.Place(first, (w, h), settings.Fill));
+        var expected = new List<(double Time, int Number)>();
+        if (original)
+            foreach (var p in reel.Pieces)
+                for (var i = p.Source.Frames.Index(p.Start); p.Source.Frames.At(i) < p.End - 0.004 && i < p.Source.Frames.Count; i++)
+                {
+                    expected.Add((p.At + p.Source.Frames.At(i) - p.Start, Films.NumberAt(p.Source, i)));
+                    if (i + 1 == p.Source.Frames.Count) break;
+                }
+        else
+        {
+            var (count, seconds) = reel.Timing(settings);
+            foreach (var (p, time) in reel.Pictures((count, seconds))) expected.Add((expected.Count * (double)seconds / count, Films.NumberAt(p.Source, p.Source.Frames.Index(time))));
+            Check.That((seen.Width, seen.Height) == reel.Size(settings), $"it is {seen.Width}x{seen.Height} instead of {reel.Size(settings)}");
+        }
+        // Joining can leave a few pictures in the file that are gone in a blink.
+        var shown = seen.Pictures.Where((p, i) => i + 1 == seen.Pictures.Count || seen.Pictures[i + 1].Time - p.Time > 0.0005).ToList();
+        Check.Note($"{reel.Duration:0.00} s in {took:0.00} s, {shown.Count} pictures ({seen.Pictures.Count - shown.Count} hidden), {new FileInfo(file).Length / 1000} kB, {movie.Video!.Codec}, beeps {string.Join(" ", seen.Beeps.Select(b => $"{b.At:0.000}/{b.Pitch:0}Hz/{b.Level:0.00}"))}");
+        Check.That(shown.Count == expected.Count, $"{shown.Count} pictures instead of {expected.Count}");
+        if (!turned)
+        {
+            var wrong = shown.Zip(expected).Where(p => ((p.First.Number ^ p.Second.Number) & p.First.Visible) != 0).ToList();
+            Check.That(wrong.Count == 0, $"{wrong.Count} wrong pictures: {string.Join(", ", wrong.Take(8).Select(w => $"#{w.First.Number & w.First.Visible} instead of #{w.Second.Number & w.First.Visible} at {w.First.Time:0.000}"))}");
+        }
+        var late = shown.Zip(expected).Select(p => p.First.Time - p.Second.Time).DefaultIfEmpty().MaxBy(Math.Abs);
+        Check.That(Math.Abs(late) < 0.002, $"a picture is {late * 1000:0.0} ms off");
+        Check.Near(movie.Duration, reel.Duration, 0.05, "length");
+        Check.That((movie.Sound is not null) == reel.HasSound, "sound");
+
+        var beeps = new List<(double At, double Level)>();
+        foreach (var p in reel.Pieces)
+            foreach (var b in Films.BeepsOf(p.Source))
+                if (b >= p.Start - 0.0005 && b < p.End - 0.03 && p.Shot.Loudness > 0) beeps.Add((p.At + (b - p.Start) / p.Shot.Pace, p.Shot.Loudness));
+        // Copied sound is cut in packets of 21 ms, so up to half a packet of a beep on the other side of a cut can be left.
+        var heard = original ? seen.Beeps.Where(h => !reel.Starts.Any(s => Math.Abs(s - h.At) < 0.017) || beeps.Exists(b => Math.Abs(b.At - h.At) < 0.017)).ToList() : seen.Beeps;
+        Check.That(heard.Count == beeps.Count, $"{heard.Count} beeps instead of {beeps.Count}: expected {string.Join(" ", beeps.Select(b => $"{b.At:0.000}"))}");
+        var slack = original ? 0.0165 : reel.Pieces.Any(p => p.Shot.Pace != 1) ? 0.012 : 0.004;
+        foreach (var (h, b) in heard.Zip(beeps))
+        {
+            // The very beginning of the sound is lost to the encoder's run-up.
+            Check.Near(h.At, b.At, b.At < 0.05 ? 0.06 : slack, "beep");
+            Check.Near(h.Pitch, 1000, 25, "pitch");
+            if (!original) Check.Near(h.Level / Films.Loud, b.Level, 0.12, "level");
+        }
+    }
+}

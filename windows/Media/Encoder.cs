@@ -143,11 +143,23 @@ internal sealed unsafe class Encoder : IDisposable
             cancel.ThrowIfCancellationRequested();
             IMFSample* sample;
             var result = pool.Ptr->AllocateSample(&sample);
-            if (result.Succeeded) return new(sample);
+            if (result.Succeeded) return Full(new(sample));
             if (result != HRESULT.MF_E_SAMPLEALLOCATOR_EMPTY) result.ThrowOnFailure();
             // Some drivers simply stop. It is better to notice and start over without them.
             if (Stopwatch.GetElapsedTime(start) > TimeSpan.FromSeconds(20)) result.ThrowOnFailure();
         }
+    }
+
+    /// <summary>Tells the encoder that the whole picture counts. A new one says that it is empty, however much is drawn into it.</summary>
+    private static Com<IMFSample> Full(Com<IMFSample> picture)
+    {
+        IMFMediaBuffer* only;
+        picture.Ptr->GetBufferByIndex(0, &only);
+        using var buffer = new Com<IMFMediaBuffer>(only);
+        using var flat = buffer.As<IMF2DBuffer>() ?? throw new InvalidOperationException("The picture has no rows.");
+        flat.Ptr->GetContiguousLength(out var bytes);
+        only->SetCurrentLength(bytes);
+        return picture;
     }
 
     /// <summary>Hands in the next picture.</summary>

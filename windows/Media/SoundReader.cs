@@ -63,7 +63,7 @@ internal sealed unsafe class SoundReader : ISoundSource
     {
         settled = true;
         var packets = new List<(double At, float[] Samples)>();
-        while (packets.Count < 12 && Next() is { } next)
+        while (packets.Count < 5000 && Next() is { } next)
         {
             packets.Add((next.At, block[..next.Length]));
             if (packets.Count > 1 && packets[^1].At > End(^2) - 0.001) break;

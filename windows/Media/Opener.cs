@@ -12,9 +12,6 @@ namespace SimpleVideoEditor.Media;
 /// <param name="cache">A folder for copies of videos that Windows can't follow.</param>
 internal sealed unsafe class Opener(string cache)
 {
-    /// <summary>Nobody notices sound that is off by less than this many seconds.</summary>
-    private const double InStep = 0.045;
-
     public MediaInfo Open(string file, Gpu gpu, CancellationToken cancel)
     {
         var name = new ClipName(file).Title;
@@ -34,7 +31,7 @@ internal sealed unsafe class Opener(string cache)
     private static bool Plays(MediaInfo info)
     {
         try { using var sound = new SoundReader(info.Playable, info.SoundLead); return true; }
-        catch (Exception e) when (e is COMException or EditorException) { return false; }
+        catch (Exception) { return false; }
     }
 
     // MARK: Files with an index
@@ -44,7 +41,7 @@ internal sealed unsafe class Opener(string cache)
     {
         var movie = info.Movie!;
         info = Measure(info, movie);
-        if (movie.Video!.Timeline.Length == 1 && movie.Sound is null or { Timeline.Length: 1 } && Math.Abs(info.Lead - info.SoundLead) < InStep) return info;
+        if (movie.Video!.Timeline.Length == 1 && movie.Sound is null or { Timeline.Length: 1 }) return info;
         // Windows garbles videos that are put together from several parts of a file. A plain copy plays right everywhere.
         var copy = CopyOf(info);
         try
@@ -53,7 +50,7 @@ internal sealed unsafe class Opener(string cache)
             else Copy(info, copy, cancel);
             return Measure(info with { Playable = copy }, Movie.Read(copy));
         }
-        catch (Exception e) when (e is EditorException or IOException or UnauthorizedAccessException) { return info; }
+        catch (Exception e) when (e is not OperationCanceledException) { return info; }
     }
 
     /// <summary>Fills in how far Windows' own times are off.</summary>
@@ -158,9 +155,7 @@ internal sealed unsafe class Opener(string cache)
         var rate = times.Count > 8 && times[^1] > times[0] ? (times.Count - 1) / (times[^1] - times[0])
             : Mf.Pair(type, PInvoke.MF_MT_FRAME_RATE) is ( > 0, > 0) and var (n, d) ? n / (double)d : 30;
         rate = Usual(rate);
-        var duration = Mf.Duration(reader) ?? 0;
-        if (duration <= 0) duration = Last(reader) + 1 / rate;
-        duration -= times[0];
+        var duration = End(reader, Mf.Duration(reader) ?? 0, 1 / rate) - times[0];
         return new()
         {
             File = file, Bytes = new FileInfo(file).Length, Duration = duration, Width = width, Height = height, HasSound = sound is not null,
@@ -176,16 +171,22 @@ internal sealed unsafe class Opener(string cache)
         return rate;
     }
 
-    /// <summary>When the last picture is shown, for files that don't say how long they are.</summary>
-    private static double Last(IMFSourceReader* reader)
+    /// <summary>When the last picture ends. The file's own length includes sound that may go on for longer.</summary>
+    private static double End(IMFSourceReader* reader, double said, double each)
     {
         long last = 0;
-        while (true)
+        try
         {
-            using var picture = Mf.Read(reader, Mf.Video, out var ticks, out _);
-            if (picture is null) return last / 1e7;
-            last = Math.Max(last, ticks);
+            if (said > 3) Mf.Seek(reader, Mf.Ticks(said - 2));
+            while (true)
+            {
+                using var picture = Mf.Read(reader, Mf.Video, out var ticks, out _);
+                if (picture is null) break;
+                last = Math.Max(last, ticks);
+            }
         }
+        catch (COMException) { }
+        return last > 0 ? last / 1e7 + each : said;
     }
 
     // MARK: What stands in the way
@@ -196,7 +197,7 @@ internal sealed unsafe class Opener(string cache)
         var name = new ClipName(file).Title;
         if (Lacking(file) is { } codec) return new MissingCodecException(name, codec.Name, codec.Store);
         if (problem is IOException or UnauthorizedAccessException) return new($"“{name}” can't be read. {problem.Message}", problem);
-        return problem as EditorException ?? EditorException.NoVideo(name);
+        return problem as EditorException ?? new(EditorException.NoVideo(name).Message, problem);
     }
 
     /// <summary>The add-on this video needs, if Windows has no decoder for it.</summary>
@@ -215,6 +216,6 @@ internal sealed unsafe class Opener(string cache)
             if (kind == PInvoke.MFVideoFormat_MPEG2) return ("MPEG-2", "https://apps.microsoft.com/detail/9n95q1zzpmh4");
             return null;
         }
-        catch (Exception e) when (e is COMException or EditorException) { return null; }
+        catch (Exception) { return null; }
     }
 }

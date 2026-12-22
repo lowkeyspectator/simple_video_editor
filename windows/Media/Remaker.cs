@@ -1,5 +1,4 @@
 using System.Drawing;
-using System.Runtime.InteropServices;
 using SimpleVideoEditor.Mp4;
 using Windows.Win32;
 using Windows.Win32.Graphics.Direct3D11;
@@ -26,7 +25,7 @@ internal sealed unsafe class Remaker(Func<string, MediaInfo> find, string folder
                 if (chip && (gpu.Manager is null || Mf.Names(PInvoke.MFT_CATEGORY_VIDEO_ENCODER, kind, input: false, hardware: true).Count == 0)) continue;
                 return Make(kind, like, patches, gpu, progress, cancel);
             }
-            catch (Exception e) when (e is COMException or EditorException or InvalidOperationException or IOException) { }
+            catch (Exception e) when (e is not OperationCanceledException) { }
         }
         return null;
     }
