@@ -6,7 +6,7 @@ What it takes to publish the apps: release scripts, checks, and the pictures for
 - **`release-ios.sh COMMIT FOLDER`** builds the iPhone and iPad app, checks it with `check-ios.sh` and signs it for the App Store. With `UPLOAD=1` it also uploads it to App Store Connect, where it's only for testing until someone sends it for review.
 - **`android/release-android.sh COMMIT FOLDER`** builds and signs the Android app for GitHub and Google Play. The key and its password come from the environment and are never in here.
 - **`android/check-apk.sh APK`** checks an Android app before people get it: the key, the permissions, the version, and private names left inside.
-- **`android/notes-android-1.0.md`** are the published notes of Android 1.0, and **`android/play-answers.md`** has the answers to Google Play's questions.
+- **`android/notes-android-1.0.md`** are the published notes of Android 1.0, **`android/notes-android-1.0.1.md`** those of the fix for Android 10, and **`android/play-answers.md`** has the answers to Google Play's questions.
 - **`android/pictures.sh`** helps to take the Google Play pictures from an emulator, and says how those of 1.0 were made.
 - **`windows/release-windows.sh COMMIT FOLDER`** gets the Windows downloads that GitHub built and tested, and checks them with **`windows/check-windows.py`**. **`windows/notes-windows-1.0.md`** is the draft for the first download.
 - **`windows/microsoft-store.md`** says how the package for the Microsoft Store is made and tested, what is still missing, and the steps in Partner Center.
