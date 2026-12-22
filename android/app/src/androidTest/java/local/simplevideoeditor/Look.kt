@@ -22,6 +22,7 @@ import java.io.FileDescriptor
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import kotlin.math.abs
+import org.junit.Assert.assertEquals
 
 /** Decodes a file as a player would and reports what it finds: the number on each frame, and when tones begin. */
 @OptIn(UnstableApi::class)
@@ -193,11 +194,36 @@ object Look {
         }
     }
 
-    /** A key picture without what a decoder has to know about its recording. */
-    fun withoutSettings(bytes: ByteArray, hevc: Boolean): ByteArray {
-        val units = (0..bytes.size - 5).filter { bytes[it] == 0.toByte() && bytes[it + 1] == 0.toByte() && bytes[it + 2] == 0.toByte() && bytes[it + 3] == 1.toByte() }
-        val first = units.first { val b = bytes[it + 4].toInt(); if (hevc) b shr 1 and 63 !in 32..34 else b and 31 !in 7..8 }
-        return bytes.copyOfRange(first, bytes.size)
+    /** The units of a packet or of what a file says about its picture, without the marks between them. */
+    fun units(bytes: ByteArray): List<ByteArray> {
+        val at = units(ByteBuffer.wrap(bytes)).toList()
+        return at.mapIndexed { i, from -> bytes.copyOfRange(from, if (i + 1 < at.size) at[i + 1] - 3 else bytes.size).dropLastWhile { it == 0.toByte() }.toByteArray() }
+    }
+
+    fun settings(bytes: ByteArray, hevc: Boolean) = units(bytes).filter { kind(it[0], hevc) in if (hevc) 32..34 else 7..8 }
+
+    /**
+     * What a packet holds besides what a decoder has to know about its recording. In HEVC every slice says by which number
+     * to find that, right at its beginning, and key pictures can be marked as the first after a cut. Neither counts here.
+     */
+    fun essence(bytes: ByteArray, hevc: Boolean): List<Any> = units(bytes).filter { kind(it[0], hevc) !in if (hevc) 32..34 else 7..8 }.map { unit ->
+        val kind = kind(unit[0], hevc)
+        if (!hevc || kind >= 32) return@map unit.asList()
+        // The first bytes without the threes that keep zeros apart, as many as the number takes and a few more.
+        val bits = StringBuilder()
+        var at = 2
+        var zeros = 0
+        fun next() {
+            var b = unit[at++].toInt() and 0xff
+            if (zeros == 2 && b == 3) { zeros = 0; b = unit[at++].toInt() and 0xff }
+            zeros = if (b == 0) zeros + 1 else 0
+            bits.append((b or 256).toString(2).substring(1))
+        }
+        repeat(3) { next() }
+        val flags = if (kind in 16..23) 2 else 1
+        val size = 2 * (bits.indexOf("1", flags) - flags) + 1
+        while (bits.length < 32 + size) next()
+        listOf(if (kind == 21) 18 else kind, bits.removeRange(flags, flags + size).toString(), unit.drop(at))
     }
 
     /** When each tone begins, in seconds on the same clock as the frames. */
@@ -291,6 +317,18 @@ object Look {
 
     /** Whether the file says that sound needs the packet before it, without which Apple's players begin it 44 ms early. */
     fun rolls(uri: Uri) = listOf("sgpd", "sbgp").all { box(uri, "soun", "mdia", "minf", "stbl", it) != null } && edits(uri, "soun").size == 1
+
+    /** Which pictures of an HEVC file its header calls key pictures, from 1, and of what kind. */
+    fun keys(uri: Uri): List<Pair<Int, Int>> {
+        fun table(name: String) = box(uri, "vide", "mdia", "minf", "stbl", name)!!
+        val about = table("sgpd")
+        val kinds = List(about.getInt(12)) { about.get(16 + it).toInt() }
+        val groups = table("sbgp")
+        val all = List(groups.getInt(8)) { groups.getInt(12 + 8 * it) to groups.getInt(16 + 8 * it) }.flatMap { (n, group) -> List(n) { group } }
+        val places = table("stss").let { b -> List(b.getInt(4)) { b.getInt(8 + 4 * it) } }
+        assertEquals(places, all.indices.filter { all[it] != 0 }.map { it + 1 })
+        return places.map { it to kinds[all[it - 1] - 1] }
+    }
 
     /** How many kinds of packets the file says a track has. Players only cope with one. */
     fun descriptions(uri: Uri, kind: String) = box(uri, kind, "mdia", "minf", "stbl", "stsd")!!.getInt(4)

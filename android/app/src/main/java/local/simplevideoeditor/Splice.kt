@@ -10,12 +10,10 @@ import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.container.Mp4OrientationData
-import androidx.media3.container.NalUnitUtil
 import androidx.media3.inspector.MediaExtractorCompat
 import androidx.media3.muxer.BufferInfo
 import androidx.media3.muxer.Mp4Muxer
 import androidx.media3.muxer.SeekableMuxerOutput
-import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
 import java.io.FileDescriptor
@@ -76,6 +74,8 @@ class Splice(private val context: Context, private val alive: () -> Unit = {}) :
             bytes += (Media.size(context, p.uri) ?: 0) * ((p.end.micros - key).seconds / max(0.1, s.duration))
             max(0.0, (p.start.micros - key).seconds)
         }
+        // There are only so many different recordings that HEVC can tell apart.
+        if (runCatching { needs(pieces.map { source(it.uri).picture }) }.isFailure) return Check(Problem.PICTURE, pieces.last().title)
         return Check(null, early = early, bytes = bytes.toLong())
     }
 
@@ -86,16 +86,15 @@ class Splice(private val context: Context, private val alive: () -> Unit = {}) :
         val sound = pieces.firstNotNullOfOrNull { source(it.uri).sound }
         val total = max(0.1, pieces.sumOf { it.end - it.start })
         val starts = ArrayList<Double>()
-        val length = Writer(pictures, sound, FileOutputStream(file)).use { w ->
+        Writer(pictures, sound, FileOutputStream(file)).use { w ->
             for (p in pieces) {
                 starts += w.at.seconds
                 w.add(source(p.uri), p) { progress(min(1.0, it / total)) }
             }
             w.finish()
-            w.at.seconds
+            Header.complete(file, w.keys)
+            return w.at.seconds to starts
         }
-        Header.complete(file)
-        return length to starts
     }
 
     /** Copies one stretch into its own file, from the key frame before it. */
@@ -137,9 +136,7 @@ class Splice(private val context: Context, private val alive: () -> Unit = {}) :
     private class Packet(val data: ByteBuffer, val time: Long, val flags: Int)
 
     private inner class Writer(pictures: List<Format>, private val sound: Format?, out: FileOutputStream) : Closeable {
-        /** Whether key pictures have to bring their recording's settings along, because the header can't hold them all. */
-        private val bring = pictures.mapNotNull(::settings).let { all -> all.any { !it.fits || !it.lead.contentEquals(all[0].lead) } }
-        private val needs = if (bring) Needs(pictures) else null
+        private val needs = needs(pictures)
         private val picture = needs?.header ?: pictures[0]
         private val muxer = Mp4Muxer.Builder(SeekableMuxerOutput.of(out)).build()
         private val video = muxer.addTrack(picture)
@@ -148,6 +145,8 @@ class Splice(private val context: Context, private val alive: () -> Unit = {}) :
         private val hevc = picture.sampleMimeType == MimeTypes.VIDEO_H265 || picture.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION
         private val pool = ArrayDeque<ByteBuffer>()
         private var closed = false
+        /** For HEVC, the kind of every key picture written. */
+        val keys = ArrayList<Int>()
         /** Where the next piece begins in the finished picture. */
         var at = 0L
             private set
@@ -162,6 +161,7 @@ class Splice(private val context: Context, private val alive: () -> Unit = {}) :
             val x = s.extractor
             x.seekTo(p.start.micros + SLACK, MediaExtractorCompat.SEEK_TO_PREVIOUS_SYNC)
             val lead = needs?.lead(s.picture)
+            val change = needs?.change(s.picture)
 
             var limit = p.end.micros - SLACK
             var top = Long.MIN_VALUE            // the latest frame written
@@ -175,6 +175,7 @@ class Splice(private val context: Context, private val alive: () -> Unit = {}) :
             var last = at.seconds
 
             fun put(packet: Packet) {
+                if (hevc && packet.flags != 0) keys += units(packet.data).map { kind(packet.data.get(it), hevc = true) }.first { it < 32 }
                 write(video, packet.data, at + packet.time - origin, packet.flags)
                 if (packet.time > top) { second = top; top = packet.time } else if (packet.time > second) second = packet.time
                 recycle(packet)
@@ -187,7 +188,7 @@ class Splice(private val context: Context, private val alive: () -> Unit = {}) :
                 if (index == s.video && !pictureDone) {
                     if (!opened && x.sampleFlags and C.BUFFER_FLAG_KEY_FRAME == 0) { if (!x.advance()) break; continue }
                     if (time >= origin) {       // earlier ones lean on footage that isn't here
-                        val packet = read(x, time, lead)
+                        val packet = read(x, time, lead, change)
                         if (!opened) {
                             opened = true
                             if (hevc && at > 0) freshStart(packet.data)
@@ -309,25 +310,30 @@ class Splice(private val context: Context, private val alive: () -> Unit = {}) :
             muxer.writeSampleData(track, data, BufferInfo(time, data.remaining(), flags))
 
         /** The next packet. A key picture gets [lead] in front, so that it can be drawn whatever was played before. */
-        private fun read(x: MediaExtractorCompat, time: Long, lead: ByteArray? = null): Packet {
+        private fun read(x: MediaExtractorCompat, time: Long, lead: ByteArray? = null, change: ((ByteBuffer, ByteBuffer) -> Unit)? = null): Packet {
             alive()
             val flags = x.sampleFlags and C.BUFFER_FLAG_KEY_FRAME
-            val room = if (flags != 0 && lead != null) lead.size else 0
-            val size = x.sampleSize.toInt() + room
-            val i = pool.indexOfFirst { it.capacity() >= size }
-            val buffer = if (i >= 0) pool.removeAt(i) else ByteBuffer.allocateDirect(max(size * 5 / 4, 4096))
-            buffer.clear()
-            x.readSampleData(buffer, room)
-            if (room > 0) {
+            val first = if (flags != 0) lead else null
+            if (first == null && change == null) return Packet(buffer(x.sampleSize.toInt()).also { x.readSampleData(it, 0) }, time, flags)
+            val from = buffer(x.sampleSize.toInt())
+            x.readSampleData(from, 0)
+            // Every slice can get a few bytes longer, and there are never many of them.
+            val to = buffer(from.remaining() + (first?.size ?: 0) + 4096)
+            if (first != null) {
                 // Some recordings mark where a picture begins. That has to stay in front, and always has the same length.
-                val first = units(buffer).firstOrNull()
-                val marked = first != null && kind(buffer.get(first), hevc) == if (hevc) 35 else 9
-                val mark = if (marked) first!! + (if (hevc) 3 else 2) - room else 0
-                for (n in 0 until mark) buffer.put(n, buffer.get(room + n))
-                buffer.position(mark)
-                buffer.put(lead!!).position(0)
+                val unit = units(from).firstOrNull()
+                if (unit != null && kind(from.get(unit), hevc) == if (hevc) 35 else 9) repeat(unit + if (hevc) 3 else 2) { to.put(from.get()) }
+                to.put(first)
             }
-            return Packet(buffer, time, flags)
+            if (change != null) change(from, to) else to.put(from)
+            to.flip()
+            if (pool.size < 48) pool.addLast(from)
+            return Packet(to, time, flags)
+        }
+
+        private fun buffer(size: Int): ByteBuffer {
+            val i = pool.indexOfFirst { it.capacity() >= size }
+            return (if (i >= 0) pool.removeAt(i) else ByteBuffer.allocateDirect(max(size * 5 / 4, 4096))).also { it.clear() }
         }
 
         private fun recycle(packet: Packet) { if (pool.size < 48) pool.addLast(packet.data) }
@@ -338,12 +344,18 @@ class Splice(private val context: Context, private val alive: () -> Unit = {}) :
         private const val REORDER = 17
         private const val LATE = 500_000L
 
+        /** What to do when a header can't simply be that of the first recording. Null when it can. */
+        private fun needs(pictures: List<Format>): Needs? {
+            val all = pictures.mapNotNull(Settings::of)
+            return if (all.any { !it.fits || !it.lead.contentEquals(all[0].lead) }) Needs(pictures) else null
+        }
+
         /** Whether one decoder can draw both, given that key pictures can bring their settings along. */
         private fun alike(a: Format, b: Format): Boolean {
             if (a.sampleMimeType != MimeTypes.VIDEO_H264 && a.sampleMimeType != MimeTypes.VIDEO_H265) return a.initializationDataEquals(b)
-            val x = settings(a) ?: return false
-            val y = settings(b) ?: return false
-            return x.lead.contentEquals(y.lead) || x.same == y.same && colours(a) == colours(b)
+            val x = Settings.of(a) ?: return false
+            val y = Settings.of(b) ?: return false
+            return x.lead.contentEquals(y.lead) || x.same == y.same && x.plain && y.plain && colours(a) == colours(b)
         }
 
         /** How a recording's colours are meant. What it doesn't say is as usual for its size. */
@@ -385,168 +397,3 @@ class Splice(private val context: Context, private val alive: () -> Unit = {}) :
         }
     }
 }
-
-/**
- * What a decoder must know before it can draw a recording's pictures. A file keeps this in its header, which has room
- * for one recording only. So in a reel from several, every key picture brings its own along, and a decoder that comes
- * from another recording, or jumps back into one, always finds the right ones.
- */
-@OptIn(UnstableApi::class)
-private class Settings(f: Format) {
-    private val hevc = f.sampleMimeType == MimeTypes.VIDEO_H265
-    private val all = f.initializationData.flatMap { csd ->
-        val at = units(ByteBuffer.wrap(csd)).toList()
-        at.mapIndexed { i, from ->
-            var to = if (i + 1 < at.size) at[i + 1] - 3 else csd.size
-            while (csd[to - 1] == 0.toByte()) to--
-            csd.copyOfRange(from, to)
-        }
-    }
-    private fun of(kind: Int) = all.filter { kind(it[0], hevc) == kind }
-    private val sets = (if (hevc) listOf(of(32), of(33), of(34)) else listOf(of(7), of(8))).onEach { require(it.isNotEmpty()) }
-
-    /** All of them, ready to go in front of a picture. */
-    val lead = marked(sets.flatten())
-    /** Whether the library can write them all into a header. It takes one of each for H.264, and HEVC's in this order only. */
-    val fits = if (hevc) all.take(2).map { kind(it[0], hevc) } == listOf(32, 33) else sets.all { it.size == 1 }
-    /** What has to be the same for one decoder to draw two recordings: how finely colours are stored, and in what size. */
-    val same: List<Any>
-    /** How much the pictures ask of a decoder: the profile first for H.264, whose [level] can be raised in the header. */
-    val demand: Int
-    val level: Int
-    /** How many pictures an HEVC decoder has to keep, and how many can come out of turn. */
-    val room: Pair<Int, Int>
-
-    init {
-        if (hevc) {
-            val sps = of(33)[0].let { NalUnitUtil.parseH265SpsNalUnit(it, 0, it.size, null) }
-            val p = sps.profileTierLevel!!
-            same = listOf(sps.bitDepthLumaMinus8, sps.bitDepthChromaMinus8, sps.chromaFormatIdc, sps.decodedWidth, sps.decodedHeight)
-            level = p.generalLevelIdc
-            demand = level * 512 + (if (p.generalTierFlag) 256 else 0) + p.generalProfileIdc
-            room = Bits(of(33)[0]).run { find(vps = false); number() to number() }
-        } else {
-            val sps = of(7)[0].let { NalUnitUtil.parseSpsNalUnit(it, 0, it.size) }
-            // Baseline, Main, Extended and High store colours the same way. The others are each a case of their own.
-            same = listOf(sps.bitDepthLumaMinus8, sps.bitDepthChromaMinus8, sps.frameMbsOnlyFlag, if (sps.profileIdc in listOf(66, 77, 88, 100)) 0 else sps.profileIdc)
-            level = sps.levelIdc
-            demand = sps.profileIdc * 256 + level
-            room = 0 to 0
-        }
-    }
-
-    /** All of them, asking for as much as the most demanding recording does. */
-    fun lead(level: Int, room: Pair<Int, Int>) = marked(raised(sets.flatten(), level, room))
-
-    /** The same as a file's header. */
-    fun header(level: Int, room: Pair<Int, Int>): List<ByteArray> {
-        if (hevc) return listOf(marked(raised(sets[0].take(1) + sets[1] + sets[2], level, room) + all.filter { kind(it[0], hevc) !in 32..34 }))
-        return listOf(marked(listOf(sets[0][0].copyOf().also { it[3] = level.toByte() })), marked(sets[1].take(1)))
-    }
-
-    /**
-     * Android's own HEVC decoder can only change how many pictures it keeps once it has drawn one. If a recording asked
-     * for another number than the header, everything up to its second key picture would be lost after a jump. So they
-     * all ask for the same, which does no harm: these numbers only say how many could be needed at most.
-     */
-    private fun raised(units: List<ByteArray>, level: Int, room: Pair<Int, Int>) = if (!hevc) units else units.map { unit ->
-        val vps = kind(unit[0], hevc) == 32
-        val second = unit[0].toInt() and 1 != 0 || unit[1].toInt() and 0xf8 != 0        // for another eye, and laid out differently
-        if (second || !vps && kind(unit[0], hevc) != 33) unit
-        else Bits(unit).run { find(vps, level); raise(room.first); raise(room.second); unit() }
-    }
-
-    private fun marked(units: List<ByteArray>) = units.fold(ByteArray(0)) { sum, u -> sum + byteArrayOf(0, 0, 0, 1) + u }
-}
-
-/** The bits of a unit in a file's header, to read and change what it says. */
-private class Bits(unit: ByteArray) {
-    private val bits = StringBuilder()
-    private var at = 0
-
-    init {
-        var zeros = 0
-        for (b in unit) {
-            // A 3 after two zeros is only there so that nothing looks like the start of a unit.
-            if (zeros >= 2 && b == 3.toByte()) { zeros = 0; continue }
-            zeros = if (b == 0.toByte()) zeros + 1 else 0
-            bits.append((b.toInt() and 0xff or 0x100).toString(2), 1, 9)
-        }
-    }
-
-    private fun take(n: Int) = bits.substring(at, at + n).toInt(2).also { at += n }
-
-    /** A number as these units write it: as many zeros as it has bits after the first. */
-    fun number(): Int { val zeros = bits.indexOf("1", at) - at; at += zeros; return take(zeros + 1) - 1 }
-
-    fun raise(least: Int) {
-        val from = at
-        if (number() >= least) return
-        val new = (least + 1).toString(2).let { "0".repeat(it.length - 1) + it }
-        bits.replace(from, at, new)
-        at = from + new.length
-    }
-
-    /** Goes to where an HEVC unit says how many pictures to keep, and raises its level on the way. */
-    fun find(vps: Boolean, level: Int = 0) {
-        at = if (vps) 28 else 20
-        val layers = take(3)
-        at += (if (vps) 17 else 1) + 88
-        if (take(8) < level) bits.replace(at - 8, at, (level or 0x100).toString(2).substring(1))
-        if (layers > 0) {
-            val more = List(layers) { take(1) * 88 + take(1) * 8 }
-            at += 2 * (8 - layers) + more.sum()
-        }
-        if (!vps) {
-            number()
-            if (number() == 3) at++         // how colours are stored
-            repeat(2) { number() }          // width and height
-            if (take(1) == 1) repeat(4) { number() }
-            repeat(3) { number() }
-        }
-        if (take(1) == 1) repeat(layers * 3) { number() }       // the lower layers, which need no more than the last
-    }
-
-    fun unit(): ByteArray {
-        bits.setLength(bits.lastIndexOf("1") + 1)               // the end is marked by a 1, and filled up with zeros
-        while (bits.length % 8 != 0) bits.append('0')
-        val out = ByteArrayOutputStream()
-        var zeros = 0
-        for (i in bits.indices step 8) {
-            val b = bits.substring(i, i + 8).toInt(2)
-            if (zeros >= 2 && b <= 3) { out.write(3); zeros = 0 }
-            zeros = if (b == 0) zeros + 1 else 0
-            out.write(b)
-        }
-        return out.toByteArray()
-    }
-}
-
-/** Null when a file doesn't say, and for kinds of video that don't have them. */
-@OptIn(UnstableApi::class)
-private fun settings(f: Format): Settings? =
-    if (f.sampleMimeType == MimeTypes.VIDEO_H264 || f.sampleMimeType == MimeTypes.VIDEO_H265) runCatching { Settings(f) }.getOrNull() else null
-
-/** What a reel from several recordings tells players: they prepare for the most demanding one, and so for all of them. */
-@OptIn(UnstableApi::class)
-private class Needs(pictures: List<Format>) {
-    private val all = pictures.map(::Settings)
-    private val level = all.maxOf { it.level }
-    private val room = all.maxOf { it.room.first } to all.maxOf { it.room.second }
-    val header: Format = all.indices.maxBy { all[it].demand }.let { pictures[it].buildUpon().setInitializationData(all[it].header(level, room)).build() }
-    fun lead(picture: Format) = Settings(picture).lead(level, room)
-}
-
-/** Where each unit of an H.264 or HEVC packet begins, just after its 00 00 01 mark. */
-private fun units(data: ByteBuffer) = sequence {
-    var i = data.position()
-    val end = data.limit() - 3
-    while (i < end) {
-        if (data.get(i + 2).toInt() and 0xff > 1) i += 3
-        else if (data.get(i).toInt() == 0 && data.get(i + 1).toInt() == 0 && data.get(i + 2).toInt() == 1) { yield(i + 3); i += 3 }
-        else i++
-    }
-}
-
-/** What a unit is for, from its first byte. */
-private fun kind(first: Byte, hevc: Boolean) = if (hevc) first.toInt() shr 1 and 0x3f else first.toInt() and 0x1f

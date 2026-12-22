@@ -28,12 +28,12 @@ class HeaderTest {
         byteArrayOf(0, 0, 0, 28) + "sbgp".toByteArray() + n(0, 0x726f6c6c, 1, 5, 1)
 
     /** Completes a file of these parts, and gives back its own parts. */
-    private fun complete(vararg parts: ByteArray): List<Pair<String, ByteArray>> {
+    private fun complete(vararg parts: ByteArray, keys: List<Int> = emptyList()): List<Pair<String, ByteArray>> {
         val file = File.createTempFile("header", ".mp4")
         try {
             file.writeBytes(parts.fold(ByteArray(0), ByteArray::plus))
             // Once more must change nothing.
-            repeat(2) { RandomAccessFile(file, "rw").use { Header.complete(it.channel, it.channel) } }
+            repeat(2) { RandomAccessFile(file, "rw").use { Header.complete(it.channel, it.channel, keys) } }
             return split(file.readBytes())
         } finally { file.delete() }
     }
@@ -91,6 +91,22 @@ class HeaderTest {
             check(done.last().second, listOf(0, 1, 53_000, 1152, 1 shl 16))
             assertArrayEquals(data, box("mdat", done[done.size - 2].second))
         }
+    }
+
+    /** Of twelve pictures the first, the fifth, the sixth and the last are key pictures. */
+    @Test fun saysWhichKindEachKeyPictureIs() {
+        fun picture(vararg more: ByteArray) = box("trak", box("tkhd", n(0, 0)), box("mdia", box("hdlr", n(0, 0), "vide".toByteArray()), box("minf", box("stbl",
+            box("stsd", n(0, 1), box("hvc1", n(0, 1))), box("stss", n(0, 4, 1, 5, 6, 12)), box("stsz", n(0, 0, 12), n(*IntArray(12) { 7 })), *more))))
+        val sync = 0x73796e63
+        val groups = box("sgpd", n(1 shl 24, sync, 1, 3), byteArrayOf(20, 21, 18)) + box("sbgp", n(0, sync, 6, 1, 1, 3, 0, 1, 2, 1, 3, 5, 0, 1, 2))
+        fun header(track: ByteArray) = box("moov", box("mvhd", movie), track, track("soun", "mp4a", 5, true))
+        val done = complete(name, header(picture()), box("free", ByteArray(500)), data, keys = listOf(20, 21, 18, 21))
+        assertEquals(listOf("ftyp", "moov", "free", "mdat"), done.map { it.first })
+        assertArrayEquals(split(picture(groups)).single().second, split(done[1].second).first { it.first == "trak" }.second)
+        assertArrayEquals(roll, inside(done[1].second, "trak", "mdia", "minf", "stbl").takeLast(roll.size).toByteArray())
+        // If they don't fit together, it's better to say nothing.
+        val other = complete(name, header(picture()), box("free", ByteArray(500)), data, keys = listOf(20, 21))
+        assertArrayEquals(split(picture()).single().second, split(other[1].second).first { it.first == "trak" }.second)
     }
 
     @Test fun leavesOtherSoundAlone() {

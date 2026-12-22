@@ -241,6 +241,9 @@ var recipes = [
     Recipe(name: "simple.mp4", fps: 25, seconds: 8, simple: true, keyEvery: 40, bitrate: 120_000),
     Recipe(name: "simple-hevc.mp4", fps: 30, seconds: 8, hevc: true, simple: true, keyEvery: 45, bitrate: 90_000),
     Recipe(name: "deep.mp4", fps: 25, seconds: 2, hevc: true, deep: true, bitrate: 60_000),
+    // Two recordings from one maker's encoder are too much alike for some mistakes to show. The twin of this one, android-encoder.mp4,
+    // has 25 frames a second and was made from such a video in H.264 by the Android 17 emulator's own HEVC encoder.
+    Recipe(name: "apple-encoder.mp4", width: 160, height: 96, seconds: 4, hevc: true, openGOP: true, keyEvery: 40, bitrate: 60_000),
     Recipe(name: "cheers.mp4", width: 160, height: 90, fps: 10, seconds: 90, keyEvery: 50, bitrate: 20_000, channels: 1, sampleRate: 16_000, audioBitrate: 24_000, cheers: [20, 45, 70]),
 ]
 if CommandLine.arguments.contains("scenes") {   // bigger ones, for looking at the app

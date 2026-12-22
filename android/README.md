@@ -56,7 +56,7 @@ The app is written to `app/build/outputs/apk/release`. Without the variables it 
 
 ## Tests
 
-The fast tests need no phone. They cover choosing clips, the saved list and its backup, undo, loud moments, which sizes an export offers, and the header of finished files.
+The fast tests need no phone. They cover choosing clips, the saved list and its backup, undo, loud moments, which sizes an export offers, how HEVC recordings are told apart in one file, and the header of finished files.
 
 ```bash
 ./gradlew testDebugUnitTest
@@ -74,7 +74,7 @@ To run only one of them, for example the player's:
 ./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=local.simplevideoeditor.DeckTest
 ```
 
-Their videos, in `app/src/androidTest/assets`, are drawn by `tests/make-videos.swift` on a Mac. Every frame carries its own number and every second begins with a short tone, so a test can tell exactly what it sees and hears. The first lines of that file say how to run it.
+Their videos, in `app/src/androidTest/assets`, are drawn by `tests/make-videos.swift` on a Mac, except for one that Android's own encoder made from such a drawing. Every frame carries its own number and every second begins with a short tone, so a test can tell exactly what it sees and hears. The first lines of that file say how to run it.
 
 ## Code
 
@@ -87,7 +87,8 @@ Their videos, in `app/src/androidTest/assets`, are drawn by `tests/make-videos.s
 | `Deck.kt`, `Clipped.kt`, `Voice.kt` | Playing a video or the whole reel, exact to the frame and without gaps |
 | `Splice.kt` | Joining clips without re-encoding, and copying the footage they use |
 | `Render.kt` | Exporting at a chosen size, shape, speed and volume |
-| `Header.kt` | The last touch to a finished file, so that iPhones and Macs keep its sound in step |
+| `Settings.kt` | What a decoder has to know about each recording, so that clips from different cameras can be joined |
+| `Header.kt` | The last touch to a finished file, so that iPhones and Macs keep its sound in step and can jump to every picture |
 | `Export.kt`, `Exports.kt` | Choosing between the two, checking and saving the result, carrying on in the background |
 | `MainActivity.kt`, `App.kt`, `Keys.kt` | Startup, moving between the screens, keyboard |
 | `Library.kt` | Your videos, adding more, and the first launch |

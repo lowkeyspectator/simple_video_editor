@@ -27,28 +27,44 @@ class SpliceTest {
 
     /**
      * The result's packets all come from the sources, ignoring the one byte that marks a cut in HEVC. When the sources
-     * have different picture settings, every key picture has some in front, and otherwise none has.
+     * have different picture settings, every key picture has its own in front, and otherwise none has.
      */
     private fun assertCopied(result: Uri, vararg sources: String) {
         for (kind in listOf("video/", "audio/")) {
             val tracks = sources.mapNotNull { Look.track(Look.uri(it), kind) }
-            val mixed = kind == "video/" && tracks.any { t -> t.format.getByteBuffer("csd-0") != tracks[0].format.getByteBuffer("csd-0") }
+            val track = Look.track(result, kind) ?: continue
+            if (kind == "video/" && tracks.any { t -> t.format.getByteBuffer("csd-0") != tracks[0].format.getByteBuffer("csd-0") }) {
+                val hevc = track.format.getString(MediaFormat.KEY_MIME) == "video/hevc"
+                val known = tracks.flatMap { t -> t.packets.map { Look.essence(it.bytes, hevc) } }.toSet()
+                val header = Look.settings(track.format.getByteBuffer("csd-0")!!.let { b -> ByteArray(b.remaining()).also(b.duplicate()::get) }, hevc).map { it.asList() }
+                for (p in track.packets) {
+                    val settings = Look.settings(p.bytes, hevc)
+                    assertEquals("only key pictures bring their settings, at ${p.time}", p.key, settings.isNotEmpty())
+                    // Apple's HEVC decoder only knows those in the header.
+                    if (hevc) assertTrue("the settings at ${p.time} are in the header too", header.containsAll(settings.map { it.asList() }))
+                    assertTrue("a picture at ${p.time} was changed", Look.essence(p.bytes, hevc) in known)
+                }
+                if (hevc) {
+                    val numbers = header.map { val b = it.toByteArray(); val k = kind(b[0], true); k to Bits(b).number(k) }
+                    assertEquals("every recording has its own numbers", numbers.distinct(), numbers)
+                    assertEquals(3 * tracks.size, numbers.size)
+                }
+                continue
+            }
             val known = tracks.flatMap { it.packets }.groupBy { it.bytes.size }
-            for (p in Look.track(result, kind)?.packets ?: continue) {
-                val bytes = if (mixed && p.key) Look.withoutSettings(p.bytes, tracks[0].format.getString(MediaFormat.KEY_MIME) == "video/hevc") else p.bytes
-                if (mixed && p.key) assertTrue("the picture at ${p.time} brings its settings", bytes.size < p.bytes.size)
-                val same = known[bytes.size]?.any { k -> k.bytes.indices.count { k.bytes[it] != bytes[it] } <= if (p.key && kind == "video/") 1 else 0 }
+            for (p in track.packets) {
+                val same = known[p.bytes.size]?.any { k -> k.bytes.indices.count { k.bytes[it] != p.bytes[it] } <= if (p.key && kind == "video/") 1 else 0 }
                 assertTrue("a $kind packet at ${p.time} was changed", same == true)
             }
         }
     }
 
-    private val rates = mapOf("camera.mp4" to 30, "simple.mp4" to 25, "open.mp4" to 25, "simple-hevc.mp4" to 30)
+    private val rates = mapOf("camera.mp4" to 30, "simple.mp4" to 25, "open.mp4" to 25, "simple-hevc.mp4" to 30, "apple-encoder.mp4" to 30, "android-encoder.mp4" to 25)
 
     private fun checkJoin(name: String, vararg cuts: Pair<Double, Double>) { checkJoin(cuts.map { piece(name, it.first, it.second) }) }
 
-    /** Returns the file, and which source frame should be there at a clip's nth frame, with its time. */
-    private fun checkJoin(pieces: List<Piece>): Pair<Uri, (Int, Int) -> Pair<Double, Int>> {
+    /** Returns the file, and the frames of each clip in it. */
+    private fun checkJoin(pieces: List<Piece>): Pair<Uri, List<List<Look.Frame>>> {
         val check = Splice(Look.app).use { it.check(pieces) }
         assertNull(check.problem)
         val (file, starts) = join(pieces)
@@ -56,12 +72,20 @@ class SpliceTest {
         assertEquals(1, Look.descriptions(file, "vide"))
         assertTrue("nothing to hide in the picture", Look.edits(file, "vide").all { it == 0L })
         assertTrue("sound for Apple's players", Look.rolls(file))
+        Look.track(file, "video/")!!.let { t ->
+            // Without this Apple's players can't jump to the pictures just before some key pictures.
+            if (t.format.getString(MediaFormat.KEY_MIME) == "video/hevc") assertEquals("the kinds of key pictures", t.packets.withIndex().filter { it.value.key }.map { (i, p) ->
+                i + 1 to Look.units(p.bytes).map { kind(it[0], hevc = true) }.first { it < 32 }
+            }, Look.keys(file))
+        }
         val first = pieces.mapIndexed { n, p -> ((p.start - check.early[n]) * rates[p.title]!!).roundToInt() }
+        val clips = ArrayList<List<Look.Frame>>()
         for (system in listOf(false, true)) {
             val frames = Look.frames(file, system).filter { it.time >= -SLACK }
             assertTrue("frames come out in order", frames.zipWithNext().all { (a, b) -> b.time > a.time })
             // Which source frame should be on screen at each moment?
             var i = 0
+            clips.clear()
             pieces.forEachIndexed { n, p ->
                 val fps = rates[p.title]!!
                 val end = if (n + 1 < starts.size) starts[n + 1] else Double.MAX_VALUE
@@ -72,6 +96,7 @@ class SpliceTest {
                 assertTrue("clip $n reaches its end", shown.last().number >= (p.end * fps).roundToInt() - 1)
                 assertTrue("clip $n doesn't run on", shown.last().number <= (p.end * fps).roundToInt() + 4)
                 shown.forEachIndexed { k, f -> assertEquals(starts[n] + k.toDouble() / fps, f.time.seconds, 0.002) }
+                clips += shown
             }
             assertEquals(frames.size, i)
         }
@@ -83,7 +108,7 @@ class SpliceTest {
             (0..60).map { it.toDouble() }.filter { it >= from + 0.05 && it <= p.end - 0.08 }.map { starts[n] + it - from }.filter { it < end }
         }
         for (e in expected) assertTrue("sound at $e, heard ${tones.minByOrNull { abs(it - e) }}", tones.any { abs(it - e) < 0.016 })
-        return file to { n, k -> starts[n] + k.toDouble() / rates[pieces[n].title]!! to first[n] + k }
+        return file to clips
     }
 
     @Test fun cameraClips() = checkJoin("camera.mp4", 2.3 to 5.1, 10.0 to 12.5, 7.5 to 8.2, 15.9 to 20.0)
@@ -92,12 +117,14 @@ class SpliceTest {
     @Test fun wholeVideo() = checkJoin("open.mp4", 0.0 to 16.0)
 
     /** Two recordings with different picture settings take turns, and one decoder then jumps between them, as players do. */
-    private fun checkMix(a: String, b: String): Uri {
-        val (file, spot) = checkJoin(listOf(piece(a, 2.0, 4.4), piece(b, 1.7, 4.6), piece(a, 5.0, 7.5), piece(b, 0.0, 2.0)))
-        val spots = listOf(1 to 40, 0 to 30, 3 to 44, 2 to 5, 1 to 0, 1 to 17, 0 to 0, 2 to 47, 3 to 0, 3 to 20, 0 to 41).map { (n, k) -> spot(n, k) }
-        assertEquals(spots.map { it.second }, Look.jumps(file, spots.map { it.first }))
+    private fun checkMix(a: String, b: String, vararg cuts: Pair<Double, Double> = arrayOf(2.0 to 4.4, 1.7 to 4.6, 5.0 to 7.5, 0.0 to 2.0)): Uri {
+        val (file, clips) = checkJoin(cuts.mapIndexed { i, (start, end) -> piece(if (i % 2 == 0) a else b, start, end) })
+        // Where to go in which clip.
+        val spots = listOf(1 to 0.5, 0 to 0.6, 3 to 0.95, 2 to 0.1, 1 to 0.0, 1 to 0.2, 0 to 0.0, 2 to 0.9, 3 to 0.0, 3 to 0.4, 0 to 0.8)
+            .map { (n, part) -> clips[n].let { it[(it.size * part).toInt()] } }
+        assertEquals(spots.map { it.number }, Look.jumps(file, spots.map { it.time.seconds }))
         // Whichever recording a decoder begins with, its settings have to count at once.
-        for ((time, number) in spots) assertEquals("the first jump, to $time", listOf(number), Look.jumps(file, listOf(time)))
+        for (s in spots) assertEquals("the first jump, to ${s.time}", listOf(s.number), Look.jumps(file, listOf(s.time.seconds)))
         return file
     }
 
@@ -111,6 +138,12 @@ class SpliceTest {
     @Test fun clipsFromTwoHevcCameras() {
         checkMix("open.mp4", "simple-hevc.mp4")
         checkMix("simple-hevc.mp4", "open.mp4")
+    }
+
+    @Test fun clipsFromTwoMakersHevcCameras() {
+        val cuts = arrayOf(1.0 to 2.6, 0.5 to 2.5, 2.9 to 3.8, 3.3 to 4.0)
+        checkMix("apple-encoder.mp4", "android-encoder.mp4", *cuts)
+        checkMix("android-encoder.mp4", "apple-encoder.mp4", *cuts)
     }
 
     @Test fun splitClipsJoinWithoutRepeating() {
