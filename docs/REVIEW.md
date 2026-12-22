@@ -28,12 +28,15 @@ It picks the best moments out of long videos and joins them into one highlights 
 
 ## Known issue: "Original" exports on Windows
 
-An "Original" export can show the wrong picture on Windows when a clip starts between two keyframes.
+An "Original" export shows the wrong picture on Windows when a clip starts between two keyframes.
 
-- **Cause:** nothing is re-encoded, so the file also holds the frames from the last keyframe up to the cut, and an edit list tells the player to skip them. A three-clip test export had three such edits and 43 packets marked as not shown.
-- **Seen:** a similar file, made the same way with AVFoundation, was read by Windows' media framework on two machines. Length and sound were right, but the picture started 9 frames late and was wrong after the first cut. The export from this app and the Windows Media Player app have not been tried there.
-- **Until it is fixed:** choose 1080p, 720p or another re-encoded quality for videos that will be watched on Windows. A 1080p test export had no hidden frames, though its sound still has short skips of under 0.1 s at the cuts. These have not been tried on Windows.
-- **Next:** the Windows version is getting a joiner that works without edit lists. If its files also play correctly on Apple devices, the same method can be used here.
+- **Cause:** nothing is re-encoded, so the file also holds the frames from the last keyframe up to the cut, and an edit list tells the player to skip them. Windows doesn't follow such lists correctly.
+- **Seen:** a three-clip export from this app was read by Windows' own media framework on Windows 11 (Arm) and Windows Server 2025 (x64). On both, 271 of 285 frames came out, starting 0.4 s late, with wrong frames around the first cut and about 1.2 s of jumping back and forth around the second.
+- **Until it is fixed:** choose 1080p, 720p or another re-encoded quality for videos that will be watched on Windows. The same three clips at 1080p were tested on the same machines:
+  - H.264: every frame was right and in order on both. On Windows 11 the picture is 2 frames (0.07 s) late, because it ignores the edit list that marks where the picture starts.
+  - HEVC: exact on Windows 11. Windows Server can't play HEVC.
+- **Next:** a new joiner that re-encodes only the frames from each cut to the next keyframe and copies the rest. The Windows version's joiner works this way and plays correctly there.
+- These were virtual machines, not real PCs, and the Windows Media Player app itself was not tried.
 
 ## Known issue: "Original" exports of mixed footage on Android
 
