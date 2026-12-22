@@ -226,6 +226,51 @@ internal static unsafe partial class Desktop
         try { what(); } finally { cover.Invoke(cover.Close); thread.Join(); }
     }
 
+    // MARK: Reading the screen dot by dot
+
+    /// <summary>A line of dots on the screen, from left to right.</summary>
+    public static Color[] Row(double x, double y, double width)
+    {
+        using var row = Capture(new((int)Math.Round(x), (int)y, (int)Math.Round(width), 1));
+        return [.. Enumerable.Range(0, row.Width).Select(i => row.GetPixel(i, 0))];
+    }
+
+    /// <summary>How bright a dot is, up to 765.</summary>
+    public static int Light(Color c) => c.R + c.G + c.B;
+    private static int Apart(Color a, Color b) => Math.Abs(a.R - b.R) + Math.Abs(a.G - b.G) + Math.Abs(a.B - b.B);
+
+    /// <summary>The sides of a place on the screen where the outermost dots don't go with the ones next to them, as if there was a thin line.</summary>
+    public static string Seams(Rectangle area)
+    {
+        using var all = Capture(area);
+        int right = all.Width - 1, low = all.Height - 1;
+        return Side("left", all.Height, i => all.GetPixel(0, i), i => all.GetPixel(1, i)) + Side("right", all.Height, i => all.GetPixel(right, i), i => all.GetPixel(right - 1, i))
+            + Side("top", all.Width, i => all.GetPixel(i, 0), i => all.GetPixel(i, 1)) + Side("bottom", all.Width, i => all.GetPixel(i, low), i => all.GetPixel(i, low - 1));
+
+        static string Side(string name, int length, Func<int, Color> outer, Func<int, Color> inner)
+        {
+            var odd = Enumerable.Range(0, length).Where(i => Apart(outer(i), inner(i)) > 24).ToList();
+            return odd.Count <= length / 40 ? "" : $" {name}: {odd.Count} of {length} dots, such as {outer(odd[odd.Count / 2])} next to {inner(odd[odd.Count / 2])};";
+        }
+    }
+
+    /// <summary>How many dots differ clearly between two pictures of the same place.</summary>
+    public static int Changed(Bitmap a, Bitmap b)
+    {
+        var all = new Rectangle(default, a.Size);
+        BitmapData x = a.LockBits(all, ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb), y = b.LockBits(all, ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+        var changed = 0;
+        for (var row = 0; row < all.Height; row++)
+        {
+            byte* p = (byte*)x.Scan0 + (long)row * x.Stride, q = (byte*)y.Scan0 + (long)row * y.Stride;
+            for (var i = 0; i < all.Width * 3; i += 3)
+                if (Math.Abs(p[i] - q[i]) > 12 || Math.Abs(p[i + 1] - q[i + 1]) > 12 || Math.Abs(p[i + 2] - q[i + 2]) > 12) changed++;
+        }
+        a.UnlockBits(x);
+        b.UnlockBits(y);
+        return changed;
+    }
+
     // MARK: Windows bigger than the screen
 
     [DllImport("user32")] private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint how);

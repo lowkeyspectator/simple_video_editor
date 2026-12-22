@@ -31,7 +31,7 @@ foreach (var file in Directory.GetFiles(samples, "*.mp4"))
     File.SetLastWriteTime(copy, new DateTime(2026, 7, 26, 15, 30, 0).AddDays(-6 * Array.FindIndex(order, Path.GetFileName(file).StartsWith)));
 }
 
-const ushort Ctrl = 0x11, Shift = 0x10, Alt = 0x12, Tab = 0x09, Enter = 0x0D, Esc = 0x1B, Space = 0x20, Left = 0x25, Up = 0x26, Right = 0x27, F1 = 0x70, F11 = 0x7A;
+const ushort Ctrl = 0x11, Shift = 0x10, Alt = 0x12, Tab = 0x09, Enter = 0x0D, Esc = 0x1B, Space = 0x20, Start = 0x24, Left = 0x25, Up = 0x26, Right = 0x27, F1 = 0x70, F11 = 0x7A;
 
 string Home(string name, string folder)
 {
@@ -86,6 +86,48 @@ void Round(string name)
     app.Shot($"{name}-shortcuts");
     app.Keys(Esc);
     app.Close();
+}
+
+/// <summary>Fills the screen and goes back. The film has to reach every edge, and the window has to look as before.</summary>
+void Fill(Session app, string name)
+{
+    app.Settle();
+    var place = System.Drawing.Rectangle.Intersect(System.Drawing.Rectangle.Inflate(Desktop.Bounds(app.Window), 2, 2), Desktop.Whole);
+    var frame = Desktop.Frame(app.Window);
+    using var before = Desktop.Capture(place);
+    app.Keys(F11);
+    Rest(1);
+    app.Shot(name);
+    var seams = Desktop.Seams(Desktop.Whole);
+    Check(seams == "", $"in full screen the picture reaches every edge ({seams}{Desktop.Frame(app.Window)})");
+    app.Keys(Esc);
+    app.Settle();
+    using var after = Desktop.Capture(place);
+    var (now, changed) = (Desktop.Frame(app.Window), Desktop.Changed(before, after));
+    Check(changed < 60 && now == frame, $"afterwards the window is as it was ({changed} dots differ{(now == frame ? "" : $", and it is {now} after {frame}")})");
+    if (changed >= 60) app.Shot($"{name}-after");
+}
+
+/// <summary>Reads from the dots on the screen whether the strip and the line below it show the clip that is chosen, no longer and no shorter.</summary>
+void Measure(Session app, string when)
+{
+    var line = app.Get("Position in video", ControlType.Slider);
+    var (start, end) = (app.Get("Start of the clip"), app.Get("End of the clip"));
+    var (strip, all, a, b) = (app.Get("Trim strip").Current.BoundingRectangle, line.Current.BoundingRectangle, start.Current.BoundingRectangle, end.Current.BoundingRectangle);
+    // The sky is as bright everywhere in this video. Outside the clip it is dimmed to a third.
+    var sky = Desktop.Row(strip.Left, a.Top + a.Height * 0.3, strip.Width).Select(Desktop.Light).ToArray();
+    int[] Cut(double from, double to) => sky[(int)Math.Clamp(from - strip.Left, 0, sky.Length)..(int)Math.Clamp(to - strip.Left, 0, sky.Length)];
+    var inside = Cut(a.Right + 1, b.Left - 1);
+    var usual = inside.Order().ElementAt(inside.Length / 2);
+    var (dark, bright) = (inside.Count(d => d < usual * 0.6), Cut(strip.Left, a.Left - 1).Concat(Cut(b.Right + 1, strip.Right)).Count(d => d > usual * 0.6));
+    Check(dark == 0 && bright < 6, $"{when} exactly what isn't chosen is dimmed (dark {dark} of {inside.Length} dots inside, bright {bright} outside)");
+    // The yellow part is a little higher than the line, so nothing else is beside its uppermost dots.
+    var gold = Desktop.Row(all.Left, all.Top + all.Height / 2 - 2.5 * a.Width / 16, all.Width);
+    bool Yellow(System.Drawing.Color c) => c is { R: > 200, G: > 160, B: < 120 };
+    var length = ((RangeValuePattern)line.GetCurrentPattern(RangeValuePattern.Pattern)).Current.Maximum;
+    double from = app.Value(start) / length * all.Width, to = app.Value(end) / length * all.Width;
+    int first = Array.FindIndex(gold, Yellow), last = Array.FindLastIndex(gold, Yellow) + 1;
+    Check(Math.Abs(first - from) <= 2 && Math.Abs(last - to) <= 2, $"{when} the yellow part of the line is as long as the clip (dots {first} to {last}, out of the times {from:0.0} to {to:0.0})");
 }
 
 /// <summary>What the app had to do in each of the last seconds. It only counts in a build for this tour.</summary>
@@ -293,22 +335,7 @@ Part("watch", () =>
     app.Shot("added");
     app.Click("Undo");
     Check(app.Gone("Show your clip"), "Undo takes the clip out again");
-    app.Keys(F11);
-    Rest(1);
-    app.Shot("full-screen");
-    using (var picture = Desktop.Capture(Desktop.Whole))
-    {
-        var (w, h) = (picture.Width, picture.Height);
-        // The outermost dot against its neighbour, in the middle of each side.
-        bool Alike(int x, int y, int nextX, int nextY)
-        {
-            var (a, b) = (picture.GetPixel(x, y), picture.GetPixel(nextX, nextY));
-            return Math.Abs(a.R - b.R) + Math.Abs(a.G - b.G) + Math.Abs(a.B - b.B) < 24;
-        }
-        Check(Alike(0, h / 2, 1, h / 2) && Alike(w - 1, h / 2, w - 2, h / 2) && Alike(w / 3, 0, w / 3, 1) && Alike(w / 3, h - 1, w / 3, h - 2),
-            $"in full screen the picture reaches every edge ({Desktop.Frame(app.Window)})");
-    }
-    app.Keys(Esc);
+    Fill(app, "full-screen");
     app.Size(600, 760);
     app.Shot("watch-narrow");
     app.Close();
@@ -336,6 +363,17 @@ Part("cost", () =>
     app.Size(640, 480);
     Rest(3);
     Console.WriteLine($"        in a small window {app.Cost(4)}");
+    app.Size(1280, 860);
+    Desktop.Point(640, 300);
+    Desktop.Point(660, 320);
+    var line = app.Get("Position in video").Current.BoundingRectangle;
+    Desktop.Click(line.X + line.Width * 0.98, line.Y + line.Height / 2);
+    Check(app.Has("Play"), "a video stops at its end");
+    Rest(1);
+    var (work, clock) = (app.Work, Stopwatch.StartNew());
+    Rest(3);
+    var idle = (app.Work - work) / clock.Elapsed * 100;
+    Check(idle < 3, $"and then the app has nothing to do ({idle:0.0} % of one processor core)");
     app.Close();
 });
 
@@ -673,9 +711,14 @@ Part("opened", () =>
         Desktop.Maximize(again.Window);
         again.Settle();
         again.Shot("maximised");
+        var seams = Desktop.Seams(Desktop.Bounds(again.Window));
         again.Click("Watch video, Sunset on the lake*");
         Rest(1);
+        again.Keys(Space);
         again.Shot("maximised-video");
+        seams += Desktop.Seams(Desktop.Bounds(again.Window));
+        Check(seams == "", $"a maximised window has no line at its edges ({seams}{Desktop.Frame(again.Window)})");
+        Fill(again, "maximised-full");
         again.Close();
     }
     using var last = new Session(exe, home);
@@ -791,16 +834,33 @@ Part("best", () =>
         Desktop.Scale(100);
         Desktop.Enlarge();
     }
-    foreach (var step in (int[])[100, 125, 175])
+});
+
+// Most laptops use 125 or 150 %. One unit isn't a whole number of dots there, so what is drawn from units can be off.
+Part("scales", () =>
+{
+    foreach (var step in (int[])[100, 125, 150, 175])
     {
+        Desktop.Dark(step >= 150);
         var scale = Desktop.Scale(step);
         try
         {
-            using var app = new Session(exe, Home("best-light", videos));
-            app.Get("More options");
+            using var app = new Session(exe, Home("scales", videos));
             double theirs = Middle(app.Get("Close", ControlType.Button)).Y, ours = Middle(app.Get("More options")).Y;
             Check(Math.Abs(theirs - ours) <= 2, $"at {scale} % our buttons are in line with the window's ({ours:0} and {theirs:0})");
             app.Shot($"scale-{scale}");
+            app.Press("Watch video, Sunset on the lake*");
+            app.Get("Pause");
+            app.Keys(Space);
+            var line = app.Get("Position in video", ControlType.Slider).Current.BoundingRectangle;
+            Desktop.Click(line.X + line.Width * 0.4, line.Y + line.Height / 2);
+            Rest(0.5);
+            app.Letter('i');
+            app.Get("Start of the clip");
+            app.Keys(Start);        // so that the white knob doesn't cover an end of the yellow part
+            app.Settle();
+            app.Shot($"scale-{scale}-trim");
+            Measure(app, $"at {scale} %");
             app.Close();
         }
         finally { Desktop.Scale(100); }
