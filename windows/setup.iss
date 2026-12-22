@@ -74,7 +74,7 @@ ConfirmUninstall=Remove %1 from this PC?%n%nYour highlights and their footage st
 function FindWindowEx(Parent, After: HWND; ClassName: String; Title: UINT_PTR): HWND; external 'FindWindowExW@user32.dll stdcall';
 function GetWindowThreadProcessId(Window: HWND; var Id: DWORD): DWORD; external 'GetWindowThreadProcessId@user32.dll stdcall';
 function OpenProcess(Rights: DWORD; Inherit: BOOL; Id: DWORD): THandle; external 'OpenProcess@kernel32.dll stdcall';
-function QueryFullProcessImageName(Process: THandle; Flags: DWORD; Path: String; var Size: DWORD): BOOL; external 'QueryFullProcessImageNameW@kernel32.dll stdcall';
+function QueryFullProcessImageName(Process: THandle; Flags: DWORD; Path: String; var Size: DWORD): Integer; external 'QueryFullProcessImageNameW@kernel32.dll stdcall';
 function WaitForSingleObject(Process: THandle; Time: DWORD): DWORD; external 'WaitForSingleObject@kernel32.dll stdcall';
 function CloseHandle(Process: THandle): BOOL; external 'CloseHandle@kernel32.dll stdcall';
 
@@ -95,7 +95,7 @@ begin
     Process := OpenProcess($101000, False, Id);
     Size := 1000;
     SetLength(Path, Size);
-    if QueryFullProcessImageName(Process, 0, Path, Size) and (CompareText(Copy(Path, 1, Size), ExpandConstant('{app}\{#Name}.exe')) = 0) then
+    if (QueryFullProcessImageName(Process, 0, Path, Size) <> 0) and (CompareText(Copy(Path, 1, Size), ExpandConstant('{app}\{#Name}.exe')) = 0) then
     begin
       PostMessage(Window, 16, 0, 0);
       if WaitForSingleObject(Process, 10000) = 0 then Log('The app has closed.') else Log('The app is still open.');

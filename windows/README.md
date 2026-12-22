@@ -34,6 +34,8 @@ On a Windows PC, install the [.NET 10 SDK](https://dotnet.microsoft.com/download
 dotnet run --project windows/App -r win-x64
 ```
 
+Visual Studio 2026 can build it too, from `windows/SimpleVideoEditor.slnx`.
+
 What people download is compiled ahead of time, so that it starts at once. That needs PowerShell 7 and Visual Studio's [C++ tools](https://learn.microsoft.com/dotnet/core/deploying/native-aot/#prerequisites):
 
 ```powershell
