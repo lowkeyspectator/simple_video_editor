@@ -12,14 +12,48 @@ public class FrontTests
     [Theory, InlineData("apple-original.mp4"), InlineData("apple-hevc.mp4"), InlineData("android-hevc-open-gop.mp4")]
     public void HasTheSamePicturesOfOtherSystems(string name) => Compare(Samples.Other(name), Path.GetFileNameWithoutExtension(name));
 
-    /// <summary>Clips from two cameras, whose settings differ.</summary>
+    /// <summary>A video whose second part has settings of its own in the index. Our own joins never need that, but others' do.</summary>
     [Fact]
-    public void KeepsTheSettingsOfEachCamera()
+    public void KeepsTheSettingsOfEachPart()
     {
-        var file = Samples.Output("two-cameras.mp4");
-        Splicer.Join([new(Samples.Get("x264.mp4"), 3.5, 5), new(Samples.Get("count30.mp4"), 10.2, 12.2), new(Samples.Get("x264.mp4"), 7.1, 8)], file);
-        Assert.NotNull(Movie.Read(file).Video!.EntryOf);
-        Compare(file, "two-cameras");
+        var data = File.ReadAllBytes(Samples.Get("x264.mp4"));
+        var (_, from, to) = Box.In(data, 0, data.Length).First(b => b.Type == "moov");
+        var w = new BoxWriter();
+        w.Open("moov");
+        Copy(from, to, false);
+        w.Close();
+        // The old index becomes empty space, so that nothing moves.
+        "free"u8.CopyTo(data.AsSpan(from - 4));
+        var file = Samples.Output("two-settings.mp4");
+        File.WriteAllBytes(file, [.. data, .. w.Done()]);
+        var entries = Movie.Read(file).Video!.EntryOf!;
+        Assert.Equal([0, 1], entries.Distinct().Select(e => (int)e));
+        Compare(file, "two-settings");
+        File.Delete(file);
+
+        void Copy(int start, int end, bool pictures)
+        {
+            foreach (var (type, s, e) in Box.In(data, start, end))
+            {
+                w.Open(type);
+                if (type == "trak") Copy(s, e, data.AsSpan(s, e - s).IndexOf("vmhd"u8) > 0);
+                else if (type is "mdia" or "minf" or "stbl") Copy(s, e, pictures);
+                else if (pictures && type == "stsd") { w.U32(0); w.U32(2); w.Bytes(data.AsSpan(s + 8, e - s - 8)); w.Bytes(data.AsSpan(s + 8, e - s - 8)); }
+                else if (pictures && type == "stsc")
+                {
+                    var rows = Enumerable.Range(0, (e - s - 8) / 12).Select(i => (First: Box.U32(data, s + 8 + 12 * i), Count: Box.U32(data, s + 12 + 12 * i))).ToList();
+                    const uint second = 50;
+                    var before = rows.FindAll(r => r.First < second);
+                    var after = rows.FindAll(r => r.First > second);
+                    w.U32(0); w.U32(rows.Count(r => r.First != second) + 1);
+                    foreach (var (first, count) in before) { w.U32(first); w.U32(count); w.U32(1); }
+                    w.U32(second); w.U32(rows.Last(r => r.First <= second).Count); w.U32(2);
+                    foreach (var (first, count) in after) { w.U32(first); w.U32(count); w.U32(2); }
+                }
+                else w.Bytes(data.AsSpan(s, e - s));
+                w.Close();
+            }
+        }
     }
 
     private static void Compare(string file, string name)
