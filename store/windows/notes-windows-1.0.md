@@ -1,10 +1,3 @@
-<!--
-DRAFT of 22 December 2026, from the Windows thread. Before publishing:
-1. Add the known problems and the tested versions that come with the final commit.
-2. Change PRIVACY.md on main first: the error list can also name the graphics chip and its driver.
-3. Delete this comment.
-Title of the release: simple_video_editor 1.0 for Windows. Tag: windows-v1.0
--->
 Pick the best moments out of long videos and join them into one highlights video.
 
 **Needs:** Windows 10 version 2004 or later, or Windows 11, with an Intel, AMD or Arm processor. Tested on Windows 11 version 25H2 (Arm) and Windows Server 2025 (Intel and AMD), both on virtual machines without a graphics chip or sound. **Nobody has tried it on Windows 10 or on an ordinary PC yet**, so please report what doesn't work there.
@@ -38,9 +31,14 @@ The app contains parts by Microsoft and others. By using it you accept their ter
 
 ## Known problems
 
-- **HEVC videos, which many phones record, need Microsoft's [HEVC add-on](https://apps.microsoft.com/detail/9nmzlz57r3t7)**, unless your PC came with it. The app tells you when a video needs it.
-- **"Original" can't be used for every set of clips**, for example when one has a different size or a changed speed or volume. The app says which clip is the reason. Choose 1080p then.
+- **Nobody has heard the sound yet,** because the test machines have no sound device. If it's missing or crackles, please report it.
+- **HEVC videos, which many phones record, need Microsoft's [HEVC add-on](https://apps.microsoft.com/detail/9nmzlz57r3t7)**, unless your PC came with it. The app tells you when a video needs it. HEVC, VP9 and AV1 videos were only tested on the Arm machine, not with an Intel or AMD processor.
+- **Full HD videos with 60 pictures a second don't play smoothly on PCs whose graphics chip can't help.** Going back by one picture can take about a second there.
+- **"Original" can't be used for every set of clips**, for example when one has a different size, a changed speed or volume, or uncompressed sound, as some cameras record it. The app says which clip is the reason. Choose 1080p then.
+- **"Original" with HDR recordings can flicker for a moment at a cut** in some players.
+- **The size shown before an "Original" export can be too low** for short clips.
 - **HDR footage loses its HDR colours** in every quality except "Original", so it can look different.
+- **Background music and fades are missing.** So far, only the Mac app has them.
 
 The [guide](https://github.com/lowkeyspectator/simple_video_editor/blob/windows-v1.0/windows/README.md) has more details. Please report anything else under [Issues](https://github.com/lowkeyspectator/simple_video_editor/issues).
 

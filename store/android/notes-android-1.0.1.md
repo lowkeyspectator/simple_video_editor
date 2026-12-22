@@ -5,7 +5,7 @@ Pick the best moments out of long videos and join them into one highlights video
 ## Fixed in 1.0.1
 
 - On Android 10, menus stayed invisible after a tap, also the one behind **Add videos**. Android 17 didn't have this problem. The versions between them haven't been tried.
-- A video that you had shared with the app no longer opens again when you come back to the app from the list of recent apps.
+- On Android 10 and 11, a video that you had shared with the app could open again when you came back from the list of recent apps.
 
 If you have version 1.0, install this one over it. Your clips stay.
 
@@ -46,4 +46,4 @@ Your videos stay on your phone. The app has no permission to use the internet an
 
 The [guide](https://github.com/lowkeyspectator/simple_video_editor/blob/android-v1.0.1/android/README.md) explains the app's gestures and keys. Please report anything else under [Issues](https://github.com/lowkeyspectator/simple_video_editor/issues).
 
-There is also a [version for Mac](https://github.com/lowkeyspectator/simple_video_editor/releases/latest).
+There are also versions for [Mac](https://github.com/lowkeyspectator/simple_video_editor/releases/latest) and [Windows](https://github.com/lowkeyspectator/simple_video_editor/releases/tag/windows-v1.0).
