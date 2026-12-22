@@ -46,6 +46,7 @@ The app contains parts by Microsoft and others. By using it you accept their ter
 - **Nobody has heard the sound yet,** because the test machines have no sound device. That goes for the music, too. If it's missing or crackles, please report it.
 - **HEVC videos, which many phones record, need Microsoft's [HEVC add-on](https://apps.microsoft.com/detail/9nmzlz57r3t7)**, unless your PC came with it. The app tells you when a video needs it. HEVC, VP9 and AV1 videos were only tested on the Arm machine, not with an Intel or AMD processor.
 - **On PCs whose graphics chip can't help, Full HD videos with 60 pictures a second don't play smoothly.** Neither do crossfades between Full HD videos. Going back by one picture can take about a second there. Exported videos aren't affected.
+- **In hours-long videos with 50 or 60 pictures a second, the picture can still take up to about a second to follow a jump.** Other long videos are fast now.
 - **"Original" can't be used for every set of clips**, for example when one has a different size, a changed speed or volume, or uncompressed sound, as some cameras record it. It also can't hold music or fades. The app says which clip is the reason. Choose 1080p then.
 - **"Original" with HDR recordings can flicker for a moment at a cut** in some players.
 - **The size shown before an "Original" export is only an estimate.** It can still be a third off. With a few unusual test videos, the file was three times as big as shown, or only a fifth of it.
