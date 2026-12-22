@@ -79,14 +79,14 @@ internal static class PlayerTests
 
         public Tape(Stage stage)
         {
-            (gpu, width) = (stage.Gpu, stage.Size.Width);
+            (gpu, width) = (stage.Gpu, stage.Drawn.Width);
             rows = gpu.Texture(width, Room, DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM, 0, readable: true);
             // References of its own, for when the player has let go of everything.
             context = gpu.Context.As<ID3D11DeviceContext>()!;
             gate = context.As<ID3D11Multithread>()!;
         }
 
-        public bool Fits(Stage stage) => stage.Gpu == gpu && stage.Size.Width == width && used < Room;
+        public bool Fits(Stage stage) => stage.Gpu == gpu && stage.Drawn.Width == width && used < Room;
 
         public int Record(Stage stage, int y)
         {
@@ -137,8 +137,7 @@ internal static class PlayerTests
         {
             var at = Stopwatch.GetTimestamp();
             var video = stage.Picture is null ? null : stage.Video;
-            var size = (stage.Size.Width, stage.Size.Height);
-            var (x, y, width, height) = video is null ? (0, 0, size.Width, size.Height) : Reel.Place(video, size, fill: false);
+            var (x, y, width, height) = video is null ? (0, 0, stage.Drawn.Width, stage.Drawn.Height) : Reel.Place(video, stage.Drawn, fill: false);
             lock (sights)
             {
                 if (tapes.LastOrDefault() is not { } tape || !tape.Fits(stage)) tapes.Add(tape = new(stage));
@@ -149,7 +148,7 @@ internal static class PlayerTests
 
         private static unsafe Picture Copy(Stage stage)
         {
-            var (width, height, _) = stage.Size;
+            var (width, height) = stage.Drawn;
             using var back = stage.Back();
             using var copy = stage.Gpu.Texture(width, height, DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM, 0, readable: true);
             var pixels = new byte[width * height * 4];
@@ -288,16 +287,17 @@ internal static class PlayerTests
             }
             Check.Note($"to decode it with as many threads as Windows likes {Decode(video.File, 0)}, 1 {Decode(video.File, 1)}, 2 {Decode(video.File, 2)}, 4 {Decode(video.File, 4)}");
 
-            foreach (var (width, height) in new[] { (640, 360), (1920, 1080) })
+            // With a graphics chip the player enlarges the pictures itself. Without one it leaves that to Windows.
+            foreach (var (width, height, real) in new[] { (640, 360, false), (1920, 1080, true), (1920, 1080, false) })
             {
-                using var cinema = new Cinema(engine, width, height);
+                using var cinema = new Cinema(engine, width, height, software => new(software) { Real = real });
                 await cinema.Open(video, 2);
                 await Task.Delay(300);
                 var (paused, none) = await Load(1000);
                 cinema.Player.Play(1);
                 await Task.Delay(300);
                 var (playing, drawn) = await Load(2500);
-                Check.Note($"at {width}x{height}: playing takes {playing:0} % of a core and draws {drawn:0.0} pictures a second, a pause takes {paused:0.0} % and draws {none:0.0}");
+                Check.Note($"at {width}x{height}{(real ? " as with a graphics chip" : "")}: playing takes {playing:0} % of a core and draws {drawn:0.0} pictures a second, a pause takes {paused:0.0} % and draws {none:0.0}");
                 Check.That(none == 0, "it draws while it is paused");
                 Check.That(drawn < video.Frames.Rate + 1, "it draws more often than there are pictures");
 
@@ -328,7 +328,7 @@ internal static class PlayerTests
             void* decoder;
             reader.Ptr->GetServiceForStream(Mf.Video, &none, &codec, &decoder);
             var value = stackalloc long[3];
-            (value[0], value[1]) = (19, threads);
+            (value[0], value[1]) = (3, threads);
             var result = ((delegate* unmanaged[Stdcall]<void*, Guid*, void*, int>)(*(void***)decoder)[9])(decoder, &workers, value);
             ((delegate* unmanaged[Stdcall]<void*, uint>)(*(void***)decoder)[2])(decoder);
             if (result < 0) return $"0x{result:X8}";
@@ -710,61 +710,70 @@ internal static class PlayerTests
     private static async Task Fits(Engine engine)
     {
         var video = await Film(engine, "count30.mp4");
-        using var cinema = new Cinema(engine);
-        await cinema.Open(video, 1);
-        cinema.Player.Play(1);
-        // Somebody drags the window's corner.
-        for (var i = 0; i < 60; i++)
+        // The way it is with a graphics chip, and without.
+        foreach (var real in new[] { true, false })
         {
-            await Task.Delay(16);
-            cinema.Player.Fit(640 + i * 7, 360 + i * 5, 1);
-        }
-        cinema.Player.Pause();
-        await Task.Delay(60);
-        Judge(cinema.Sights, Wanted(await Programme(engine, new Part(video.File, 0, video.Duration)), 1), 1, 0.3, late: 60);
+            using var cinema = new Cinema(engine, make: software => new(software) { Real = real });
+            await cinema.Open(video, 1);
+            cinema.Player.Play(1);
+            // Somebody drags the window's corner.
+            for (var i = 0; i < 60; i++)
+            {
+                await Task.Delay(16);
+                cinema.Player.Fit(640 + i * 7, 360 + i * 5, 1);
+            }
+            cinema.Player.Pause();
+            await Task.Delay(60);
+            Judge(cinema.Sights, Wanted(await Programme(engine, new Part(video.File, 0, video.Duration)), 1), 1, 0.3, late: 60);
 
-        cinema.Whole = true;
-        var number = cinema.Last.Number;
-        foreach (var (width, height, scale) in new[] { (800, 800, 1.0), (1000, 300, 1.5), (333, 777, 2.25), (640, 360, 1.0), (640, 360, 2.0), (1, 1, 1.0), (1281, 721, 1.0) })
-        {
-            cinema.Player.Fit(width, height, scale);
-            await Task.Delay(100);
-            var picture = cinema.Picture!;
-            Check.That((picture.Width, picture.Height) == (width, height), $"{picture.Width}x{picture.Height} instead of {width}x{height}");
-            Check.Near(Shrink(cinema.Player.SwapChain), 1 / scale, 1e-4, "how much Windows shrinks it");
-            if (width == 1) continue;
-            Check.That(cinema.Last.Number == number, $"#{cinema.Last.Number} instead of #{number} in {width}x{height}");
-            // Black all around it, and nowhere else.
-            var (x, y, w, h) = Reel.Place(video, (width, height), fill: false);
-            var bad = 0;
-            for (var row = 0; row < height; row++)
-                for (var column = 0; column < width; column++)
-                {
-                    if (column > x - 1 && column < x + w + 1 && row > y - 1 && row < y + h + 1) continue;
-                    var p = (row * width + column) * 4;
-                    if (picture.Pixels[p] > 2 || picture.Pixels[p + 1] > 2 || picture.Pixels[p + 2] > 2) bad++;
-                }
-            Check.That(bad == 0, $"{bad} points around the picture aren't black in {width}x{height}");
+            cinema.Whole = true;
+            var number = cinema.Last.Number;
+            foreach (var (width, height, scale) in new[] { (800, 800, 1.0), (1000, 300, 1.5), (333, 777, 2.25), (640, 360, 1.0), (640, 360, 2.0), (1, 1, 1.0), (1281, 721, 1.0) })
+            {
+                cinema.Player.Fit(width, height, scale);
+                await Task.Delay(100);
+                var picture = cinema.Picture!;
+                var size = (picture.Width, picture.Height);
+                var (x, y, w, h) = Reel.Place(video, size, fill: false);
+                if (real) Check.That(size == (width, height), $"{size} instead of {(width, height)}");
+                else Check.That(w < video.Width + 1 && (w > video.Width - 1 || size == (width, height)), $"{size} for {(width, height)}");
+                var (across, down) = Stretch(cinema.Player.SwapChain);
+                Check.Near(across * size.Width, width / scale, 0.01, "the width that Windows makes of it");
+                Check.Near(down * size.Height, height / scale, 0.01, "the height that Windows makes of it");
+                if (width == 1) continue;
+                Check.That(cinema.Last.Number == number, $"#{cinema.Last.Number} instead of #{number} in {width}x{height}");
+                // Black all around it, and nowhere else.
+                var bad = 0;
+                for (var row = 0; row < size.Height; row++)
+                    for (var column = 0; column < size.Width; column++)
+                    {
+                        if (column > x - 1 && column < x + w + 1 && row > y - 1 && row < y + h + 1) continue;
+                        var p = (row * size.Width + column) * 4;
+                        if (picture.Pixels[p] > 2 || picture.Pixels[p + 1] > 2 || picture.Pixels[p + 2] > 2) bad++;
+                    }
+                Check.That(bad == 0, $"{bad} points around the picture aren't black in {width}x{height}");
+            }
+            // Too small to be seen isn't a size.
+            var before = cinema.Count;
+            cinema.Player.Fit(0, 0, 1);
+            cinema.Player.Fit(100, 0, 1);
+            cinema.Player.Fit(100, 100, 0);
+            await Task.Delay(50);
+            Check.That(cinema.Count == before, "it painted for no size");
         }
-        // Too small to be seen isn't a size.
-        var before = cinema.Count;
-        cinema.Player.Fit(0, 0, 1);
-        cinema.Player.Fit(100, 0, 1);
-        cinema.Player.Fit(100, 100, 0);
-        await Task.Delay(50);
-        Check.That(cinema.Count == before, "it painted for no size");
     }
 
-    private static unsafe float Shrink(nint chain)
+    /// <summary>How Windows stretches what is painted.</summary>
+    private static unsafe (float Across, float Down) Stretch(nint chain)
     {
         var raw = (IDXGISwapChain1*)chain;
         raw->AddRef();
         using var one = new Com<IDXGISwapChain1>(raw);
         using var three = one.As<IDXGISwapChain3>();
-        if (three is null) return -1;
+        if (three is null) return default;
         DXGI_MATRIX_3X2_F matrix;
         three.Ptr->GetMatrixTransform(&matrix);
-        return matrix._11;
+        return (matrix._11, matrix._22);
     }
 
     private static async Task Volumes(Engine engine)
@@ -910,7 +919,7 @@ internal static class PlayerTests
         player.Changed += () => Hear("Changed");
         player.Screen += _ => Hear("Screen");
         player.Failed += _ => Hear("Failed");
-        var slowest = new Dictionary<string, double>();
+        var waits = new Dictionary<string, List<double>>();
         await await pump.Do(() => cinema.Open(video, 2));
         await Say("Play", () => player.Play(1));
         var chance = new Random(6);
@@ -928,9 +937,10 @@ internal static class PlayerTests
         await Say("Close", player.Close);
         await Say("Dispose", player.Dispose);
         await pump.Do(() => 0);
-        Check.Note("the longest that each kept the window waiting, in ms: " + string.Join(", ", slowest.Select(s => $"{s.Key} {s.Value:0.00}")));
-        Check.That(slowest.Where(s => s.Key != "Dispose").All(s => s.Value < 30), "something kept the window waiting");
-        Check.That(slowest["Dispose"] < 1000, "closing the app took too long");
+        Check.Note("how long each kept the window waiting, in ms: " + string.Join(", ", waits.Select(w => $"{w.Key} {w.Value.Average():0.00}{(w.Value.Count > 1 ? $" (at most {w.Value.Max():0.0})" : "")}")));
+        // Once in a while another program takes the processor away for a moment.
+        Check.That(waits.Where(w => w.Key != "Dispose").All(w => w.Value.Average() < 3 && w.Value.Max() < 60), "something kept the window waiting");
+        Check.That(waits["Dispose"][0] < 1000, "closing the app took too long");
         Check.That(elsewhere == 0, $"{elsewhere} events came on another thread");
         Check.That(heard.ContainsKey("Changed") && heard.ContainsKey("Screen") && !heard.ContainsKey("Failed"), $"heard {string.Join(", ", heard)}");
 
@@ -948,7 +958,8 @@ internal static class PlayerTests
                 how();
                 return Ms(Stopwatch.GetTimestamp() - start);
             });
-            slowest[what] = Math.Max(slowest.GetValueOrDefault(what), took);
+            if (!waits.TryGetValue(what, out var all)) waits[what] = all = [];
+            all.Add(took);
         }
     }
 }
