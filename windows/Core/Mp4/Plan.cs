@@ -10,13 +10,22 @@ internal struct Packet
     public long From;
     public int Length;
     public byte[]? Lead;        // written before the copied bytes
-    public (int At, byte Value)[]? Changes;     // to the copied bytes
+    public Change[]? Changes;   // to the copied bytes
     public long Shown;
     public long Decoded;
     public bool Key;
+    public byte Start;          // what sort of key picture it is, in HEVC's numbers, or 0
     public int Kind;
 
-    public readonly int Size => Length + (Lead?.Length ?? 0);
+    public readonly int Size
+    {
+        get
+        {
+            var size = Length + (Lead?.Length ?? 0);
+            foreach (var c in Changes ?? []) size += c.New.Length - c.Length;
+            return size;
+        }
+    }
 }
 
 /// <summary>The picture or the sound of the new file.</summary>
@@ -284,7 +293,7 @@ internal sealed class Plan : IDisposable
     }
 
     /// <summary>Settles everything. The plan is ready to be written after this.</summary>
-    public void Finish()
+    public void Finish(CancellationToken cancel)
     {
         foreach (var t in takes)
         {
@@ -294,7 +303,7 @@ internal sealed class Plan : IDisposable
         // The last one can come after everything that is copied.
         if (gaps.Count > 0 && !takes.Exists(t => t.Before == gaps[^1])) AddMade(gaps[^1]);
         SetTimes();
-        RepeatStartUp();
+        RepeatStartUp(cancel);
         Interleave();
     }
 
@@ -307,11 +316,23 @@ internal sealed class Plan : IDisposable
         display.AddRange(index.Select(i => Video.Packets.Count + i).ToList());
         var moments = gap.Pictures.ConvertAll(p => p.Take.At(p.Position));
         for (var i = 0; i < t.Count; i++)
+        {
+            var (start, changes) = StartOf(gap.Made.Path, t, i, i == 0);
             Video.Packets.Add(new()
             {
-                File = gap.Made.Path, From = t.Offsets[i], Length = t.Sizes[i], Key = t.IsKey(i), Kind = Video.KindOf(Picture.Standard(Entry(t, i))),
-                Shown = moments[place[i]], Decoded = moments[i],
+                File = gap.Made.Path, From = t.Offsets[i], Length = t.Sizes[i], Key = t.IsKey(i), Start = start, Kind = Video.KindOf(Picture.Standard(Entry(t, i))),
+                Changes = changes, Shown = moments[place[i]], Decoded = moments[i],
             });
+        }
+    }
+
+    /// <summary>What sort of key picture one is. After a cut, it must make decoders forget what they had, which open starts don't do without a change.</summary>
+    private (byte Start, Change[]? Changes) StartOf(string path, Track t, int i, bool first)
+    {
+        if (!t.IsKey(i)) return (0, null);
+        var start = Picture.StartOf(Entry(t, i), Handle(path), t.Offsets[i], t.Sizes[i]);
+        if (!first || Video.Packets.Count == 0 || start != Picture.OpenStart) return (start, null);
+        return (Picture.FreshStart, Picture.Freshen(Entry(t, i), Handle(path), t.Offsets[i], t.Sizes[i]));
     }
 
     private void AddCopied(Take take)
@@ -325,13 +346,12 @@ internal sealed class Plan : IDisposable
         foreach (var (i, side) in Needed(take, take.From, take.To))
         {
             if (t.Offsets[i] + t.Sizes[i] > movie.Bytes) throw new EditorException($"“{new ClipName(movie.Path).Title}” is incomplete, so this part of it can't be copied.");
-            var entry = Entry(t, i);
-            var join = added.Count == 0 && Video.Packets.Count > 0;
+            var (start, changes) = StartOf(movie.Path, t, i, added.Count == 0);
             added.Add((t.ShownAt(i), Video.Packets.Count));
             Video.Packets.Add(new()
             {
-                File = movie.Path, From = t.Offsets[i], Length = t.Sizes[i], Key = t.IsKey(i), Kind = Video.KindOf(Picture.Standard(entry)),
-                Changes = join && Picture.RoleOf(entry, Open(movie), t.Offsets[i], t.Sizes[i]) == Picture.Role.Open ? Picture.Freshen(entry, Open(movie), t.Offsets[i], t.Sizes[i]) : null,
+                File = movie.Path, From = t.Offsets[i], Length = t.Sizes[i], Key = t.IsKey(i), Start = start, Kind = Video.KindOf(Picture.Standard(Entry(t, i))),
+                Changes = changes,
                 Shown = take.At(side < 0 ? take.From : side > 0 ? take.To + 1 : After(shown, t.ShownAt(i)) - 1),
                 Decoded = side == 0 ? Moment(t.Times[i]) : Late,
             });
@@ -370,25 +390,20 @@ internal sealed class Plan : IDisposable
         foreach (ref var p in list) last = p.Decoded = Math.Max(p.Decoded, last + 1);
     }
 
-    /// <summary>
-    /// With more than one kind of start-up data, it goes wherever decoding can begin. Some players only look there, and
-    /// others only at the start of the file.
-    /// </summary>
-    private void RepeatStartUp()
+    /// <summary>With more than one kind of start-up data, it goes wherever decoding can begin.</summary>
+    private void RepeatStartUp(CancellationToken cancel)
     {
         if (Video.Kinds.Count < 2) return;
-        var most = Demand.Most(Video.Kinds.Select(k => k.Own));
-        for (var i = 0; i < Video.Entries.Count; i++) Video.Entries[i] = most.In(Video.Entries[i]);
-        var data = Video.Kinds.ConvertAll(k => Picture.StartUp(most.In(k.Own)));
+        var pictures = new int[Video.Kinds.Count];
+        foreach (var p in Video.Packets) pictures[p.Kind]++;
+        var agreed = new Agreement([.. Video.Kinds.Select((k, i) => (k.Own, pictures[i]))]);
+        for (var i = 0; i < Video.Entries.Count; i++) Video.Entries[i] = agreed.Entry(Video.Entries[i]);
         foreach (ref var p in CollectionsMarshal.AsSpan(Video.Packets))
         {
-            if (!p.Key) continue;
-            p.Lead = data[p.Kind];
-            // Windows takes a mark after that data for the start of another picture, one without a time.
-            if (p.File is null || Picture.Mark(Video.Kinds[p.Kind].Own, Handle(p.File), p.From, p.Length) is not (> 0 and var mark)) continue;
-            p.From += mark;
-            p.Length -= mark;
-            p.Changes = p.Changes is null ? null : [.. p.Changes.Select(c => (c.At - mark, c.Value))];
+            if (!p.Key && !agreed.Renumbers(p.Kind)) continue;
+            cancel.ThrowIfCancellationRequested();
+            p.Changes = agreed.Changes(p.Kind, Handle(p.File!), p.From, p.Length, start: p.Key, fresh: p.Changes is not null);
+            if (p.Key) p.Lead = agreed.StartUp(p.Kind);
         }
     }
 
