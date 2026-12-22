@@ -124,8 +124,8 @@ public static class Desk
         return all;
     }
 
-    /// <summary>Puts whatever lies in the middle of the screen out of sight. GitHub's machines are so new that Windows still asks its first questions there.</summary>
-    public static void Uncover() => Hide(Width / 2, Height / 2, top => Look(top).Kind is "Progman" or "WorkerW");
+    /// <summary>Puts whatever lies in the middle of the screen out of sight, except our app. GitHub's machines are so new that Windows still asks its first questions there.</summary>
+    public static void Uncover() => Hide(Width / 2, Height / 2, top => Look(top) is { Kind: "Progman" or "WorkerW" } or { Program: "simple_video_editor" });
 
     /// <summary>A real click, but only if it lands on that window. On a console it would stop the program inside, and one of them is GitHub's own.</summary>
     public static bool Click(Shown window, int x, int y)
