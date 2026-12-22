@@ -13,7 +13,7 @@ cat > "$APP/Contents/Info.plist" <<'P'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleName</key><string>simple_video_editor</string>
-<key>CFBundleIdentifier</key><string>local.simplevideoeditor</string>
+<key>CFBundleIdentifier</key><string>io.github.lowkeyspectator.simplevideoeditor</string>
 <key>CFBundleExecutable</key><string>simple_video_editor</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
@@ -24,5 +24,5 @@ cat > "$APP/Contents/Info.plist" <<'P'
 <key>NSDownloadsFolderUsageDescription</key><string>simple_video_editor lists the videos in your Downloads folder.</string>
 </dict></plist>
 P
-codesign --force -s - "$APP"
+codesign --force --options runtime -s - "$APP"
 echo "Built $APP"

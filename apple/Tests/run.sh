@@ -7,7 +7,7 @@ mkdir -p "$T"; rm -rf "$APP" "$T"/log-*.txt(N); ditto build/simple_video_editor.
 swiftc -O -D DRIVE -swift-version 5 -enable-bare-slash-regex -parse-as-library -target arm64-apple-macos15.0 Sources/*.swift Tests/Drive.swift -o "$APP/Contents/MacOS/simple_video_editor" 2>&1 | grep error: || true
 plutil -replace CFBundleIdentifier -string local.simplevideoeditor.test "$APP/Contents/Info.plist"
 plutil -replace CFBundleName -string sve_test "$APP/Contents/Info.plist"
-codesign --force -s - "$APP"
+codesign --force --options runtime -s - "$APP"
 # Work on copies outside Downloads, so macOS has no permission to ask for. (Copies take no extra space on APFS.)
 mkdir -p "$T/videos"; cp -cn "${2:-$HOME/Downloads/YouTube}"/*.mp4(N) "$T/videos/" || true
 # Two copies at once: one measures the playback speeds, the other does everything else.

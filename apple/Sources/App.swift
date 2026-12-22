@@ -86,6 +86,19 @@ final class Delegate: NSObject, NSApplicationDelegate {
     #endif
     @StateObject private var model = Model()
 
+    #if os(macOS)
+    init() {
+        // Version 1 had another identifier, and macOS files settings under it. Bring them along once.
+        let now = "io.github.lowkeyspectator.simplevideoeditor", before = "local.simplevideoeditor"
+        let d = UserDefaults.standard
+        guard Bundle.main.bundleIdentifier == now, !d.bool(forKey: "movedSettings") else { return }
+        for (key, value) in d.persistentDomain(forName: before) ?? [:] where d.persistentDomain(forName: now)?[key] == nil {
+            d.set(value, forKey: key)
+        }
+        d.set(true, forKey: "movedSettings")
+    }
+    #endif
+
     var body: some Scene {
         #if os(macOS)
         Window("simple_video_editor", id: "main") {

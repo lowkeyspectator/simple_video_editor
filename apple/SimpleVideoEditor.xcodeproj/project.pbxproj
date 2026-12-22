@@ -38,8 +38,9 @@
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
 				MARKETING_VERSION = 2.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) -enable-bare-slash-regex";
-				PRODUCT_BUNDLE_IDENTIFIER = local.simplevideoeditor;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.lowkeyspectator.simplevideoeditor;
 				PRODUCT_NAME = simple_video_editor;
+				ENABLE_HARDENED_RUNTIME = YES;
 				SDKROOT = auto;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SWIFT_VERSION = 5.0;
@@ -73,8 +74,9 @@
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
 				MARKETING_VERSION = 2.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) -enable-bare-slash-regex";
-				PRODUCT_BUNDLE_IDENTIFIER = local.simplevideoeditor;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.lowkeyspectator.simplevideoeditor;
 				PRODUCT_NAME = simple_video_editor;
+				ENABLE_HARDENED_RUNTIME = YES;
 				SDKROOT = auto;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SWIFT_VERSION = 5.0;
