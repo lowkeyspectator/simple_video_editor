@@ -10,6 +10,8 @@ The native Windows version, written in C# with WinUI 3, the toolkit behind Windo
 
 It needs Windows 10 version 2004 or later, no administrator and nothing else. A newer version installs over the older one. To remove the app, open Windows Settings and look under Apps. Your highlights and their footage stay.
 
+So far it has only been tested on GitHub's virtual machines, with Windows 11 on Arm and Windows Server 2025 on x64. Nobody has tried it on Windows 10 or on an ordinary PC yet, so please [report](https://github.com/lowkeyspectator/simple_video_editor/issues) what you see.
+
 **Without installing:** the releases page also has a zip for each kind of processor, `x64` for Intel and AMD and `arm64` for Arm. Unpack it anywhere and start `simple_video_editor.exe`.
 
 **The newest build:** GitHub builds and tests every change. Open the newest green run of [Windows app](https://github.com/lowkeyspectator/simple_video_editor/actions/workflows/windows.yml?query=branch%3Anative-windows+is%3Asuccess) that lists the installer at the bottom of its page. GitHub asks you to sign in for the download.

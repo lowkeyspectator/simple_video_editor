@@ -149,7 +149,8 @@ jobs:
     name: Package (${{ matrix.os }})
     needs: changed
     if: needs.changed.outputs.package == 'true' || needs.changed.outputs.setup == 'true'
-    concurrency: { group: "zip-${{ matrix.os }}" }
+    # Those for the installer wait in a line of their own. Otherwise the next push would take their place, and nobody would try the installer.
+    concurrency: { group: "zip-${{ matrix.os }}${{ needs.changed.outputs.setup == 'true' && '-setup' || '' }}" }
     strategy:
       fail-fast: false
       matrix: { os: [windows-latest, windows-11-vs2026-arm] }

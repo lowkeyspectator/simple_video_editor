@@ -3,6 +3,7 @@
 param($From)
 $ErrorActionPreference = 'Stop'
 . $PSScriptRoot\desk.ps1
+[Desk]::Limit(150)
 "SmartScreen for apps: $((Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer).SmartScreenEnabled)"
 "SmartScreen by policy: $((Get-ItemProperty HKLM:\SOFTWARE\Policies\Microsoft\Windows\System -ErrorAction Ignore).EnableSmartScreen)"
 "Smart App Control (0 off, 1 on, 2 evaluating): $((Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy -ErrorAction Ignore).VerifiedAndReputablePolicyState)"
@@ -30,7 +31,7 @@ foreach ($window in $new) {
     [Windows.Automation.AutomationElement]::FromHandle($window.Handle).FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) |
         ForEach-Object { "  $($_.Current.ControlType.ProgrammaticName) $($_.Current.Name)" } | Select-Object -First 40
     if (Find-Part $window 'More info') {
-        Invoke-Click $window 'More info'
+        try { Invoke-Click $window 'More info' | Out-Null } catch { "  $_" }
         Start-Sleep 2
         Save-Picture 'greeting-more'
     }
