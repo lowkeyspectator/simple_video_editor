@@ -1,6 +1,6 @@
 # Google Play answers for the Android app, version 1.1
 
-Version 1.1 will be the first one on Google Play. The answers were compared with its code at commit 1c93218, before it was finished, and with Google's own pages, listed at the end, on 22 December 2026. Nothing has been entered or sent anywhere. `check-apk.sh` shows the permissions that most of these answers rest on, so run it for the finished version.
+Version 1.1 will be the first one on Google Play. The answers were compared with its code, commit 1c93218, and with Google's own pages, listed at the end, on 22 December 2026. Nothing has been entered or sent anywhere. `check-apk.sh` shows the permissions that most of these answers rest on. They are the same in 1.1 as in 1.0.2, so run it again for a later version.
 
 ## Missing in the app for Google Play
 

@@ -80,7 +80,7 @@ The app is our own work. It is written in Swift and SwiftUI, uses only Apple's f
 
 ## Google Play
 
-These texts are for version 1.1, the first one on Google Play. They were compared with its code at commit 1c93218 on 22 December 2026, before it was finished, so compare them again with the finished version.
+These texts are for version 1.1, the first one on Google Play. They were compared with its code, commit 1c93218, on 22 December 2026.
 
 | Field | Text | Limit |
 |---|---|---|
