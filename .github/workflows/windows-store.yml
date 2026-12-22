@@ -1,8 +1,10 @@
-# Makes the package for the Microsoft Store and tries it out on both kinds of PC. Runs only for its own branch.
+# Makes the package for the Microsoft Store and tries it out on both kinds of PC. Runs only for its own branch, and only
+# when a push changes something that goes into the package or tries it out.
 name: Windows Store package
 on:
   push:
     branches: [windows-store]
+    paths: [windows/App/**, windows/Core/**, windows/Media/**, windows/Store/**, windows/Directory.*, windows/package.ps1, LICENSE, windows/Tests/Windows/store.ps1, windows/Tests/Windows/desk.ps1, .github/workflows/windows-store.yml, '!windows/App/Tour/**', '!**.md']
 permissions:
   contents: read
 # Only the newest push matters.
