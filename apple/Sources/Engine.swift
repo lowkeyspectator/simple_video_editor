@@ -1,3 +1,4 @@
+import Accelerate
 import AVFoundation
 import CryptoKit
 import Foundation
@@ -12,7 +13,16 @@ struct Shot: Codable, Identifiable, Equatable {
     var sourceDuration: Double
     var sourceSize: Int64
     var copy: SafeCopy?
-    var duration: Double { max(0, end - start) }
+    // Optional, so lists saved by earlier versions still open.
+    var speed: Double?      // 0.5 is half speed
+    var volume: Double?     // 0 is silent, 1 is as recorded
+    /// How much footage the clip uses.
+    var length: Double { max(0, end - start) }
+    /// How long the clip lasts in the reel.
+    var duration: Double { length / pace }
+    var pace: Double { max(0.1, speed ?? 1) }
+    var loudness: Double { min(1, max(0, volume ?? 1)) }
+    var adjusted: Bool { pace != 1 || loudness != 1 }
 }
 
 /// A private copy of the footage, so the reel survives the download being deleted.
@@ -34,7 +44,7 @@ enum EngineError: LocalizedError {
         switch self {
         case .missing(let names): return "Can't find the footage for: " + names.joined(separator: ", ")
         case .empty: return "There are no clips in your highlights yet."
-        case .noVideo(let n): return "\(n) has no video that this Mac can play."
+        case .noVideo(let n): return "\(n) has no video that this device can play."
         case .export(let m): return m
         }
     }
@@ -103,9 +113,36 @@ func matchOrder(_ urls: [URL]) -> [URL] {
     }.map(\.url)
 }
 
+/// The shape of the finished picture.
+enum Shape: String, CaseIterable, Identifiable {
+    case automatic, wide, tall, square, portrait
+    var id: String { rawValue }
+    var ratio: CGFloat? {
+        switch self {
+        case .automatic: return nil
+        case .wide: return 16 / 9
+        case .tall: return 9 / 16
+        case .square: return 1
+        case .portrait: return 4 / 5
+        }
+    }
+    var name: String {
+        switch self {
+        case .automatic: return "Automatic"
+        case .wide: return "16:9"
+        case .tall: return "9:16"
+        case .square: return "1:1"
+        case .portrait: return "4:5"
+        }
+    }
+}
+
 struct ExportSettings: Equatable {
-    var height: Int?    // nil copies the original video and audio data; otherwise re-encoded at this picture height
+    var height: Int?    // nil copies the original video and audio data; otherwise re-encoded with this shorter side
     var fps: Int?       // nil keeps the footage's own frame rate; only possible to change when re-encoding
+    var shape = Shape.automatic
+    var fill = false            // crop to fill the shape instead of adding black bars
+    var compatible = false      // H.264 plays everywhere; HEVC is smaller
     var isOriginal: Bool { height == nil }
     static let original = ExportSettings()
     /// Megabits a second for the small sizes. Without a limit they can come out bigger than the original.
@@ -119,11 +156,15 @@ struct ExportSettings: Equatable {
 
 struct Reel {
     var needsConversion: [String]   // clips whose shape or rotation can't be joined untouched
+    var adjusted: [String]          // clips with their own speed or volume, which an untouched copy can't hold
     var composition: AVMutableComposition
     var video: AVMutableVideoComposition
+    var audio: AVAudioMix?          // only when a clip's volume was changed
     var starts: [Double]     // where each shot begins in the reel
     var duration: Double
     var directPlayback: Bool
+    var bytes: Int64                // roughly how big an untouched copy is
+    var shortSide: Int { Int(min(video.renderSize.width, video.renderSize.height)) }
 }
 
 enum Engine {
@@ -137,6 +178,7 @@ enum Engine {
         let transform: CGAffineTransform
         let fps: Float
         let range: CMTimeRange
+        let rate: Double        // bytes a second
 
         init(_ url: URL, title: String) async throws {
             let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
@@ -148,6 +190,7 @@ enum Engine {
             (natural, transform, fps, range) = try await v.load(.naturalSize, .preferredTransform, .nominalFrameRate, .timeRange)
             audio = try await asset.loadTracks(withMediaType: .audio).first
             audioRange = try await audio?.load(.timeRange) ?? .invalid
+            rate = range.duration.seconds > 0 ? Double(fileSize(url.path) ?? 0) / range.duration.seconds : 0
         }
     }
 
@@ -234,6 +277,8 @@ enum Engine {
         var cursor = CMTime.zero
         var hasAudio = false
         var shapes: [(title: String, natural: CGSize, transform: CGAffineTransform, at: CMTime)] = []
+        var volumes: [(Float, CMTime)] = []
+        var tall = 0.0, bytes = 0.0
 
         for (shot, r) in zip(shots, resolved) {
             try Task.checkCancellation()
@@ -253,24 +298,37 @@ enum Engine {
             }
 
             shapes.append((shot.title, source.natural, source.transform, cursor))
+            volumes.append((Float(shot.loudness), cursor))
             let fps = source.fps
             rates[Int((fps > 0 ? fps : 30).rounded()), default: 0] += range.duration.seconds
-            cursor = cursor + range.duration
+            bytes += source.rate * range.duration.seconds
+            let box = CGRect(origin: .zero, size: source.natural).applying(source.transform)
+            tall += (box.height > box.width ? 1 : -1) * range.duration.seconds
+            var length = range.duration
+            if shot.pace != 1 {
+                length = cm(range.duration.seconds / shot.pace)
+                comp.scaleTimeRange(CMTimeRange(start: cursor, duration: range.duration), toDuration: length)
+            }
+            cursor = cursor + length
         }
         if !hasAudio { comp.removeTrack(aTrack) }
 
-        // Never shrink: the frame is as big as the largest source. Others are fitted and centred.
-        var size = CGSize(width: 1920, height: 1080)
+        // Never shrink: the frame is as big as the largest source, and upright when most of the
+        // footage is. Others are fitted and centred, or cropped when asked.
+        var long: CGFloat = 1920
         for s in shapes {
             let box = CGRect(origin: .zero, size: s.natural).applying(s.transform)
-            if box.width > size.width { size = CGSize(width: box.width, height: (box.width * 9 / 16 / 2).rounded() * 2) }
+            if (box.height > box.width) == (tall > 0) { long = max(long, box.width, box.height) }
         }
-        if let h = settings.height {
-            size = CGSize(width: (size.width * CGFloat(h) / size.height / 2).rounded() * 2, height: CGFloat(h))
-        }
+        let short = CGFloat(settings.height ?? Int((long * 9 / 16 / 2).rounded() * 2))
+        let ratio = settings.shape.ratio ?? (tall > 0 ? 9 / 16 : 16 / 9)
+        func even(_ v: CGFloat) -> CGFloat { (v / 2).rounded() * 2 }
+        let size = ratio >= 1 ? CGSize(width: even(short * ratio), height: short)
+                              : CGSize(width: short, height: even(short / ratio))
         for s in shapes {
             let box = CGRect(origin: .zero, size: s.natural).applying(s.transform)
-            let k = min(size.width / box.width, size.height / box.height)
+            let x = size.width / box.width, y = size.height / box.height
+            let k = settings.fill ? max(x, y) : min(x, y)
             layer.setTransform(s.transform
                 .concatenating(CGAffineTransform(translationX: -box.minX, y: -box.minY))
                 .concatenating(CGAffineTransform(scaleX: k, y: k))
@@ -296,9 +354,18 @@ enum Engine {
         vc.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
         vc.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
         vc.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+        var mix: AVMutableAudioMix?
+        if hasAudio, volumes.contains(where: { $0.0 != 1 }) {
+            let levels = AVMutableAudioMixInputParameters(track: aTrack)
+            for (volume, at) in volumes { levels.setVolume(volume, at: at) }
+            mix = AVMutableAudioMix()
+            mix?.inputParameters = [levels]
+        }
         return Reel(needsConversion: Array(Set(odd.map(\.title))).sorted(),
-                    composition: comp, video: vc, starts: starts, duration: cursor.seconds,
-                    directPlayback: shapes.allSatisfy { $0.natural == first.natural && $0.transform == first.transform })
+                    adjusted: Array(Set(shots.filter(\.adjusted).map(\.title))).sorted(),
+                    composition: comp, video: vc, audio: mix, starts: starts, duration: cursor.seconds,
+                    directPlayback: shapes.allSatisfy { $0.natural == first.natural && $0.transform == first.transform },
+                    bytes: Int64(bytes))
     }
 
     /// Writes to a hidden temporary file first, so a failed or cancelled export never leaves half a video.
@@ -309,12 +376,19 @@ enum Engine {
             throw EngineError.export("These clips are a different shape or rotation, so they can't be joined untouched: "
                 + reel.needsConversion.joined(separator: ", ") + ". Remove them or choose another quality.")
         }
-        let preset = settings.isOriginal ? AVAssetExportPresetPassthrough : AVAssetExportPresetHEVCHighestQuality
+        if settings.isOriginal, !reel.adjusted.isEmpty {
+            throw EngineError.export("These clips have their own speed or volume, so they can't be copied untouched: "
+                + reel.adjusted.joined(separator: ", ") + ". Choose another quality.")
+        }
+        let preset = settings.isOriginal ? AVAssetExportPresetPassthrough
+            : settings.compatible ? AVAssetExportPresetHighestQuality : AVAssetExportPresetHEVCHighestQuality
         guard let s = AVAssetExportSession(asset: reel.composition, presetName: preset) else {
-            throw EngineError.export("This Mac couldn't start the export.")
+            throw EngineError.export("This device couldn't start the export.")
         }
         if !settings.isOriginal {
             s.videoComposition = reel.video
+            s.audioMix = reel.audio
+            s.audioTimePitchAlgorithm = .timeDomain
             if let m = settings.limit(at: 1 / reel.video.frameDuration.seconds) { s.fileLengthLimit = Int64(reel.duration * m * 1_000_000 / 8) }
         }
         s.shouldOptimizeForNetworkUse = true
@@ -371,7 +445,7 @@ enum Engine {
         try fm.createDirectory(at: copies, withIntermediateDirectories: true)
         let src = URL(fileURLWithPath: s.path)
 
-        if s.sourceDuration > 60, s.duration < s.sourceDuration / 2 {
+        if s.sourceDuration > 60, s.length < s.sourceDuration / 2 {
             let from = max(0, s.start - 5), to = min(s.sourceDuration, s.end + 5)
             let file = "\(s.id.uuidString)-\(Int(from * 100))-\(Int(to * 100)).mov"
             let out = copies.appendingPathComponent(file)
@@ -398,5 +472,68 @@ enum Engine {
             try fm.moveItem(at: tmp, to: out)
         }
         return SafeCopy(file: file, offset: 0, duration: s.sourceDuration)
+    }
+
+    // MARK: Finding moments
+
+    /// Times where the sound rises well above what is normal around it: a cheer, a laugh, a shot.
+    static func moments(_ url: URL) async throws -> [Double] {
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: .audio).first else { return [] }
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
+            AVSampleRateKey: 8000, AVNumberOfChannelsKey: 1])
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else { return [] }
+        reader.add(output)
+        guard reader.startReading() else { throw reader.error ?? EngineError.noVideo(url.lastPathComponent) }
+        defer { reader.cancelReading() }
+
+        let window = 2000       // a quarter of a second
+        var levels: [Float] = [], left: [Float] = []
+        while let buffer = output.copyNextSampleBuffer() {
+            try Task.checkCancellation()
+            try? buffer.withAudioBufferList { list, _ in
+                for b in list { left.append(contentsOf: UnsafeBufferPointer<Float>(b)) }
+            }
+            let whole = left.count / window
+            guard whole > 0 else { continue }
+            left.withUnsafeBufferPointer { samples in
+                for i in 0..<whole {
+                    var power: Float = 0
+                    vDSP_measqv(samples.baseAddress! + i * window, 1, &power, vDSP_Length(window))
+                    levels.append(10 * log10(max(power, 1e-8)))
+                }
+            }
+            left.removeFirst(whole * window)
+        }
+        if reader.status == .failed { throw reader.error ?? EngineError.noVideo(url.lastPathComponent) }
+        return peaks(levels, step: 0.25)
+    }
+
+    /// Louder than the surrounding minute by at least 5 dB, spaced out, and only the best of them.
+    static func peaks(_ levels: [Float], step: Double) -> [Double] {
+        guard levels.count > 8 else { return [] }
+        let smooth = levels.indices.map { i -> Float in
+            let part = levels[max(0, i - 1)...min(levels.count - 1, i + 2)]
+            return part.reduce(0, +) / Float(part.count)
+        }
+        // The usual level, looked up once every five seconds of sound.
+        let hop = max(1, Int(5 / step)), reach = Int(45 / step)
+        let usual = stride(from: 0, to: smooth.count, by: hop).map { i -> Float in
+            let near = smooth[max(0, i - reach)...min(smooth.count - 1, i + reach)].sorted()
+            return near[near.count / 2]
+        }
+        let rise = smooth.indices.map { smooth[$0] - usual[$0 / hop] }
+        let most = max(3, min(60, Int(Double(levels.count) * step / 60 * 1.5)))
+        let gap = Int(12 / step)
+        var chosen: [Int] = []
+        for i in rise.indices.filter({ rise[$0] >= 5 }).sorted(by: { rise[$0] > rise[$1] }) {
+            if chosen.count == most { break }
+            if chosen.allSatisfy({ abs($0 - i) >= gap }) { chosen.append(i) }
+        }
+        return chosen.sorted().map { Double($0) * step }
     }
 }

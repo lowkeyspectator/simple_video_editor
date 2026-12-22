@@ -1,7 +1,11 @@
-import AppKit
 import AVFoundation
 import Combine
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 struct Video: Identifiable, Equatable {
     var url: URL
@@ -69,6 +73,13 @@ private struct Project: Codable { var shots: [Shot] }
     @Published var justAdded: UUID?     // marked in the strip while its message shows
     @Published var suggested: URL?
     @Published private(set) var canUndo = false
+    @Published private(set) var canRedo = false
+    @Published var export: ExportStage?
+    /// Loud moments in the open video, once they've been looked for.
+    @Published private(set) var moments: [Double] = []
+    @Published private(set) var findingMoments = false
+    /// Videos being copied into the app (iPhone and iPad).
+    @Published var importing = 0
 
     let head = Playhead()
     let player = AVPlayer()
@@ -77,6 +88,9 @@ private struct Project: Codable { var shots: [Shot] }
     private var file: URL { home.appendingPathComponent("highlights.json") }
 
     private var undoStack: [[Shot]] = [] { didSet { canUndo = !undoStack.isEmpty } }
+    private var redoStack: [[Shot]] = [] { didSet { canRedo = !redoStack.isEmpty } }
+    private var foundMoments: [URL: [Double]] = [:]
+    private var momentSearch: Task<Void, Never>?
     private var offset = 0.0
     private var fps = 30.0
     private var scrollLeft = 0.0
@@ -107,15 +121,25 @@ private struct Project: Codable { var shots: [Shot] }
 
     init() {
         let fm = FileManager.default
+        #if os(iOS)
+        home = URL.applicationSupportDirectory.appendingPathComponent("simple_video_editor")
+        folder = URL.documentsDirectory.appendingPathComponent("Videos")
+        try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: home, withIntermediateDirectories: true)
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        #else
         home = ProcessInfo.processInfo.environment["SIMPLE_VIDEO_EDITOR_HOME"].map { URL(fileURLWithPath: $0) }
             ?? fm.urls(for: .moviesDirectory, in: .userDomainMask)[0].appendingPathComponent("simple_video_editor")
         let downloads = fm.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
         let youtube = downloads.appendingPathComponent("YouTube")
         folder = UserDefaults.standard.string(forKey: "folder").map { URL(fileURLWithPath: $0) }
             ?? (fm.fileExists(atPath: youtube.path) ? youtube : downloads)
+        #endif
         loadProject()
         refresh()
+        #if os(macOS)
         if shots.isEmpty { findExistingReel() }
+        #endif
 
         observeClock()
         player.publisher(for: \.timeControlStatus).receive(on: RunLoop.main).sink { [weak self] s in
@@ -123,7 +147,12 @@ private struct Project: Codable { var shots: [Shot] }
             self.head.playing = s != .paused
             if s == .paused { self.tick(self.player.currentTime().seconds) }
         }.store(in: &bag)
-        NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+        #if os(macOS)
+        let active = NSApplication.didBecomeActiveNotification
+        #else
+        let active = UIApplication.didBecomeActiveNotification
+        #endif
+        NotificationCenter.default.publisher(for: active)
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }.store(in: &bag)
     }
 
@@ -144,6 +173,16 @@ private struct Project: Codable { var shots: [Shot] }
         do {
             let data = try Data(contentsOf: file)
             shots = try JSONDecoder().decode(Project.self, from: data).shots
+            #if os(iOS)
+            // The app's own folder moves when the app is updated.
+            shots = shots.map { s in
+                var s = s
+                if let r = s.path.range(of: "/Documents/Videos/") {
+                    s.path = folder.appendingPathComponent(String(s.path[r.upperBound...])).path
+                }
+                return s
+            }
+            #endif
             let backup = home.appendingPathComponent("highlights-backup.json")
             for s in shots { if let c = s.copy { made[s.id] = [c] } }
             // Keep whatever the list or its backup still refers to.
@@ -231,6 +270,7 @@ private struct Project: Codable { var shots: [Shot] }
     private func change(_ new: [Shot]) {
         undoStack.append(shots)
         if undoStack.count > 100 { undoStack.removeFirst() }
+        redoStack = []
         shots = new
         save()
         if showing == .reel { show(.nothing) }
@@ -238,7 +278,18 @@ private struct Project: Codable { var shots: [Shot] }
 
     func undo() {
         guard let last = undoStack.popLast() else { return }
-        shots = last.map { s in
+        redoStack.append(shots)
+        restore(last)
+    }
+
+    func redo() {
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(shots)
+        restore(next)
+    }
+
+    private func restore(_ list: [Shot]) {
+        shots = list.map { s in
             var s = s
             if s.copy?.covers(s) != true, let c = made[s.id]?.last(where: { $0.covers(s) }) { s.copy = c }
             return s
@@ -247,7 +298,10 @@ private struct Project: Codable { var shots: [Shot] }
         save()
         for s in shots where s.copy?.covers(s) != true { protect(s.id) }
         if case .shot(let id) = showing {
-            if let s = shots.first(where: { $0.id == id }) { selection = (s.start - offset)...(s.end - offset) } else { show(.nothing) }
+            if let s = shots.first(where: { $0.id == id }) {
+                selection = (s.start - offset)...(s.end - offset)
+                applyClip()
+            } else { show(.nothing) }
         } else if showing == .reel { show(.nothing) }
     }
 
@@ -311,6 +365,9 @@ private struct Project: Codable { var shots: [Shot] }
         selection = nil; duration = 0; offset = 0; reelStarts = []; currentURL = nil
         head.time = 0
         playingShot = nil
+        momentSearch?.cancel(); findingMoments = false
+        moments = if case .video(let u) = what { foundMoments[u] ?? [] } else { [] }
+        player.volume = Float(editing?.loudness ?? 1)
         player.replaceCurrentItem(with: nil)
 
         switch what {
@@ -355,6 +412,7 @@ private struct Project: Codable { var shots: [Shot] }
                     reelStarts = reel.starts
                     let item = AVPlayerItem(asset: reel.composition)
                     if !reel.directPlayback { item.videoComposition = reel.video }
+                    item.audioMix = reel.audio
                     start(item, at: time ?? 0, play: play)
                 } catch { if token == loadToken { close(); fail(error) } }
             }
@@ -376,7 +434,7 @@ private struct Project: Codable { var shots: [Shot] }
         item.audioTimePitchAlgorithm = .timeDomain
         player.replaceCurrentItem(with: item)
         if t > 0 { seek(t) } else { tick(0) }
-        if play { player.playImmediately(atRate: rate) }
+        if play { player.playImmediately(atRate: speed) }
     }
 
     private func tick(_ t: Double) {
@@ -402,15 +460,23 @@ private struct Project: Codable { var shots: [Shot] }
         guard player.currentItem != nil else { return }
         if head.playing { stopAt = nil; player.pause() } else {
             if head.time >= duration - 0.05 { seek(0) }
-            player.playImmediately(atRate: rate)
+            player.playImmediately(atRate: speed)
         }
+    }
+
+    /// The chosen playback speed, times the open clip's own.
+    private var speed: Float { rate * Float(editing?.pace ?? 1) }
+
+    private func applyClip() {
+        player.volume = Float(editing?.loudness ?? 1)
+        if head.playing { player.rate = speed }
     }
 
     func setRate(_ r: Float) {
         guard rate != r else { return }
         rate = r
         observeClock()
-        if head.playing { player.rate = r }
+        if head.playing { player.rate = speed }
     }
 
     /// Frame-exact; while dragging, only the latest position is chased so it stays smooth.
@@ -451,6 +517,7 @@ private struct Project: Codable { var shots: [Shot] }
         seek((((head.time * fps).rounded()) + Double(frames)) / fps)
     }
 
+    #if os(macOS)
     /// Two-finger scroll or mouse wheel: slow movement goes frame by frame, Shift goes ten times faster.
     func scroll(_ e: NSEvent) {
         guard duration > 0, e.momentumPhase.isEmpty else { return }
@@ -464,6 +531,7 @@ private struct Project: Codable { var shots: [Shot] }
         scrollLeft -= whole
         step(Int(whole) * (e.modifierFlags.contains(.shift) ? 10 : 1))
     }
+    #endif
 
     static let rates: [Float] = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2]
     func changeRate(_ by: Int) {
@@ -471,11 +539,13 @@ private struct Project: Codable { var shots: [Shot] }
         if Self.rates.indices.contains(i) { setRate(Self.rates[i]) }
     }
 
+    #if os(macOS)
     /// Pinch out to zoom the strip in, pinch in to see more.
     func pinch(_ e: NSEvent) {
         guard duration > 0, showing != .reel else { return }
         zoom(to: min(stripSpan, duration) / max(0.2, 1 + e.magnification))
     }
+    #endif
 
     func zoom(to span: Double) { stripSpan = min(max(1, span), max(1, min(120, duration))) }
     func zoomIn() { zoom(to: min(stripSpan, duration) / 2) }
@@ -485,7 +555,7 @@ private struct Project: Codable { var shots: [Shot] }
         guard let s = selection else { return }
         seek(s.lowerBound)
         stopAt = s.upperBound
-        player.playImmediately(atRate: rate)
+        player.playImmediately(atRate: speed)
     }
 
     // MARK: Choosing the shot
@@ -575,7 +645,67 @@ private struct Project: Codable { var shots: [Shot] }
         if fresh { fitStrip() }
     }
 
+    // MARK: Moments
+
+    /// Selects the next (or previous) loud moment and plays it. The first use listens to the whole video.
+    func moment(_ direction: Int) {
+        guard case .video(let url) = showing, duration > 0, !findingMoments else { return }
+        if let known = foundMoments[url] { return jumpToMoment(in: known, direction) }
+        findingMoments = true
+        momentSearch = Task {
+            do {
+                let found = try await Task.detached(priority: .userInitiated) { try await Engine.moments(url) }.value
+                foundMoments[url] = found
+                guard !Task.isCancelled, showing == .video(url) else { return }
+                findingMoments = false
+                moments = found
+                jumpToMoment(in: found, direction)
+            } catch {
+                guard !Task.isCancelled else { return }
+                findingMoments = false
+                fail(error)
+            }
+        }
+    }
+
+    private func jumpToMoment(in list: [Double], _ direction: Int) {
+        guard !list.isEmpty else { return say("No loud moments stand out in this video") }
+        // Compare with the moment itself, not the start of its clip, so repeated presses move on.
+        let here = selection.map { $0.lowerBound + quick * 0.65 } ?? head.time
+        let next = direction > 0 ? list.first { $0 > here + 1 } : list.last { $0 < here - 1 }
+        guard let next else { return say(direction > 0 ? "No more loud moments after this" : "No loud moments before this") }
+        // Most of the clip leads up to the noise: the cheer comes after the thing worth seeing.
+        selection = nil
+        setSelection(next - quick * 0.65, next + quick * 0.35)
+        playSelection()
+    }
+
     // MARK: Changing the reel
+
+    static let paces: [Double] = [0.25, 0.5, 0.75, 1, 1.5, 2, 4]
+    static let levels: [Double] = [0, 0.25, 0.5, 0.75, 1]
+
+    func setPace(_ id: UUID, _ pace: Double) { adjust(id) { $0.speed = pace == 1 ? nil : pace } }
+    func setLevel(_ id: UUID, _ level: Double) { adjust(id) { $0.volume = level == 1 ? nil : level } }
+
+    private func adjust(_ id: UUID, _ edit: (inout Shot) -> Void) {
+        guard let i = shots.firstIndex(where: { $0.id == id }) else { return }
+        var list = shots
+        edit(&list[i])
+        guard list != shots else { return }
+        change(list)
+        applyClip()
+    }
+
+    func duplicate(_ id: UUID) {
+        guard let i = shots.firstIndex(where: { $0.id == id }) else { return }
+        var twin = shots[i]
+        twin.id = UUID()
+        var list = shots
+        list.insert(twin, at: i + 1)
+        change(list)
+        protect(twin.id)
+    }
 
     func addSelection() {
         guard case .video(let url) = showing, let r = selection, let size = fileSize(url.path) else { return }
@@ -604,7 +734,7 @@ private struct Project: Codable { var shots: [Shot] }
                 new.forEach { protect($0.id) }
                 say(new.count == 1 ? "Added “\(new[0].title)”" : "Added \(new.count) clips")
             }
-            if !bad.isEmpty { error = "This Mac can't play: " + bad.joined(separator: ", ") }
+            if !bad.isEmpty { error = "This device can't play: " + bad.joined(separator: ", ") }
         }
     }
 
@@ -612,7 +742,7 @@ private struct Project: Codable { var shots: [Shot] }
         let wasShowing = showing == .shot(id)
         change(shots.filter { $0.id != id })
         if wasShowing { close() }
-        say("Removed. Press ⌘Z to bring it back")
+        say("Clip removed", undo: true)
     }
 
     func move(_ id: UUID, to index: Int) {
@@ -638,8 +768,10 @@ private struct Project: Codable { var shots: [Shot] }
         say("Split in two")
     }
 
-    func say(_ s: String, for seconds: Double = 2.5) {
+    @Published private(set) var toastUndoes = false
+    func say(_ s: String, for seconds: Double = 2.5, undo: Bool = false) {
         toast = s
+        toastUndoes = undo
         Task { try? await Task.sleep(for: .seconds(seconds)); if toast == s { toast = nil; justAdded = nil } }
     }
 
@@ -647,33 +779,42 @@ private struct Project: Codable { var shots: [Shot] }
 
     var total: Double { shots.reduce(0) { $0 + $1.duration } }
 
-    func export() {
-        guard !shots.isEmpty, exportProgress == nil, !preparingExport else { return }
+    /// Opens the export options. What the footage is decides which qualities make sense to offer.
+    func startExport() {
+        guard !shots.isEmpty, export == nil, !preparingExport else { return }
         preparingExport = true
         Task {
             defer { preparingExport = false }
-            // What the footage is decides which qualities make sense to offer.
-            do { chooseExport(try await Engine.makeReel(shots, copies: copies)) } catch { fail(error) }
+            do {
+                let reel = try await Engine.makeReel(shots, copies: copies)
+                player.pause()
+                export = .options(ExportChoice(reel))
+            } catch { fail(error) }
         }
     }
 
-    private func chooseExport(_ reel: Reel) {
+    func export(_ choice: ExportChoice) {
+        let name = "Highlights \(Date().formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())).mp4"
+        #if os(macOS)
         let panel = NSSavePanel()
         panel.title = "Export highlights"
-        panel.nameFieldStringValue = "Highlights \(Date().formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())).mp4"
+        panel.nameFieldStringValue = name
         panel.allowedContentTypes = [.mpeg4Movie]
         panel.directoryURL = home.deletingLastPathComponent()   // Movies
-        let choice = ExportChoice(mismatched: reel.needsConversion)
-        let accessory = NSHostingView(rootView: ExportOptions(choice: choice, tallest: Int(reel.video.renderSize.height),
-                                                              usual: Int(reel.video.frameDuration.timescale)))
-        accessory.frame.size = accessory.fittingSize
-        panel.accessoryView = accessory
         guard panel.runModal() == .OK, let dest = panel.url else { return }
         if shots.contains(where: { $0.path == dest.path }) {
             error = "“\(dest.lastPathComponent)” is part of your highlights, so it can't be replaced. Choose another name."
             return
         }
-        player.pause()
+        #else
+        // One finished video is kept at a time, until it is shared or saved.
+        let place = URL.temporaryDirectory.appendingPathComponent("Export")
+        try? FileManager.default.removeItem(at: place)
+        try? FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        let dest = place.appendingPathComponent(name)
+        UIApplication.shared.isIdleTimerDisabled = true
+        #endif
+        export = .running
         exportProgress = 0
         let list = shots, copies = copies, settings = choice.settings
         exportTask = Task {
@@ -681,12 +822,15 @@ private struct Project: Codable { var shots: [Shot] }
                 try await Engine.export(list, copies: copies, to: dest, settings: settings) { p in
                     Task { @MainActor in if self.exportProgress != nil { self.exportProgress = p } }
                 }
-                NSWorkspace.shared.activateFileViewerSelecting([dest])
-                say("Saved \(dest.lastPathComponent)")
+                export = .done(dest)
             } catch {
+                export = nil
                 if !Task.isCancelled { self.error = "The export didn't finish. \(error.localizedDescription)" }
             }
             exportProgress = nil
+            #if os(iOS)
+            UIApplication.shared.isIdleTimerDisabled = false
+            #endif
         }
     }
 
@@ -697,71 +841,4 @@ private struct Project: Codable { var shots: [Shot] }
     }
 
     func cancelExport() { exportTask?.cancel() }
-}
-
-final class ExportChoice: ObservableObject {
-    @Published var height: Int      // 0 is the original
-    @Published var fps = 0          // 0 is the footage's own
-    let mismatched: [String]        // clips that can't be joined untouched, so the original isn't offered
-    init(mismatched: [String] = []) {
-        self.mismatched = mismatched
-        height = mismatched.isEmpty ? 0 : 1080
-    }
-    var settings: ExportSettings { height == 0 ? .original : ExportSettings(height: height, fps: fps == 0 ? nil : fps) }
-}
-
-struct ExportOptions: View {
-    @ObservedObject var choice: ExportChoice
-    let tallest: Int    // the footage's picture height and frame rate
-    let usual: Int
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 20) {
-                Picker("Quality", selection: $choice.height) {
-                    if choice.mismatched.isEmpty {
-                        Text("Original (no quality loss)").tag(0)
-                        Divider()
-                    }
-                    ForEach(ExportSettings.heights.filter { $0 <= tallest }, id: \.self) { Text(name($0)).tag($0) }
-                }.fixedSize()
-                Picker("Frame rate", selection: choice.height == 0 ? .constant(0) : $choice.fps) {
-                    Text("Automatic (\(usual) fps)").tag(0)
-                    Divider()
-                    ForEach(ExportSettings.rates, id: \.self) { Text("\($0) fps").tag($0) }
-                }.fixedSize().disabled(choice.height == 0)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(note).foregroundStyle(.secondary)
-                if let why { Text(why).foregroundStyle(.secondary).lineLimit(3) }
-            }.font(.callout).frame(width: 500, height: choice.mismatched.isEmpty ? 50 : 86, alignment: .topLeading)
-        }.padding(14)
-    }
-
-    private func name(_ h: Int) -> String {
-        switch h {
-        case 2160: return "4K"
-        case 720: return "720p (smaller file)"
-        case 480: return "480p (smallest file)"
-        default: return "\(h)p"
-        }
-    }
-
-    private var why: String? {
-        guard let first = choice.mismatched.first else { return nil }
-        let more = choice.mismatched.count - 1
-        return "Original quality isn't available because “\(first)”\(more > 0 ? " and \(more) more" : "") \(more > 0 ? "are" : "is") a different shape or rotation from your first clip."
-    }
-
-    private var note: String {
-        if choice.height == 0 {
-            return "Fastest, and keeps your exact video and sound. Some phones and apps may not play it. To share it or change the frame rate, choose another quality."
-        }
-        if choice.fps > usual {
-            return "Your footage is \(usual) fps, so \(choice.fps) fps repeats frames. It won't look any smoother."
-        }
-        let size = choice.height <= 720 ? "Smaller file, easier to share, but less sharp than the original."
-            : "Easy to share, and loses only a little quality. The file can be bigger than the original."
-        return size + (choice.fps != 0 && choice.fps < usual ? " Motion will look less smooth at \(choice.fps) fps." : "")
-    }
 }
