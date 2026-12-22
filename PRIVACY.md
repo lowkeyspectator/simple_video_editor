@@ -1,6 +1,6 @@
 # Privacy policy for Simple Video Editor
 
-Last updated: December 21, 2026
+Last updated: December 22, 2026
 
 This policy covers Simple Video Editor (simple_video_editor) for iPhone, iPad, Mac, Android and Windows.
 
@@ -10,7 +10,8 @@ This policy covers Simple Video Editor (simple_video_editor) for iPhone, iPad, M
 
 - On iPhone and iPad, its own copy of each video you add. On Android, a copy only when it couldn't open the original again later. On Mac and Windows, your videos stay where they are.
 - A copy of the footage that your highlights use, so they keep working if you delete the original video. The copy can be longer than the clip, and is sometimes the whole video.
-- Your highlights list: video names, start and end times, speed and volume.
+- If you add music, a copy of that file.
+- Your highlights list: video names, start and end times, speed, volume, fades and the name of the music.
 - Your settings, such as the chosen folder and how far one jump goes.
 - Small files that make the app faster, such as preview pictures.
 - On Windows, temporary copies of videos that Windows can't play correctly by itself, and a list of errors that can contain file names.
@@ -34,7 +35,7 @@ All of this happens on your device.
 
 - **When you send it.** If you share a video or save it to a cloud folder, the privacy policy of that app or service applies.
 - **When your device makes a backup,** for example to iCloud. What the app keeps can be part of it. We can't see your backups.
-- **On Windows, through Microsoft's software.** The Windows app is built with Microsoft's Windows App SDK. Its licence says that this software may collect information about you and how you use it, and send that to Microsoft. We don't receive it. [Microsoft's privacy statement](https://privacy.microsoft.com/privacystatement) explains more.
+- **On Windows, through Microsoft's software.** The Windows app is built with Microsoft's Windows App SDK. Its licence says that this software may collect information about you and how you use it, and send that to Microsoft. We don't receive it. [Microsoft's privacy statement](https://privacy.microsoft.com/privacystatement) explains more. In Windows 11, you can turn off optional diagnostic data under **Settings > Privacy & security > Diagnostics & feedback**.
 
 The app itself never connects to the internet. Links in the app open in your browser or in your device's app store.
 
@@ -44,7 +45,7 @@ If you get the app from a store, the store may give us download numbers. It may 
 
 ## Deleting your data
 
-You can remove clips at any time. The app deletes its copy of their footage later, usually one or two starts after that. To delete everything right away:
+You can remove clips and music at any time. The app deletes its copies of them later, usually one or two starts after that. To delete everything right away:
 
 - **iPhone, iPad and Android:** delete the app.
 - **Mac:** delete the app and the folder `simple_video_editor` in Movies.
