@@ -100,18 +100,22 @@ Check 'it closes' $app.WaitForExit(5000)
 [Hand]::Over($video, $kind)
 Check 'closed, it opens and shows that video' (Wait-For { (App).MainWindowTitle -like 'Final*simple_video_editor' } 30)
 
-"`nKeeping a clip of it and exporting that"
+"`nPlaying it, adding it to the highlights and exporting them"
 Add-Type -AssemblyName System.Windows.Forms
-Start-Sleep 3
-# A click on the video stops it there, and the keys that follow go to the window that was clicked.
+Start-Sleep 5
+# A click stops the video, and the keys that follow go to the window that was clicked.
 $window = [Desk]::Windows() | Where-Object Program -EQ simple_video_editor | Select-Object -First 1
 if (![Desk]::Click($window, $window.X + $window.Width / 2, $window.Y + $window.Height / 3)) { throw "Can't click on $window" }
 Start-Sleep 1
-[Windows.Forms.SendKeys]::SendWait('g')
+$at = (Find-Part $window 'Position in video').GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern).Current.Value
+Check "it plays, and a click stops it after $([Math]::Round($at, 1)) s" ($at -gt 1)
+# A video as short as this one is selected as a whole, and Enter adds what is selected.
+[Windows.Forms.SendKeys]::SendWait('{ENTER}')
 $list = "$videos\simple_video_editor\highlights.json"
 Check 'its highlights are in Videos' (Wait-For { Test-Path $list })
 [Windows.Forms.SendKeys]::SendWait('^e')
-Start-Sleep 2
+$null = Wait-For { Find-Part $window 'Export highlights' }
+Start-Sleep 1
 [Windows.Forms.SendKeys]::SendWait('{ENTER}')
 $place = Wait-For { [Desk]::Windows() | Where-Object { $_.Program -eq 'simple_video_editor' -and $_.Kind -eq '#32770' } }
 Check "Windows asks where to save the video: $place" $place
