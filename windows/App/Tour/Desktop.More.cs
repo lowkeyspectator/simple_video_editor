@@ -6,10 +6,36 @@ namespace SimpleVideoEditor.Tour;
 // What only the tour does. Desktop.cs is shared with the test of the whole app.
 internal static unsafe partial class Desktop
 {
+    [DllImport("shell32", CharSet = CharSet.Unicode)] private static extern nint ILCreateFromPathW(string path);
+    [DllImport("shell32")] private static extern uint ILGetSize(nint list);
+
+    /// <summary>How File Explorer describes files to a program: a count, where each description begins, and the descriptions, seen from the desktop.</summary>
+    private static MemoryStream Described(string[] files)
+    {
+        var all = files.Select(f =>
+        {
+            var list = ILCreateFromPathW(f);
+            var bytes = new byte[ILGetSize(list)];
+            Marshal.Copy(list, bytes, 0, bytes.Length);
+            Marshal.FreeCoTaskMem(list);
+            return bytes;
+        }).Prepend(new byte[2]).ToList();
+        var made = new MemoryStream();
+        var writer = new BinaryWriter(made);
+        writer.Write(files.Length);
+        var at = 4 + 4 * all.Count;
+        foreach (var bytes in all) { writer.Write(at); at += bytes.Length; }
+        foreach (var bytes in all) writer.Write(bytes);
+        return made;
+    }
+
     /// <summary>Drags files out of a small window of our own, as out of File Explorer, and lets them go. Returns what the program they fell on made of it.</summary>
     /// <param name="before">Called while they hang over the place.</param>
-    public static string DropFiles(string[] files, double x, double y, Action before)
+    /// <param name="plain">Only as a list of names, as some other programs do it.</param>
+    public static string DropFiles(string[] files, double x, double y, Action before, bool plain = false)
     {
+        var data = new System.Windows.Forms.DataObject(System.Windows.Forms.DataFormats.FileDrop, files);
+        if (!plain) data.SetData("Shell IDList Array", Described(files));
         var end = "the drag never began";
         var answers = new List<string>();
         var place = new Rectangle(Whole.Width - 260, Whole.Height - 220, 160, 100);
@@ -23,7 +49,7 @@ internal static unsafe partial class Desktop
             source.MouseDown += (_, _) =>
             {
                 end = "the drag goes on";
-                end = source.DoDragDrop(new System.Windows.Forms.DataObject(System.Windows.Forms.DataFormats.FileDrop, files), System.Windows.Forms.DragDropEffects.Copy).ToString();
+                end = source.DoDragDrop(data, System.Windows.Forms.DragDropEffects.Copy).ToString();
                 source.Close();
             };
             System.Windows.Forms.Application.Run(source);
@@ -42,11 +68,33 @@ internal static unsafe partial class Desktop
         return $"on the way {string.Join(", ", answers)}, in the end {end}";
     }
 
-    /// <summary>Presses a key for whatever window is in front, such as one of Windows' own that the app has opened.</summary>
-    public static void Anywhere(ushort key)
+    /// <summary>Does something while a key is down.</summary>
+    public static void Holding(ushort key, Action what)
     {
-        Send(new Input { Type = 1, Key = key, Scan = (ushort)MapVirtualKeyW(key, 0) }, new Input { Type = 1, Key = key, Scan = (ushort)MapVirtualKeyW(key, 0), KeyFlags = 2 });
-        Thread.Sleep(600);
+        Type(new Input { Type = 1, Key = key, Scan = (ushort)MapVirtualKeyW(key, 0) });
+        Thread.Sleep(40);
+        what();
+        Thread.Sleep(40);
+        Send(new Input { Type = 1, Key = key, Scan = (ushort)MapVirtualKeyW(key, 0), KeyFlags = 2 });
+    }
+
+    /// <summary>One of the two buttons on the side of a mouse.</summary>
+    public static void Side(double x, double y, bool forward)
+    {
+        Point(x, y);
+        Send(At(x, y, 0x80, forward ? 2 : 1));
+        Thread.Sleep(40);
+        Send(At(x, y, 0x100, forward ? 2 : 1));
+    }
+
+    [DllImport("user32")] private static extern bool PostMessageW(nint window, uint message, nint w, nint l);
+
+    /// <summary>Closes the share window that the app has opened over itself, as its own X does.</summary>
+    public static void CloseShare(double x, double y)
+    {
+        var window = GetAncestor(WindowFromPoint(new() { X = (int)x, Y = (int)y }), 2);
+        if (Kind(window) == "ApplicationFrameWindow") PostMessageW(window, 0x10, 0, 0);
+        Thread.Sleep(1500);
     }
 
     // MARK: Fingers

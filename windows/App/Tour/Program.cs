@@ -102,12 +102,14 @@ void Part(string name, Action run)
 {
     if (parts.Length > 0 && !parts.Contains(name)) return;
     var clock = Stopwatch.StartNew();
+    var began = DateTime.Now;
     Console.WriteLine($"\n{name}");
     Desktop.Uncover();
     try { run(); }
     catch (Exception e)
     {
         Check(false, $"{name}: {e.Message}\n{e.StackTrace}");
+        Console.WriteLine(Crashes(began));
         if (File.Exists(Path.Combine(Out, "failed.png"))) File.Move(Path.Combine(Out, "failed.png"), Path.Combine(Out, $"failed-{name}.png"), true);
     }
     foreach (var notes in Directory.GetFiles(root, "problems.txt", SearchOption.AllDirectories))
@@ -124,9 +126,11 @@ Part("start", () =>
     foreach (var name in (string[])["first", "again", "dark"])
     {
         Desktop.Dark(name == "dark");
+        var clock = Stopwatch.StartNew();
         using var app = Launch(exe, home);
+        var appears = Appears(app, clock);
         var changes = Film($"start-{name}", 4);
-        if (changes.Length > 0) Console.WriteLine($"        {name}: the window appears after {changes[0]:0} ms, and its last picture {changes[^1] - changes[0]:0} ms later");
+        Console.WriteLine($"        {name}: the window appears after {appears.Result:0} ms, and the last change comes {changes.LastOrDefault() - appears.Result:0} ms later");
         app.CloseMainWindow();
         if (!app.WaitForExit(8000)) app.Kill();
     }
@@ -142,6 +146,23 @@ Part("welcome", () =>
     Desktop.Dark(true);
     app.Shot("welcome-dark");
     app.Close();
+    // On GitHub's machines the Videos folder is nobody's.
+    if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") return;
+    var old = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "Holiday highlights.mp4");
+    File.Copy(Directory.GetFiles(videos, "Beach*")[0], old, true);
+    try
+    {
+        using var second = new Session(exe, Home("welcome", empty));
+        second.Size(1280, 800);
+        Check(second.Has("Use “Holiday highlights.mp4”"), "highlights that were made earlier are offered");
+        second.Shot("welcome-existing");
+        second.Click("Use “Holiday highlights.mp4”");
+        Check(second.Has("Show your clip"), "and one click takes them in");
+        Rest(0.5);
+        second.Shot("welcome-taken");
+        second.Close();
+    }
+    finally { File.Delete(old); }
 });
 
 Part("library", () =>
@@ -227,6 +248,18 @@ Part("watch", () =>
     Rest(0.4);
     var step = app.Value(app.Get("Position in video")) - now;
     Check(step is > 0.03 and < 0.06, $"Shift and an arrow go one frame ({step:0.000} s)");
+    double Moves(Action what)
+    {
+        var from = app.Value(app.Get("Position in video"));
+        what();
+        Rest(0.5);
+        return app.Value(app.Get("Position in video")) - from;
+    }
+    step = Moves(() => Desktop.Wheel(660, 320, -1));
+    var ten = Moves(() => Desktop.Holding(Shift, () => Desktop.Wheel(660, 320, -1)));
+    Check(step is > 0.03 and < 0.06 && ten is > 0.3 and < 0.5, $"the wheel goes one frame ({step:0.000} s), and ten with Shift ({ten:0.000} s)");
+    step = Moves(() => Desktop.Side(660, 320, forward: false));
+    Check(step is < -0.15 and > -0.35, $"the button on the side of the mouse goes back a little ({step:0.00} s)");
     var box = app.Get("Position in video").Current.BoundingRectangle;
     Desktop.Click(box.X + box.Width / 2, box.Y + box.Height / 2);
     Rest(0.6);
@@ -293,6 +326,11 @@ Part("trim", () =>
     app.Click("Zoom in");
     Rest(0.8);
     app.Shot("zoomed");
+    double Wide() => Middle(app.Get("End of the clip")).X - Middle(app.Get("Start of the clip")).X;
+    var wide = Wide();
+    Desktop.Holding(Ctrl, () => Desktop.Wheel(660, 320, 2));
+    Rest(0.6);
+    Check(Wide() > wide * 1.2, $"Ctrl and the wheel zoom the strip (the clip was {wide:0} wide and is {Wide():0})");
     app.Keys(Enter);
     Check(app.Has("Clip 1 added"), "Enter adds the clip");
     app.Click("Trim");
@@ -353,6 +391,41 @@ Part("clips", () =>
     app.Close();
 });
 
+Part("editing", () =>
+{
+    Desktop.Dark(true);
+    var home = Home("editing", videos);
+    File.WriteAllText(Path.Combine(home, "highlights.json"), System.Text.Json.JsonSerializer.Serialize(new { shots = new[] { Saved(Directory.GetFiles(videos, "City*")[0], 2, 9, 16), Saved(Directory.GetFiles(videos, "Beach*")[0], 3, 9, 18) } }));
+    using var app = new Session(exe, home);
+    app.Size(1280, 860);
+    app.Click("Show all 2 clips");
+    app.RightClick("Clip 1 of 2*");
+    app.Click("Clip speed");
+    app.Click("0.5×");
+    Check(app.Has("Clip 1 of 2, City at night, 14.0 s, 0.5×"), "a clip can play in slow motion");
+    app.RightClick("Clip 2 of 2*");
+    app.Click("Clip volume");
+    app.Shot("volume-menu");
+    app.Click("Muted");
+    Check(app.Has("Clip 2 of 2, Beach day, 6.0 s, Muted"), "and another one without its sound");
+    app.Shot("clip-choices");
+    app.Click("Clip 2 of 2*");
+    app.Get("Go back, Trim clip 2");
+    app.Get("Start of the clip");
+    app.Letter('l');
+    Rest(0.5);
+    app.Letter('s');
+    Check(app.Has("Split in two") && app.Has("Show all 3 clips"), "S splits the open clip");
+    app.Shot("split");
+    app.Keys(Ctrl, 'Z');
+    Check(app.Has("Show all 2 clips"), "Ctrl+Z undoes it");
+    app.Keys(Ctrl, 'Y');
+    Check(app.Has("Show all 3 clips"), "Ctrl+Y does it again");
+    app.Keys(0x2E);
+    Check(app.Has("Show all 2 clips"), "Delete removes the open clip");
+    app.Close();
+});
+
 Part("export", () =>
 {
     Desktop.Dark(true);
@@ -392,7 +465,7 @@ Part("export", () =>
     app.Click("Share…", ControlType.Button);
     Rest(3);
     using (var picture = Desktop.Capture(Desktop.Whole)) picture.Save(Path.Combine(Out, "share.png"));
-    Desktop.Anywhere(Esc);
+    Desktop.CloseShare(660, 440);
     app.Click("Done");
     app.Close();
 });
@@ -451,6 +524,7 @@ Part("touch", () =>
     Rest(0.4);
     Console.WriteLine($"        the letter L goes {Time() - now:0.000} s");
     app.Shot("touch-swiped");
+    Console.WriteLine($"        the focus went to {File.ReadAllText(Path.Combine(root, "main", "focus.txt"))[^200..]}");
     app.Letter('i');
     var start = app.Value(app.Get("Start of the clip"));
     Rest(1);
@@ -484,6 +558,9 @@ Part("dropped", () =>
     var (x, y) = Middle(app.Get("Clip 2 of 2*"));
     Desktop.DropFiles([Directory.GetFiles(videos, "Riding*")[0]], x, y - 24, () => app.Shot("drop-between"));
     Check(app.Has("Clip 2 of 3, Riding over the pass*"), "or between two clips");
+    end = Desktop.DropFiles([Directory.GetFiles(videos, "Dancing*")[0]], x, y - 24, () => { }, plain: true);
+    Check(app.Has("Clip 2 of 4, Dancing in the hall*", 4), $"also from programs that only give the names ({end})");
+    Console.WriteLine($"        the app was offered:\n{File.ReadAllText(Path.Combine(root, "dropped", "offered.txt"))}");
     app.Keys(Esc);
     app.RightClick("Watch video, Sunset on the lake*");
     app.Click("Show in File Explorer");
@@ -504,10 +581,12 @@ Part("many", () =>
     var all = Directory.GetFiles(videos, "*.mp4");
     for (var i = 0; i < 600; i++) Desktop.Link(Path.Combine(folder, $"Holiday {i + 1:000}.mp4"), all[i % all.Length]);
     var home = Home("many", folder);
+    var clock = Stopwatch.StartNew();
     using (var first = Launch(exe, home))
     {
+        var appears = Appears(first, clock);
         var changes = Film("start-many", 4);
-        if (changes.Length > 0) Console.WriteLine($"        with 600 videos the window appears after {changes[0]:0} ms, and its last picture {changes[^1] - changes[0]:0} ms later");
+        Console.WriteLine($"        with 600 videos the window appears after {appears.Result:0} ms, and the last change comes {changes.LastOrDefault() - appears.Result:0} ms later");
         first.CloseMainWindow();
         first.WaitForExit(8000);
     }

@@ -27,11 +27,14 @@ public sealed partial class MainView
     /// <summary>A menu needs its keys itself, though they come by here first.</summary>
     private bool MenuOpen => VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Any(p => p.Child is MenuFlyoutPresenter);
 
-    /// <summary>A finger can leave the focus on something that has gone, and then no key would arrive here.</summary>
+    /// <summary>A tap can leave the focus on something that has gone, or on what is around this view, and then letters wouldn't arrive here.</summary>
     private void KeepFocus()
     {
-        if (dialogs.Any || MenuOpen || FocusManager.GetFocusedElement(XamlRoot) is UIElement at && at.XamlRoot is not null && MainWindow.Shown(at)) return;
-        TakeFocus();
+        if (dialogs.Any || MenuOpen) return;
+        var at = FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
+        if (at is null || !MainWindow.Shown(at)) { TakeFocus(); return; }
+        while (at is not null && at != this) at = VisualTreeHelper.GetParent(at);
+        if (at is null) TakeFocus();
     }
 
     private void TakeFocus() => (cinema is { Active: true } ? cinema : (Control)this).Focus(FocusState.Programmatic);
