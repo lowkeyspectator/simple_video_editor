@@ -34,6 +34,20 @@ public class MovieTests
         for (var i = 0; i < times.Length; i++) Assert.Equal(times[i], info.Frames.At(i), 1.1e-5);
     }
 
+    [Theory, InlineData("x264.mp4", 20), InlineData("early.mp4", 13.9), InlineData("fragmented.mp4", 20), InlineData("camera.mov", 20), InlineData("silent.mp4", 0)]
+    public void KnowsWhereTheSoundEnds(string name, double end) =>
+        Assert.InRange(MediaInfo.From(Movie.Read(Samples.Get(name)))!.SoundEnd, end - 0.05, end + 0.15);
+
+    /// <summary>Windows plays such a video in an odd way, so nobody knows when it is at the end, unless there is a plain copy.</summary>
+    [Fact]
+    public void DoesNotGuessWhereSoundFromSeveralPartsEnds()
+    {
+        var info = MediaInfo.From(Movie.Read(Samples.Other("apple-original.mp4")))!;
+        Assert.True(info.Movie!.Sound!.Timeline.Length > 1);
+        Assert.Equal(0, info.SoundEnd);
+        Assert.Equal(info.Duration, (info with { Playable = "copy.mp4" }).SoundEnd, 0.1);
+    }
+
     [Fact]
     public void JoiningNeverTrustsAnIndexWithGaps()
     {

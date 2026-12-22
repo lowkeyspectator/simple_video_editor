@@ -117,9 +117,10 @@ internal static class Exports
             FileStream? busy = null;
             var reel = await Plan(engine, [new("x264.mp4", 3.5, 5)]);
             // Somebody opens the old video while the new one is being made.
-            try { await engine.ExportAsync(reel, Small, target, new Direct(v => { if (v > 0.5) busy ??= File.OpenRead(target); })); Check.That(false, "replaced it anyway"); }
-            catch (EditorException e) { Check.Note(e.Message); }
+            string made;
+            try { made = await engine.ExportAsync(reel, Small, target, new Direct(v => { if (v > 0.5) busy ??= File.OpenRead(target); })); }
             finally { busy?.Dispose(); }
+            Check.That(made == Path.Combine(folder, "Game 2.mp4"), $"says that the new one is {made}");
             Check.That(File.ReadAllText(target) == "the old one", "the old file is gone");
             Check.That(Directory.GetFiles(folder).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal).SequenceEqual(["Game 2.mp4", "Game.mp4"]), "the folder holds " + string.Join(", ", Directory.GetFiles(folder)));
             Check.Near(Movie.Read(Path.Combine(folder, "Game 2.mp4")).Duration, 1.5, 0.05, "length");
@@ -134,7 +135,7 @@ internal static class Exports
             var file = Path.Combine(Folder, name + ".mp4");
             var reported = new List<double>();
             var watch = Stopwatch.StartNew();
-            await engine.ExportAsync(reel, settings, file, new Direct(reported.Add));
+            Check.That(await engine.ExportAsync(reel, settings, file, new Direct(reported.Add)) == file, "has another name");
             var took = watch.Elapsed.TotalSeconds;
             Verify(reel, settings, file, took);
             Check.That(reported.Count > (took > 1 ? 3 : 0) && reported.Zip(reported.Skip(1)).All(p => p.Second >= p.First) && reported[^1] <= 1, "the progress jumps about: " + string.Join(" ", reported.Take(20).Select(r => r.ToString("0.00"))));

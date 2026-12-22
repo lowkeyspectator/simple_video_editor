@@ -13,7 +13,8 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
     public Func<bool, Gpu> Make { get; init; } = software => new Gpu(software);
 
     /// <summary>Writes it next to the destination first, and replaces what is there only once it is complete and checked.</summary>
-    public void Run(string destination)
+    /// <returns>Where it is.</returns>
+    public string Run(string destination)
     {
         var folder = Path.GetDirectoryName(Path.GetFullPath(destination))!;
         var draft = Path.Combine(folder, $".simple_video_editor-{Guid.NewGuid():N}.mp4");
@@ -41,7 +42,7 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
             }
             else Convert(draft);
             File.SetAttributes(draft, FileAttributes.Archive);
-            Keep(draft, destination);
+            return Keep(draft, destination);
         }
         catch (Exception e) when (e is not (OperationCanceledException or EditorException)) { throw Explain(e, folder); }
         finally { Delete(draft); }
@@ -64,19 +65,20 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
             try { File.Delete(old); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    private static void Keep(string draft, string destination)
+    /// <returns>Where it is now.</returns>
+    private static string Keep(string draft, string destination)
     {
         // Virus scanners like to look at new files, which takes them a moment.
         for (var left = 20; left > 0; left--)
         {
-            try { File.Move(draft, destination, overwrite: true); return; }
+            try { File.Move(draft, destination, overwrite: true); return destination; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Thread.Sleep(100); }
         }
         // Somebody opened the old file in the meantime. That is no reason to throw away the new one.
         var name = Path.GetFileNameWithoutExtension(destination);
         var free = Enumerable.Range(2, 1000).Select(n => Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination))!, $"{name} {n}.mp4")).First(f => !File.Exists(f));
         File.Move(draft, free);
-        throw new EditorException($"“{Path.GetFileName(destination)}” is open in another app, so the finished video is called “{Path.GetFileName(free)}” instead.");
+        return free;
     }
 
     private static void Delete(string file)
@@ -209,7 +211,7 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
                 try
                 {
                     var files = reel.Pieces.Select(p => p.Source).DistinctBy(s => s.File).ToDictionary(s => s.File);
-                    foreach (var block in Mixdown.Render(reel, file => new SoundReader(files[file].Playable, files[file].SoundLead), stop.Token)) ready.Add(block, stop.Token);
+                    foreach (var block in Mixdown.Render(reel, file => new SoundReader(files[file]), stop.Token)) ready.Add(block, stop.Token);
                 }
                 finally { ready.CompleteAdding(); }
             }, stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);

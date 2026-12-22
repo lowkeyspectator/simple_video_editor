@@ -26,6 +26,8 @@ public sealed record MediaInfo
     /// </summary>
     public double Lead { get; init; }
     public double SoundLead { get; init; }
+    /// <summary>Until when the file is sure to have sound. 0 when its index doesn't tell.</summary>
+    public double SoundEnd => Movie?.Sound is { } sound && (sound.Timeline.Length == 1 || Playable != File) ? sound.Duration : 0;
 
     /// <summary>
     /// What the file's index says, for MP4 and MOV. Other kinds can be played and converted, but not copied piece by
@@ -171,7 +173,8 @@ public interface IMedia
     Task<float[][]?> LevelsAsync(string file, int first, int blocks, CancellationToken cancel = default) => Task.FromResult<float[][]?>(null);
 
     /// <summary>Writes the finished video. The file at the destination is only replaced once the new one is complete and checked.</summary>
-    Task ExportAsync(Reel reel, ExportSettings settings, string destination, IProgress<double>? progress = null, CancellationToken cancel = default);
+    /// <returns>Where it is. When another app has the old file open, that is a new one next to it.</returns>
+    Task<string> ExportAsync(Reel reel, ExportSettings settings, string destination, IProgress<double>? progress = null, CancellationToken cancel = default);
 
     /// <summary>Whether this PC can make HEVC video, which is smaller.</summary>
     bool MakesSmaller { get; }

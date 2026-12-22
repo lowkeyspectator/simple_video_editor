@@ -19,6 +19,8 @@ aac="-c:a aac -b:a 96k"
   from -ss 3.5 -i x264.mp4 -c copy trimmed.mp4 &
   # The sound begins half a second late.
   from -i x264.mp4 -itsoffset 0.5 -i x264.mp4 -map 0:v -map 1:a -c copy late.mp4 &
+  # The sound ends six seconds before the pictures.
+  from -i x264.mp4 -t 13.9 -i x264.mp4 -map 0:v -map 1:a -c copy early.mp4 &
   from -i x264.mp4 -c copy -an silent.mp4 &
   wait
 ) &

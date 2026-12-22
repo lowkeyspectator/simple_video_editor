@@ -1203,7 +1203,7 @@ internal static class PlayerTests
     {
         public Task<MediaInfo> OpenAsync(string file, CancellationToken cancel) => Task.FromResult(files[file]);
         public Task<IReadOnlyList<double>> MomentsAsync(string file, CancellationToken cancel) => throw new NotSupportedException();
-        public Task ExportAsync(Reel reel, ExportSettings settings, string destination, IProgress<double>? progress, CancellationToken cancel) => throw new NotSupportedException();
+        public Task<string> ExportAsync(Reel reel, ExportSettings settings, string destination, IProgress<double>? progress, CancellationToken cancel) => throw new NotSupportedException();
         public bool MakesSmaller => false;
     }
 

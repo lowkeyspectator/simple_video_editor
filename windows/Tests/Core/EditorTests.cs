@@ -421,6 +421,22 @@ public class EditorTests
     });
 
     [Fact]
+    public void AnExportThatHadToTakeAnotherNameIsFinishedAllTheSame() => Run(async (bench, editor) =>
+    {
+        await Open(bench);
+        editor.Select(100, 110);
+        editor.AddSelection();
+        await editor.StartExportAsync();
+        var choice = Assert.IsType<ExportStage.Options>(editor.Export).Choice;
+        // Another app has the old video open, so the new one is next to it.
+        string wanted = Path.Combine(bench.Folder, "Game.mp4"), made = Path.Combine(bench.Folder, "Game 2.mp4");
+        bench.Media.Instead = made;
+        await editor.ExportAsync(choice, wanted);
+        Assert.Equal(new ExportStage.Done(made, 7, "“Game.mp4” is open in another app, so the new video has another name."), editor.Export);
+        Assert.Null(editor.Problem);
+    });
+
+    [Fact]
     public void ExportsCanBeCancelledAndCanFail() => Run(async (bench, editor) =>
     {
         await Open(bench);

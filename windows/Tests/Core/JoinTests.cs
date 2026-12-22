@@ -170,6 +170,7 @@ public abstract class Joining(ITestOutputHelper log)
     {
         "av1.mp4" => [(1.2, 2.5), (4.1, 5.9), (0, 1.5)],
         "fast60.mp4" or "big.mp4" => [(3.5, 5), (7.2, 9.2), (1.1, 2)],
+        "early.mp4" => [(12.5, 15.2), (16, 17), (6.6, 8)],      // where the sound ends, after that, and before
         _ => [(3.5, 5), (10.2, 12.2), (7.1, 8)],
     };
 
@@ -237,7 +238,7 @@ public abstract class Joining(ITestOutputHelper log)
     /// <summary>Those whose pictures can be made again, as the app does with Windows' help.</summary>
     public static TheoryData<string> Common => new()
     {
-        "count30.mp4", "x264.mp4", "x264.mov", "fragmented.mp4", "trimmed.mp4", "late.mp4", "silent.mp4", "long.mp4", "hevc.mp4", "hevc-open.mp4", "hdr.mp4",
+        "count30.mp4", "x264.mp4", "x264.mov", "fragmented.mp4", "trimmed.mp4", "late.mp4", "early.mp4", "silent.mp4", "long.mp4", "hevc.mp4", "hevc-open.mp4", "hdr.mp4",
         "rotated.mp4", "tall.mp4", "uneven.mp4", "ntsc.mp4", "mono44.mp4", "surround.mp4", "fast60.mp4", "big.mp4",
     };
 
