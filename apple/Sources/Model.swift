@@ -187,12 +187,11 @@ private struct Project: Codable { var shots: [Shot] }
             for s in shots { if let c = s.copy { made[s.id] = [c] } }
             // Keep whatever the list or its backup still refers to.
             let old = (try? JSONDecoder().decode(Project.self, from: Data(contentsOf: backup)))?.shots ?? []
-            let used = Set((shots + old).compactMap { $0.copy?.file }), copies = copies
-            Task.detached(priority: .background) {
-                let ours = /[0-9a-f]{16}\.\w+|[0-9A-F\-]{36}-\d+-\d+\.mov|\.tmp-.+/
-                for f in (try? fm.contentsOfDirectory(atPath: copies.path)) ?? [] where !used.contains(f) && f.wholeMatch(of: ours) != nil {
-                    try? fm.removeItem(at: copies.appendingPathComponent(f))
-                }
+            let used = Set((shots + old).compactMap { $0.copy?.file })
+            // Not in the background: done later, it could take away a copy that was only just made.
+            let ours = /[0-9a-f]{16}\.\w+|[0-9A-F\-]{36}-\d+-\d+\.mov|\.tmp-.+/
+            for f in (try? fm.contentsOfDirectory(atPath: copies.path)) ?? [] where !used.contains(f) && f.wholeMatch(of: ours) != nil {
+                try? fm.removeItem(at: copies.appendingPathComponent(f))
             }
             // The list as it was when the app opened, in case something goes wrong later.
             if !shots.isEmpty { try? data.write(to: backup, options: .atomic) }
