@@ -40,6 +40,8 @@ internal static class WriterFacts
             using var pictures = new PictureReader(video, gpu);
             using var ears = sound ? new SoundReader(video.Playable, video.SoundLead) : null;
             ears?.Seek(0);
+            using var sounds = new SoundEncoder();
+            using var packets = ears is null ? null : sounds.Pack(Heard(ears)).GetEnumerator();
             for (var i = 0; i < count; i++)
             {
                 var from1 = watch.Elapsed.TotalSeconds;
@@ -56,12 +58,8 @@ internal static class WriterFacts
                 decoding += from2 - from1;
                 waiting += from4 - from3;
                 drawing += from3 - from2 + from5 - from4;
-                while (ears is not null && encoder.SoundTime < encoder.Time + 0.5 && ears.Read() is var (at, samples))
-                {
-                    // Nothing before the beginning.
-                    var skip = Math.Max(0, (int)Math.Round(-at * ears.Rate) * 2);
-                    if (skip < samples.Length) encoder.Add(samples.Span[skip..]);
-                }
+                // Always a little ahead of the pictures, or Windows waits with writing them, and soon has no empty one left.
+                while (packets is not null && encoder.SoundTime < encoder.Time + 0.5 && packets.MoveNext()) encoder.Add(packets.Current);
             }
             var fed = watch.Elapsed.TotalSeconds;
             encoder.Finish();
@@ -90,6 +88,16 @@ internal static class WriterFacts
         var blocks = new List<(double, float[])>();
         while (heard.Read() is var (when, some)) blocks.Add((when, some.ToArray()));
         Check.Note($"sound in Windows' own time: starts {blocks[0].Item1:0.0000}, beeps {string.Join(" ", Seen.Listen(blocks, heard.Rate, heard.Channels).Select(b => $"{b.At:0.0000}"))}");
+    }
+
+    /// <summary>The sound of a video, without anything before its beginning.</summary>
+    private static IEnumerable<ReadOnlyMemory<float>> Heard(SoundReader ears)
+    {
+        while (ears.Read() is var (at, samples))
+        {
+            var skip = Math.Max(0, (int)Math.Round(-at * ears.Rate) * 2);
+            if (skip < samples.Length) yield return samples[skip..];
+        }
     }
 
     /// <summary>To some graphics chips the usual quality may be nearly lossless. Here it is the recording that seems to have hardly any bits.</summary>

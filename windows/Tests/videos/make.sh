@@ -22,6 +22,11 @@ aac="-c:a aac -b:a 96k"
   # The sound ends six seconds before the pictures.
   from -i x264.mp4 -t 13.9 -i x264.mp4 -map 0:v -map 1:a -c copy early.mp4 &
   from -i x264.mp4 -c copy -an silent.mp4 &
+  # Many hands, close and loud, as Tests/Media/SoundEncoderTests.cs claps: as it is, and as a phone packs it.
+  clap="(random(0)*2-1)*lt(mod(n,280),18)"
+  for as in "mov pcm_s16le" "mp4 aac"; do
+    from -i x264.mp4 -f lavfi -i "aevalsrc='$clap|if(eq(n,0),st(0,7));$clap':s=48000:d=14" -map 0:v -map 1:a -t 14 -c:v copy -c:a ${as#* } -b:a 256k claps.${as% *} &
+  done
   wait
 ) &
 from -i count30.mp4 -c:v libx264 -preset veryfast -crf 26 -g 300 -keyint_min 300 -sc_threshold 0 -bf 3 $aac long.mp4 &
@@ -68,5 +73,7 @@ from -f lavfi -i "testsrc2=size=320x180:rate=10:duration=120" -f lavfi -i "aeval
   from -i song.wav -ar 22050 -ac 1 -c:a pcm_s24le mono.wav
   from -i song.wav -af "pan=5.1|c0=c0|c1=c1|c2=0*c0|c3=0*c0|c4=0*c0|c5=0*c0" -c:a aac -b:a 320k surround.m4a
 ) &
+# Somebody who speaks, with pauses. Not every ffmpeg can.
+( mkdir -p voices; from -f lavfi -i "flite=voice=slt:text='What a shot. Look at that, straight over the fence! Six runs, and the crowd goes wild. Now, here he comes again. Short and wide, and that is out. Caught at the back. What a match this is, stay with us.'" -ar 48000 -ac 2 -t 14 voices/speech.wav || rm -f voices/speech.wav ) &
 fail=0; for job in $(jobs -p); do wait "$job" || fail=1; done
 ls -l . songs; exit $fail

@@ -161,7 +161,7 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
                 encoder.Add(blank);
             }
             // The sound stays a little ahead, because the file holds both side by side.
-            while (sound is not null && encoder.SoundTime < encoder.Time + 0.5 && Next() is { } block) encoder.Add(block.Span);
+            while (sound is not null && encoder.SoundTime < encoder.Time + 0.5 && Next() is { } packet) encoder.Add(packet.Span);
             progress?.Report(Math.Min(1, encoder.Time / reel.Duration) * 0.96);
 
             void Draw(Com<IMFSample> blank)
@@ -181,17 +181,17 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
         while (Next() is { } rest) encoder.Add(rest.Span);
         encoder.Finish();
 
-        ReadOnlyMemory<float>? Next()
+        ReadOnlyMemory<byte>? Next()
         {
             try { return sound?.Next(); }
             catch { hopeless = true; throw; }
         }
     }
 
-    /// <summary>Mixes the sound on a thread of its own, a few seconds ahead.</summary>
+    /// <summary>Mixes the sound and turns it into packets on a thread of its own, a few seconds ahead.</summary>
     private sealed class Ahead : IDisposable
     {
-        private readonly BlockingCollection<ReadOnlyMemory<float>> ready = new(30);
+        private readonly BlockingCollection<ReadOnlyMemory<byte>> ready = new(140); // about three seconds
         private readonly CancellationTokenSource stop;
         private readonly Task work;
 
@@ -203,16 +203,18 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
                 try
                 {
                     var files = reel.Pieces.Select(p => p.Source).DistinctBy(s => s.File).ToDictionary(s => s.File);
-                    foreach (var block in Mixdown.Render(reel, file => files.TryGetValue(file, out var video) ? Sounds.Open(video) : Songs.Open(file), stop.Token)) ready.Add(block, stop.Token);
+                    using var sounds = new SoundEncoder();
+                    foreach (var packet in sounds.Pack(Mixdown.Render(reel, file => files.TryGetValue(file, out var video) ? Sounds.Open(video) : Songs.Open(file), stop.Token)))
+                        ready.Add(packet, stop.Token);
                 }
                 finally { ready.CompleteAdding(); }
             }, stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
 
         /// <summary>Null at the end.</summary>
-        public ReadOnlyMemory<float>? Next()
+        public ReadOnlyMemory<byte>? Next()
         {
-            if (ready.TryTake(out var block, Timeout.Infinite)) return block;
+            if (ready.TryTake(out var packet, Timeout.Infinite)) return packet;
             work.GetAwaiter().GetResult();      // passes on whatever went wrong
             return null;
         }

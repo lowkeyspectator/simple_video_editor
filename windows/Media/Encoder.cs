@@ -121,19 +121,10 @@ internal sealed unsafe class Encoder : IDisposable
 
     private uint AddSound()
     {
-        using var made = Mf.Type(PInvoke.MFMediaType_Audio, PInvoke.MFAudioFormat_AAC);
-        using var given = Mf.Type(PInvoke.MFMediaType_Audio, PInvoke.MFAudioFormat_PCM);
-        foreach (var type in new[] { made, given })
-        {
-            type.Ptr->SetUINT32(PInvoke.MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
-            type.Ptr->SetUINT32(PInvoke.MF_MT_AUDIO_SAMPLES_PER_SECOND, Rate);
-            type.Ptr->SetUINT32(PInvoke.MF_MT_AUDIO_NUM_CHANNELS, 2);
-        }
-        made.Ptr->SetUINT32(PInvoke.MF_MT_AUDIO_AVG_BYTES_PER_SECOND, ExportSettings.SoundBits / 8);
-        given.Ptr->SetUINT32(PInvoke.MF_MT_AUDIO_BLOCK_ALIGNMENT, 4);
-        given.Ptr->SetUINT32(PInvoke.MF_MT_AUDIO_AVG_BYTES_PER_SECOND, Rate * 4);
-        sink.Ptr->AddStream(made, out var stream);
-        sink.Ptr->SetInputMediaType(stream, given, null);
+        using var kind = SoundEncoder.Kind();
+        sink.Ptr->AddStream(kind, out var stream);
+        // The same type on the way in, so the packets are stored as they are.
+        sink.Ptr->SetInputMediaType(stream, kind, null);
         return stream;
     }
 
@@ -193,26 +184,25 @@ internal sealed unsafe class Encoder : IDisposable
         long Ticks(long n) => (n * 10_000_000 * seconds + count / 2) / count;
     }
 
-    /// <summary>Hands in the next bit of 48 kHz stereo sound.</summary>
-    public void Add(ReadOnlySpan<float> samples)
+    /// <summary>Hands in the next packet of 48 kHz stereo sound. Each one is 1024 samples.</summary>
+    public void Add(ReadOnlySpan<byte> packet)
     {
-        var bytes = (uint)samples.Length * 2;
         IMFMediaBuffer* memory;
-        PInvoke.MFCreateMemoryBuffer(bytes, &memory).ThrowOnFailure();
+        PInvoke.MFCreateMemoryBuffer((uint)packet.Length, &memory).ThrowOnFailure();
         using var buffer = new Com<IMFMediaBuffer>(memory);
         memory->Lock(out var data, out _, out _);
-        var to = new Span<short>(data, samples.Length);
-        for (var i = 0; i < samples.Length; i++) to[i] = (short)MathF.Round(Math.Clamp(samples[i], -1, 1) * 32767);
+        packet.CopyTo(new Span<byte>(data, packet.Length));
         memory->Unlock();
-        memory->SetCurrentLength(bytes);
+        memory->SetCurrentLength((uint)packet.Length);
         IMFSample* made;
         PInvoke.MFCreateSample(&made).ThrowOnFailure();
         using var sample = new Com<IMFSample>(made);
         made->AddBuffer(memory);
         made->SetSampleTime(heard * 10_000_000 / Rate);
-        made->SetSampleDuration(samples.Length / 2 * 10_000_000L / Rate);
+        made->SetSampleDuration(SoundEncoder.Frame * 10_000_000L / Rate);
+        ((IMFAttributes*)made)->SetUINT32(PInvoke.MFSampleExtension_CleanPoint, 1);
         sink.Ptr->WriteSample(sound, made);
-        heard += samples.Length / 2;
+        heard += SoundEncoder.Frame;
     }
 
     /// <summary>Waits for the encoder and completes the file.</summary>
