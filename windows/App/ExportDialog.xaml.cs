@@ -73,7 +73,7 @@ public sealed partial class ExportDialog : ContentDialog
         Rate.Items.Clear();
         foreach (var fps in (int[])[0, .. ExportSettings.Rates])
         {
-            Rate.Items.Add(new ComboBoxItem { Content = fps == 0 ? $"Same as footage ({choice!.Usual})" : $"{fps} fps", Tag = fps });
+            Rate.Items.Add(new ComboBoxItem { Content = fps == 0 ? choice!.UsualName : $"{fps} fps", Tag = fps });
             if (fps == choice!.Fps) Rate.SelectedIndex = Rate.Items.Count - 1;
         }
         foreach (var shape in Enum.GetValues<Shape>())

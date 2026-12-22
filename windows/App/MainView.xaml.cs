@@ -27,19 +27,27 @@ public sealed partial class MainView : UserControl
         Stage.Visibility = Visibility.Collapsed;
         // Also when a button under the pointer handles the press itself.
         Root.AddHandler(PointerPressedEvent, new PointerEventHandler(Pressed), handledEventsToo: true);
-        Root.AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, KeepFocus)), handledEventsToo: true);
+        foreach (var end in (RoutedEvent[])[PointerReleasedEvent, PointerCanceledEvent, PointerCaptureLostEvent])
+            Root.AddHandler(end, new PointerEventHandler((_, _) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, KeepFocus)), handledEventsToo: true);
         editor.PropertyChanged += Changed;
         Library.Filled += () => filled.TrySetResult();
         Look.Desktop.TextScaleFactorChanged += (_, _) => DispatcherQueue.TryEnqueue(Fit);
         SizeChanged += (_, _) => Fit();
         LibraryCommands.SizeChanged += (_, _) => Fit();
         AppName.SizeChanged += (_, _) => Fit();
-        Loaded += (_, _) => { Fit(); Focus(FocusState.Programmatic); };
+        Loaded += (_, _) =>
+        {
+            XamlRoot.Changed += (_, _) => Fit();        // the window went to a screen with another scale
+            Fit();
+            Focus(FocusState.Programmatic);
+        };
     }
 
     private readonly TaskCompletionSource filled = new();
     /// <summary>Done once there is something to see.</summary>
     public Task Filled => filled.Task;
+
+    protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new AreaPeer(this);
 
     /// <summary>The window has an animation of its own when it opens. Ours only begin after that.</summary>
     public void Appeared() => Motion.Appear(Library, scale: 1.03f);
@@ -188,6 +196,7 @@ public sealed partial class MainView : UserControl
     {
         var width = ActualWidth;
         var right = window.ButtonsWidth;
+        Bar.Height = Drag.Height = window.ButtonsHeight;
         // Bigger text needs a wider window for the same words.
         var roomy = width / Look.TextScale;
         LibraryCommands.Margin = new(0, 0, right + 8, 0);

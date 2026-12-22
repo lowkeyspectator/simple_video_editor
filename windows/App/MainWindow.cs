@@ -34,6 +34,12 @@ public sealed partial class MainWindow : Window
         // Movement along the title bar doesn't reach the view by itself.
         edge.PointerMoved += (_, e) => View.TitleBarMoved(e.Point);
         View.ActualThemeChanged += (_, _) => DressButtons();
+        // Meanwhile a drive may have been plugged in, or a folder changed that Windows can't watch.
+        Activated += (_, e) =>
+        {
+            if (e.WindowActivationState == WindowActivationState.Deactivated) away = true;
+            else if (away) { away = false; App.Editor.Refresh(); }
+        };
         AppWindow.Changed += (_, e) => Moved(e);
         AppWindow.Closing += async (_, e) =>
         {
@@ -70,7 +76,7 @@ public sealed partial class MainWindow : Window
 #if DRIVE
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? each;     // it stops when nobody holds it
 #endif
-    private bool asking;
+    private bool asking, away;
 
     /// <summary>
     /// Opens the window, but lets it be seen only with everything in it. Otherwise it is an empty white sheet first,
@@ -142,11 +148,16 @@ public sealed partial class MainWindow : Window
     }
 
     public bool Full => AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
-    public void ToggleFull() => AppWindow.SetPresenter(Full ? AppWindowPresenterKind.Overlapped : AppWindowPresenterKind.FullScreen);
+    public void ToggleFull()
+    {
+        var full = !Full;
+        Native.Frameless(Handle, full);
+        AppWindow.SetPresenter(full ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Overlapped);
+    }
 
     // MARK: The title bar
 
-    private double buttons = 138;
+    private double buttons = 138, tall = 48;
 
     /// <summary>Room for the minimise, maximise and close buttons, also while they are hidden, so nothing moves when they come back.</summary>
     public double ButtonsWidth
@@ -155,6 +166,16 @@ public sealed partial class MainWindow : Window
         {
             if (AppWindow.TitleBar.RightInset is > 0 and var inset) buttons = inset / Scale;
             return Full ? 0 : buttons;
+        }
+    }
+
+    /// <summary>At some scales Windows makes these buttons smaller than it says. Ours still have to be in line with them.</summary>
+    public double ButtonsHeight
+    {
+        get
+        {
+            if (AppWindow.TitleBar.Height is > 0 and var height) tall = height / Scale;
+            return tall;
         }
     }
 

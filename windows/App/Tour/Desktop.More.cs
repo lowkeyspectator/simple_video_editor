@@ -11,6 +11,7 @@ internal static unsafe partial class Desktop
     public static string DropFiles(string[] files, double x, double y, Action before)
     {
         var end = "the drag never began";
+        var answers = new List<string>();
         var place = new Rectangle(Whole.Width - 260, Whole.Height - 220, 160, 100);
         var thread = new Thread(() =>
         {
@@ -18,6 +19,7 @@ internal static unsafe partial class Desktop
             {
                 FormBorderStyle = System.Windows.Forms.FormBorderStyle.None, StartPosition = System.Windows.Forms.FormStartPosition.Manual, Bounds = place, TopMost = true, ShowInTaskbar = false,
             };
+            source.GiveFeedback += (_, e) => { if (answers.LastOrDefault() != e.Effect.ToString()) answers.Add(e.Effect.ToString()); };
             source.MouseDown += (_, _) =>
             {
                 end = "the drag goes on";
@@ -37,7 +39,14 @@ internal static unsafe partial class Desktop
         before();
         Release(x, y);
         thread.Join(5000);
-        return end;
+        return $"on the way {string.Join(", ", answers)}, in the end {end}";
+    }
+
+    /// <summary>Presses a key for whatever window is in front, such as one of Windows' own that the app has opened.</summary>
+    public static void Anywhere(ushort key)
+    {
+        Send(new Input { Type = 1, Key = key, Scan = (ushort)MapVirtualKeyW(key, 0) }, new Input { Type = 1, Key = key, Scan = (ushort)MapVirtualKeyW(key, 0), KeyFlags = 2 });
+        Thread.Sleep(600);
     }
 
     // MARK: Fingers
@@ -116,6 +125,20 @@ internal static unsafe partial class Desktop
     [DllImport("kernel32", CharSet = CharSet.Unicode)] private static extern bool CreateHardLinkW(string name, string file, nint nothing);
     /// <summary>Another name for the same file, which takes no room.</summary>
     public static void Link(string name, string file) => CreateHardLinkW(name, file, 0);
+
+    [DllImport("user32")] private static extern bool GetClientRect(nint window, int* rect);
+    [DllImport("user32")] private static extern bool ClientToScreen(nint window, Place* point);
+
+    /// <summary>Where a window is, and which part of it isn't frame.</summary>
+    public static string Frame(nint window)
+    {
+        int* all = stackalloc int[4], inside = stackalloc int[4];
+        Place corner = default;
+        GetWindowRect(window, all);
+        GetClientRect(window, inside);
+        ClientToScreen(window, &corner);
+        return $"window {all[0]}, {all[1]} to {all[2]}, {all[3]}, inside {corner.X}, {corner.Y} to {corner.X + inside[2]}, {corner.Y + inside[3]}";
+    }
 
     [DllImport("user32")] public static extern bool IsZoomed(nint window);
     public static void Maximize(nint window) => ShowWindow(window, 3);

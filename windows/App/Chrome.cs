@@ -68,6 +68,7 @@ public sealed class Chrome
     /// <summary>A tap on the picture shows the controls, or puts them away.</summary>
     public void Toggle()
     {
+        keyboard = false;
         if (Idle) Reveal(); else Set(true);
     }
 }
