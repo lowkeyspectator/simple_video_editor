@@ -174,3 +174,81 @@ do {
     let odd = Data(#"{"shots":[],"fade":"sparkle","music":7}"#.utf8)
     ok("unknown music or fades never cost the list", try JSONDecoder().decode(Project.self, from: odd).finish == Finish())
 }
+do {
+    // Each tidy runs in its own folder, with dummy files whose names match the copies the app makes.
+    let fm = FileManager.default
+    func box(_ name: String) throws -> (URL, URL) {
+        let home = out.appendingPathComponent("tidy-\(name)")
+        try? fm.removeItem(at: home)
+        let copies = home.appendingPathComponent("Shots")
+        try fm.createDirectory(at: copies, withIntermediateDirectories: true)
+        return (home, copies)
+    }
+    func put(_ dir: URL, _ name: String) throws { try Data([1]).write(to: dir.appendingPathComponent(name)) }
+    func has(_ dir: URL, _ name: String) -> Bool { fm.fileExists(atPath: dir.appendingPathComponent(name).path) }
+    func clip(_ file: String) -> Shot {
+        var s = Shot(path: "/v.mp4", title: "V", start: 0, end: 1, sourceDuration: 10, sourceSize: 1)
+        s.copy = SafeCopy(file: file, offset: 0, duration: 1)
+        return s
+    }
+    func saved(_ shots: [Shot], _ music: Music? = nil) throws -> (Project, Data) {
+        let p = Project(shots: shots, finish: Finish(music: music))
+        return (p, try JSONEncoder().encode(p))
+    }
+    let marker = "highlights-empty", backup = "highlights-backup.json"
+    let (empty, emptyData) = try saved([])
+
+    let (home1, copies1) = try box("empty")
+    let kept = "\(UUID().uuidString)-0-100.mov"
+    try put(copies1, kept)
+    let (_, previous) = try saved([clip(kept)])
+    try previous.write(to: home1.appendingPathComponent(backup))
+    Project.tidy(home: home1, copies: copies1, data: emptyData, project: empty)
+    ok("first empty start keeps the backup, the copies and the marker",
+       has(home1, backup) && has(home1, marker) && has(copies1, kept) && (try? Data(contentsOf: home1.appendingPathComponent(backup))) == previous)
+    Project.tidy(home: home1, copies: copies1, data: emptyData, project: empty)
+    ok("second empty start removes the backup, the marker and the copies",
+       !has(home1, backup) && !has(home1, marker) && !has(copies1, kept))
+
+    let (home2, copies2) = try box("recount")
+    let again = "\(UUID().uuidString)-0-100.mov"
+    try put(copies2, again)
+    let (reel, reelData) = try saved([clip(again)])
+    try reelData.write(to: home2.appendingPathComponent(backup))
+    Project.tidy(home: home2, copies: copies2, data: emptyData, project: empty)
+    Project.tidy(home: home2, copies: copies2, data: reelData, project: reel)
+    Project.tidy(home: home2, copies: copies2, data: emptyData, project: empty)
+    ok("a non-empty start between two empty ones starts the count again",
+       has(home2, marker) && has(copies2, again) && (try? Data(contentsOf: home2.appendingPathComponent(backup))) == reelData)
+
+    let (home3, copies3) = try box("music")
+    let tune = "music-\(UUID().uuidString).m4a", onlyBackup = "\(UUID().uuidString)-0-100.mov"
+    try put(copies3, tune); try put(copies3, onlyBackup)
+    let (_, oldReel) = try saved([clip(onlyBackup)])
+    try oldReel.write(to: home3.appendingPathComponent(backup))
+    let (quiet, quietData) = try saved([], Music(file: tune, title: "Song", volume: nil))
+    Project.tidy(home: home3, copies: copies3, data: quietData, project: quiet)
+    Project.tidy(home: home3, copies: copies3, data: quietData, project: quiet)
+    ok("music named by an empty list stays", has(copies3, tune) && !has(copies3, onlyBackup))
+
+    let (home4, copies4) = try box("unreadable")
+    let broken = "\(UUID().uuidString)-0-100.mov", orphan = "\(UUID().uuidString)-1-100.mov"
+    let other = "\(UUID().uuidString)-2-100.mov", foreign = "notes.txt"
+    try put(copies4, broken); try put(copies4, orphan); try put(copies4, other); try put(copies4, foreign)
+    let (_, brokenData) = try saved([clip(broken)])
+    let text = String(decoding: brokenData, as: UTF8.self)
+    // Cut off after the copy's name, so the file is not JSON anymore but the name is still there.
+    try Data(text[..<text.range(of: broken)!.upperBound].utf8).write(to: home4.appendingPathComponent("highlights-unreadable-1.json"))
+    let (one, oneData) = try saved([clip(other)])
+    Project.tidy(home: home4, copies: copies4, data: oneData, project: one)
+    ok("a copy named only by a broken list stays through a normal start",
+       has(copies4, broken) && has(copies4, other) && has(copies4, foreign) && !has(copies4, orphan))
+    try put(home4, marker)      // as if an empty start came before the list was damaged
+    for _ in 0..<3 { Project.tidy(home: home4, copies: copies4, data: emptyData, project: empty) }
+    ok("next to a broken list an empty one never counts: backup and copies stay, the marker goes",
+       has(copies4, broken) && has(copies4, foreign) && has(copies4, other) && !has(home4, marker)
+       && (try? Data(contentsOf: home4.appendingPathComponent(backup))) == oneData)
+
+    do { _ = try JSONDecoder().decode(Project.self, from: Data(#"{"fade":"black"}"#.utf8)); ok("a list without shots throws", false) }
+    catch { ok("a list without shots throws", true) }
+}

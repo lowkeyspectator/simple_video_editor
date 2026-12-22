@@ -11,6 +11,8 @@ extension EnvironmentValues {
     @Entry var compact = false
     /// Too narrow for the position bar to share a row with the buttons.
     @Entry var narrow = false
+    /// Too short for the big poster and a full clip list, as on an iPhone on its side.
+    @Entry var short = false
 }
 
 #if os(macOS)
@@ -103,23 +105,36 @@ extension View {
 struct ContentView: View {
     @EnvironmentObject private var m: Model
     @Environment(\.accessibilityReduceMotion) private var still
+    #if os(iOS)
+    @Environment(\.verticalSizeClass) private var vertical
+    #endif
     @ViewState private var receiving = false
     @ViewState private var browsing = false
     @ViewState private var dock: CGFloat = 0      // how much of the bottom the player's controls take
 
+    /// Size class, not the window height: the keyboard shrinks a geometry reader's height.
+    private var short: Bool {
+        #if os(iOS)
+        vertical == .compact
+        #else
+        false
+        #endif
+    }
+
     var body: some View {
         GeometryReader { window in
-            screen(compact: window.size.width < 640)
+            screen(compact: window.size.width < 640, sides: window.safeAreaInsets)
                 .environment(\.compact, window.size.width < 640)
                 .environment(\.narrow, window.size.width < 1080)
+                .environment(\.short, short)
         }
     }
 
-    private func screen(compact: Bool) -> some View {
+    private func screen(compact: Bool, sides: EdgeInsets) -> some View {
         ZStack {
             if m.showing == .nothing {
                 ZStack(alignment: .topTrailing) {
-                    Library()
+                    Library(browsing: browsing, sides: sides)
                     CollectionControls(browsing: $browsing)
                         .padding(.trailing, compact ? 16 : 26).padding(.top, topGap).zIndex(1)
                 }
@@ -138,15 +153,17 @@ struct ContentView: View {
                 Color.clear.contentShape(Rectangle()).onTapGesture { browsing = false }
                     .accessibilityHidden(true)
                 GeometryReader { area in
+                    // On a short window the list covers the top buttons; it has its own close button.
+                    let top: CGFloat = short ? 8 : 90
                     // Above the player's controls, unless that leaves too little room for the list.
-                    let above = m.showing != .nothing && area.size.height - 90 - dock > 440
+                    let above = m.showing != .nothing && area.size.height - top - dock > 440
                     Storyboard(close: { browsing = false })
                         .frame(width: 350)
                         .background {
                             RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color.window)
                                 .shadow(color: .black.opacity(0.28), radius: 20, y: 6)
                         }
-                        .padding(.top, 90).padding(.bottom, above ? dock + 12 : 24).padding(.trailing, 24)
+                        .padding(.top, top).padding(.bottom, above ? dock + 12 : (short ? 8 : 24)).padding(.trailing, 24)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
                     .transition(still ? .identity : .move(edge: .trailing).combined(with: .opacity))

@@ -174,7 +174,11 @@ enum Showing: Equatable { case nothing, video(URL), shot(UUID), reel }
 
     private func loadProject() {
         let fm = FileManager.default
-        guard fm.fileExists(atPath: file.path) else { return }
+        let marker = home.appendingPathComponent("highlights-empty")
+        guard fm.fileExists(atPath: file.path) else {
+            try? fm.removeItem(at: marker)     // missing is not an empty list, so the backup stays
+            return
+        }
         do {
             let data = try Data(contentsOf: file)
             let project = try JSONDecoder().decode(Project.self, from: data)
@@ -190,19 +194,10 @@ enum Showing: Equatable { case nothing, video(URL), shot(UUID), reel }
                 return s
             }
             #endif
-            let backup = home.appendingPathComponent("highlights-backup.json")
             for s in shots { if let c = s.copy { made[s.id] = [c] } }
-            // Keep whatever the list or its backup still refers to.
-            let old = try? JSONDecoder().decode(Project.self, from: Data(contentsOf: backup))
-            let used = Set((shots + (old?.shots ?? [])).compactMap { $0.copy?.file } + [finish.music, old?.music].compactMap { $0?.file })
-            // Not in the background: done later, it could take away a copy that was only just made.
-            let ours = /[0-9a-f]{16}\.\w+|[0-9A-F\-]{36}-\d+-\d+\.mov|\.tmp-.+|music-[0-9A-F\-]{36}\..+/
-            for f in (try? fm.contentsOfDirectory(atPath: copies.path)) ?? [] where !used.contains(f) && f.wholeMatch(of: ours) != nil {
-                try? fm.removeItem(at: copies.appendingPathComponent(f))
-            }
-            // The list as it was when the app opened, in case something goes wrong later.
-            if !shots.isEmpty { try? data.write(to: backup, options: .atomic) }
+            Project.tidy(home: home, copies: copies, data: data, project: project)
         } catch {
+            try? fm.removeItem(at: marker)     // set aside, not emptied, so it must not count as an empty open
             let aside = home.appendingPathComponent("highlights-unreadable-\(Int(Date().timeIntervalSince1970)).json")
             try? fm.moveItem(at: file, to: aside)
             self.error = "Your saved highlights list couldn't be read. It was kept as \(aside.lastPathComponent) and a new list was started."

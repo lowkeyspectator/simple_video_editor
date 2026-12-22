@@ -145,6 +145,7 @@ struct MoreMenu: View {
 struct Storyboard: View {
     @EnvironmentObject private var m: Model
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.short) private var short
     /// In a sheet over the player, as on a phone.
     var compact = false
     let close: () -> Void
@@ -154,7 +155,7 @@ struct Storyboard: View {
     private let pitch: CGFloat = 80
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: short ? 8 : 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Highlights").font(.system(size: 23, weight: .bold)).accessibilityAddTraits(.isHeader)
@@ -178,22 +179,26 @@ struct Storyboard: View {
                     }
                 }
                 .animation(still ? nil : .snappy(duration: 0.28), value: m.toast)
-            FinishControls()
-            HStack {
-                Button {
-                    close()
-                    m.show(.reel, play: true)
-                } label: { Label("Play all", systemImage: "play.fill") }
-                Spacer()
-                Button {
-                    close()     // on a phone the clips are a sheet too, and only one can be open
-                    m.startExport(fromClips: true)
-                } label: { Label("Export…", systemImage: "square.and.arrow.up") }
-                    .buttonStyle(ActionStyle())
+            // Closer together on a short window, so two clips still fit. Each control stays at least 44 points tall.
+            VStack(spacing: short ? 4 : 14) {
+                FinishControls()
+                HStack {
+                    Button {
+                        close()
+                        m.show(.reel, play: true)
+                    } label: { Label("Play all", systemImage: "play.fill").frame(minHeight: 44).contentShape(Rectangle()) }
+                    Spacer()
+                    Button {
+                        close()     // on a phone the clips are a sheet too, and only one can be open
+                        m.startExport(fromClips: true)
+                    } label: { Label("Export…", systemImage: "square.and.arrow.up") }
+                        .buttonStyle(ActionStyle())
+                }
+                .font(.headline).buttonStyle(.plain)
             }
-            .font(.headline).buttonStyle(.plain)
         }
-        .padding(18)
+        .padding(.horizontal, 18)
+        .padding(.vertical, short ? 8 : 18)
         .modifier(FindingVideos())
         .onDrop(of: [.fileURL], isTargeted: nil) { items in droppedFiles(items) { m.addWhole($0) } }
     }

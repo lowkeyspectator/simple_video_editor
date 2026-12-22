@@ -95,6 +95,72 @@ struct Project: Codable {
     var finish: Finish { Finish(fade: fade.flatMap(Fade.init) ?? .none, music: music) }
 }
 
+extension Project {
+    /// Drops copies no saved list still names. Called only after highlights.json has decoded.
+    static func tidy(home: URL, copies: URL, data: Data, project: Project) {
+        let fm = FileManager.default
+        let marker = home.appendingPathComponent("highlights-empty")
+        let backup = home.appendingPathComponent("highlights-backup.json")
+        // Lists set aside because they couldn't be read. Nil if we can't tell.
+        let damaged = (try? fm.contentsOfDirectory(atPath: home.path))?.filter { $0.hasPrefix("highlights-unreadable-") }
+        // Next to a damaged list the backup may be the only good one left, so then an empty list doesn't count.
+        if project.shots.isEmpty, damaged?.isEmpty == true {
+            if fm.fileExists(atPath: marker.path) {
+                // Second empty open in a row: the backup is the previous reel, and nothing on screen uses it.
+                var cleared = true
+                if fm.fileExists(atPath: backup.path) {
+                    do { try fm.removeItem(at: backup) } catch { cleared = false }
+                }
+                // Leave the marker when the backup is still there, so the next open tries again.
+                if cleared { try? fm.removeItem(at: marker) }
+            } else {
+                // First empty open keeps the backup, in case the next open still needs it.
+                fm.createFile(atPath: marker.path, contents: Data())
+                return
+            }
+        } else if fm.fileExists(atPath: marker.path) {
+            try? fm.removeItem(at: marker)
+        }
+
+        var used = Set(project.shots.compactMap { $0.copy?.file })
+        if let file = project.music?.file { used.insert(file) }
+        var loose: [Data] = []
+        var keepAll = damaged == nil
+        if fm.fileExists(atPath: backup.path) {
+            if let raw = try? Data(contentsOf: backup) {
+                if let old = try? JSONDecoder().decode(Project.self, from: raw) {
+                    used.formUnion(old.shots.compactMap { $0.copy?.file })
+                    if let file = old.music?.file { used.insert(file) }
+                } else {
+                    loose.append(raw)     // names in a backup that will not decode still count
+                }
+            } else {
+                keepAll = true     // unreadable bytes: we cannot tell which copies it names
+            }
+        }
+        let files = (try? fm.contentsOfDirectory(atPath: copies.path)) ?? []
+        for name in damaged ?? [] {
+            // Broken JSON is still a list the person may repair, so its copy names have to stay.
+            guard let raw = try? Data(contentsOf: home.appendingPathComponent(name)) else { keepAll = true; break }
+            loose.append(raw)
+        }
+        if !keepAll {
+            for raw in loose {
+                let text = String(decoding: raw, as: UTF8.self)
+                // A cut-off file still holds the name whole. Encoder writes "/" as "\/", and these names have none.
+                for f in files where text.contains(f) { used.insert(f) }
+            }
+            // Not in the background: done later, it could take away a copy that was only just made.
+            let ours = /[0-9a-f]{16}\.\w+|[0-9A-F\-]{36}-\d+-\d+\.mov|\.tmp-.+|music-[0-9A-F\-]{36}\..+/
+            for f in files where !used.contains(f) && f.wholeMatch(of: ours) != nil {
+                try? fm.removeItem(at: copies.appendingPathComponent(f))
+            }
+        }
+        // The list as it was when the app opened, in case something goes wrong later.
+        if !project.shots.isEmpty { try? data.write(to: backup, options: .atomic) }
+    }
+}
+
 extension Engine {
     /// One clip as it sits in the finished reel.
     struct Placed {

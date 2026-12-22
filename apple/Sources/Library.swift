@@ -23,8 +23,13 @@ private actor Catalogue {
 }
 
 struct Library: View {
+    /// The clip list is open over this.
+    let browsing: Bool
+    /// The margins at the sides, measured outside, because in here they are already ignored.
+    let sides: EdgeInsets
     @EnvironmentObject private var m: Model
     @Environment(\.compact) private var compact
+    @Environment(\.short) private var short
     @Environment(\.accessibilityReduceMotion) private var still
     @ViewState private var featured: Video?
     @ViewState private var search = ""
@@ -61,14 +66,23 @@ struct Library: View {
 
     var body: some View {
         GeometryReader { geometry in
+            // On a phone on its side the picture reaches the screen's edges, and only the rest keeps clear of them.
+            let lead: CGFloat = short ? sides.leading : 0
+            let trail: CGFloat = short ? sides.trailing : 0
+            // The field stays in the tree; hiding the poster must not drop focus or rebuild it.
+            let hideHero = short && (searching || !search.isEmpty)
             if m.scanning {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if m.videos.isEmpty {
                 Welcome()
             } else if let featured {
                 ScrollViewReader { scroll in ScrollView {
-                    Poster(video: featured, hero: true)
-                        .frame(height: max(compact ? 380 : 418, geometry.size.height * (compact ? 0.56 : 0.62)))
+                    Poster(video: featured, hero: true, bleed: EdgeInsets(top: 0, leading: lead, bottom: 0, trailing: trail))
+                        .frame(height: hideHero ? 0 : max(compact ? 380 : 418, geometry.size.height * (compact ? 0.56 : 0.62)))
+                        .opacity(hideHero ? 0 : 1)
+                        .accessibilityHidden(hideHero)
+                        .allowsHitTesting(!hideHero)
+                        .id("top")
                     if m.videos.count > 1 {
                         VStack(alignment: .leading, spacing: 18) {
                             HStack(spacing: 14) {
@@ -87,6 +101,7 @@ struct Library: View {
                                     .menuIndicator(.hidden).fixedSize().accessibilityLabel("Sort videos")
                                 }
                             }
+                            .padding(.trailing, hideHero ? 264 : 0)     // beside the buttons at the top
                             .id("results")
                             let list = listed(besides: featured)
                             if list.isEmpty {
@@ -101,7 +116,9 @@ struct Library: View {
                                 }
                             }
                         }
-                        .padding(.horizontal, compact ? 16 : 34).padding(.top, 20).padding(.bottom, 40)
+                        .padding(.leading, (compact ? 16 : 34) + lead)
+                        .padding(.trailing, (compact ? 16 : 34) + trail)
+                        .padding(.top, hideHero ? 10 : 20).padding(.bottom, 40)
                     }
                 }
                 .ignoresSafeArea(edges: .top)
@@ -112,7 +129,8 @@ struct Library: View {
                     try? await Task.sleep(for: .milliseconds(350))      // until the keyboard is there
                     guard !Task.isCancelled else { return }
                     withAnimation(still ? nil : .easeOut(duration: 0.25)) {
-                        scroll.scrollTo("results", anchor: UnitPoint(x: 0, y: min(0.5, 110 / max(1, geometry.size.height))))
+                        if short { scroll.scrollTo("top", anchor: .top) }
+                        else { scroll.scrollTo("results", anchor: UnitPoint(x: 0, y: min(0.5, 110 / max(1, geometry.size.height)))) }
                     }
                 }
                 #endif
@@ -121,6 +139,12 @@ struct Library: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        #if os(iOS)
+        .ignoresSafeArea(edges: short ? .horizontal : [])
+        // A sheet or the clip list gives this focus back when it closes, and the keyboard returns.
+        .onChange(of: browsing) { if browsing { searching = false } }
+        .onChange(of: m.export != nil) { if m.export != nil { searching = false } }
+        #endif
         .task(id: m.videos) {
             let next = await Catalogue.shared.featured(m.videos)
             if !Task.isCancelled { featured = next }
@@ -142,6 +166,8 @@ private struct Poster: View {
     @Environment(\.accessibilityReduceTransparency) private var solid
     let video: Video
     let hero: Bool
+    /// Extra inset so the words stay in the safe area when the picture runs to the screen edges.
+    var bleed = EdgeInsets()
     @Environment(\.compact) private var compact
     @ViewState private var deleting = false
     @ViewState private var duration: Double?
@@ -149,6 +175,7 @@ private struct Poster: View {
 
     private var short: Bool { (duration ?? 61) <= 60 }
     private var action: String { short ? "Trim video" : "Watch video" }
+    private var pad: CGFloat { hero ? (compact ? 20 : 40) : (compact ? 10 : 16) }
 
     private var metadata: String {
         var parts: [String] = []
@@ -179,7 +206,9 @@ private struct Poster: View {
                 }
                 .overlay(alignment: .bottomLeading) {
                     caption
-                        .padding(hero ? (compact ? 20 : 40) : (compact ? 10 : 16))
+                        .padding(.vertical, pad)
+                        .padding(.leading, pad + bleed.leading)
+                        .padding(.trailing, pad + bleed.trailing)
                         .background(solid ? Color.black : .clear)
                 }
                 .contentShape(Rectangle())
