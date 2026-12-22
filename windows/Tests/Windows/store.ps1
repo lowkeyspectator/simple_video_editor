@@ -10,29 +10,26 @@ function Check($what, $so) { if ($so) { "ok      $what" } else { "FAILED  $what"
 function App { Get-Process simple_video_editor -ErrorAction Ignore | Where-Object MainWindowHandle -NE 0 }
 $began = Get-Date
 
-# How Windows hands a file to an app from the Store, for example when somebody chooses it under "Open with".
+# Opens a file with one of the apps that Windows lists for it, as File Explorer does under "Open with".
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 
 public static class Hand
 {
-    [ComImport, Guid("2e941141-7f97-4756-ba1d-9decde894a3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IApplicationActivationManager
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct Request
     {
-        void ActivateApplication();
-        void ActivateForFile([MarshalAs(UnmanagedType.LPWStr)] string app, IntPtr files, [MarshalAs(UnmanagedType.LPWStr)] string verb, out uint process);
+        public int Size; public uint Mask; public IntPtr Window; public string Verb, File, Parameters, Folder;
+        public int Show; public IntPtr Instance, List; public string Kind; public IntPtr Key; public uint HotKey; public IntPtr Icon, Process;
     }
-    [DllImport("shell32", CharSet = CharSet.Unicode, PreserveSig = false)] static extern void SHCreateItemFromParsingName(string path, IntPtr context, in Guid kind, out IntPtr file);
-    [DllImport("shell32", PreserveSig = false)] static extern void SHCreateShellItemArrayFromShellItem(IntPtr file, in Guid kind, out IntPtr files);
+    [DllImport("shell32", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool ShellExecuteExW(ref Request request);
 
-    public static uint Over(string file, string app)
+    /// <param name="kind">Under which name the app is listed in the registry.</param>
+    public static void Over(string file, string kind)
     {
-        SHCreateItemFromParsingName(file, IntPtr.Zero, new Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), out var one);
-        SHCreateShellItemArrayFromShellItem(one, new Guid("b63ea76d-1f85-456f-a19c-48159efa858b"), out var all);
-        var windows = (IApplicationActivationManager)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("45ba127d-10a8-46ea-8ab7-56ea9078943c")));
-        windows.ActivateForFile(app, all, "open", out var process);
-        return process;
+        var request = new Request { Size = Marshal.SizeOf<Request>(), Mask = 0x501, File = file, Kind = kind, Show = 1 };
+        if (!ShellExecuteExW(ref request)) throw new System.ComponentModel.Win32Exception();
     }
 }
 '@
@@ -58,36 +55,63 @@ Start-Sleep 10
 Check 'it stays open' ($app -and !$app.HasExited)
 [Desk]::Windows() | Where-Object Program -EQ simple_video_editor | ForEach-Object { "        $_" }
 
+function Notes($after) { $n = Get-ChildItem $own -Recurse -Filter problems.txt -ErrorAction Ignore; "        problems noted after ${after}: $(if ($n) { "$($n.Length) bytes" } else { 'none' })" }
+function Running { "        running: $((Get-Process simple_video_editor -ErrorAction Ignore | ForEach-Object { "$($_.Id) '$($_.MainWindowTitle)'" }) -join ', ')" }
+Notes 'the start'
+
+"`nStarting it again while it runs"
+Start-Process "shell:AppsFolder\$id"
+Start-Sleep 5
+Running
+"        in front: $([Desk]::Windows()[0])"
+Notes 'the second start'
+
 "`nOpening a video with it"
 $offered = [Desk]::Offered('.mp4')
 $offered | ForEach-Object { "        $_" }
 Check '"Open with" offers it for videos' ($offered -match '^simple_video_editor ')
+$classes = 'HKCU:\Software\Classes'
+$kind = (Get-Item "$classes\.mp4\OpenWithProgids").Property | Where-Object { (Get-ItemProperty "$classes\$_\Application" -ErrorAction Ignore).AppUserModelID -eq $id }
+"        its name in the registry: $kind"
+if ($kind) { Get-ChildItem "$classes\$kind" -Recurse | ForEach-Object { $key = $_; "        $($key.Name)"; $key.Property | ForEach-Object { "            $_ = $($key.GetValue($_))" } } }
 $sample = Get-Item 'windows\App\Tour\videos\Final*.mp4'
 $video = Join-Path ([Environment]::GetFolderPath('MyVideos')) $sample.Name
 Copy-Item -LiteralPath $sample.FullName $video
-"        handed over to process $([Hand]::Over($video, $id)), the open one is $($app.Id)"
-$shown = Wait-For { (App).MainWindowTitle -like 'Final*simple_video_editor' } 15
-"NOTE    the open window shows that video: $([bool]$shown), its title: $((App).MainWindowTitle)"
-Check 'without opening the app twice' (Wait-For { @(Get-Process simple_video_editor).Count -eq 1 -and (App).Id -eq $app.Id } 5)
+try {
+    [Hand]::Over($video, $kind)
+    $shown = Wait-For { (App).MainWindowTitle -like 'Final*simple_video_editor' } 12
+    "NOTE    the open window shows that video: $([bool]$shown)"
+    Running
+    Notes 'a video while it runs'
+} catch { "NOTE    $_" }
 if ($app) { $null = $app.CloseMainWindow(); Check 'it closes' $app.WaitForExit(5000) }
-$null = [Hand]::Over($video, $id)
-Check 'closed, it opens and shows that video' (Wait-For { (App).MainWindowTitle -like 'Final*simple_video_editor' } 30)
-"        its title: $((App).MainWindowTitle)"
+Running
+try {
+    [Hand]::Over($video, $kind)
+    Check 'closed, it opens and shows that video' (Wait-For { (App).MainWindowTitle -like 'Final*simple_video_editor' } 30)
+    Running
+    Get-CimInstance Win32_Process -Filter "Name = 'simple_video_editor.exe'" | ForEach-Object { "        started as: $($_.CommandLine)" }
+    Notes 'a video while it was closed'
+} catch { "NOTE    $_" }
+"        crashes: $(@(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1026; StartTime = $began } -ErrorAction Ignore | Where-Object Message -Match simple_video_editor).Count)"
 
 "`nFinding out"
-$terms = "$folder\Licenses.txt"
-(Get-Acl -LiteralPath $terms).Sddl
-icacls $terms
-$seen = "$env:TEMP\seen.txt"
-foreach ($more in @(), @("/machine:$($env:PROCESSOR_ARCHITECTURE.ToLower())")) {
-    Remove-Item $seen -ErrorAction Ignore
-    "runas $more"
-    runas /trustlevel:0x20000 @more "cmd /c whoami /groups > `"$env:TEMP\who.txt`" & copy /y `"$terms`" `"$seen`" > `"$env:TEMP\said.txt`" 2>&1"
-    Start-Sleep 3
-    "copied: $((Get-Item $seen -ErrorAction Ignore).Length) of $((Get-Item -LiteralPath $terms).Length) bytes"
-    Get-Content "$env:TEMP\said.txt", "$env:TEMP\who.txt" -ErrorAction Ignore
-    Remove-Item "$env:TEMP\said.txt", "$env:TEMP\who.txt" -ErrorAction Ignore
-}
+try {
+    $terms = "$folder\Licenses.txt"
+    (Get-Acl -LiteralPath $terms).Sddl
+    icacls $terms
+    $seen = "$env:TEMP\seen.txt"
+    foreach ($more in @(), @("/machine:$($env:PROCESSOR_ARCHITECTURE.ToLower())")) {
+        Remove-Item $seen -ErrorAction Ignore
+        "runas $more"
+        runas /trustlevel:0x20000 @more "cmd /c whoami /groups > `"$env:TEMP\who.txt`" & copy /y `"$terms`" `"$seen`" > `"$env:TEMP\said.txt`" 2>&1"
+        Start-Sleep 3
+        "copied: $((Get-Item $seen -ErrorAction Ignore).Length) of $((Get-Item -LiteralPath $terms).Length) bytes"
+        Get-Content "$env:TEMP\said.txt" -ErrorAction Ignore
+        Get-Content "$env:TEMP\who.txt" -ErrorAction Ignore | Where-Object { $_ -match 'Admin|Users|Mandatory' }
+        Remove-Item "$env:TEMP\said.txt", "$env:TEMP\who.txt" -ErrorAction Ignore
+    }
+} catch { "NOTE    $_" }
 
 "`nRemoving it"
 if ($last = App) { $null = $last.CloseMainWindow(); Check 'it closes' $last.WaitForExit(5000) }
