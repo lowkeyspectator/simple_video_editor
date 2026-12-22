@@ -183,10 +183,11 @@ internal static class JudgeTests
         var green = Mistake.Decoding[0].Make!;
         var never = new Mistake("refusals", "x264.mp4", () => Refuse);
         // What is wrong at first can be the recording's fault, so together with a refusal it proves no more.
-        var soon = new Mistake("a few green pictures and then refusals", "x264.mp4", () =>
+        var soon = new Mistake("two green pictures and then refusals", "x264.mp4", () =>
         {
             var (count, change) = (0, green());
-            return picture => count++ < 4 ? change(picture) : Refuse(picture);
+            // The check takes two pictures at each place.
+            return picture => count++ < 2 ? change(picture) : Refuse(picture);
         });
         var video = Films.Open(Films.At(never.Film));
         using var truth = new Truth(video);
