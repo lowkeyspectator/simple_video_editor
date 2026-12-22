@@ -1,0 +1,148 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+
+namespace SimpleVideoEditor.Sound;
+
+/// <summary>
+/// Plays sound faster or slower without changing its pitch. Short overlapping pieces are taken from the original at
+/// the new pace, and each one is moved a few milliseconds to where it best continues the piece before it (WSOLA).
+/// </summary>
+public sealed class Stretch
+{
+    private const int Piece = 2048, Hop = Piece / 2;    // 43 ms at 48 kHz, half overlapped
+    private const int Reach = 640;                      // how far a piece may move, either way
+    private const int Coarse = 4;                       // the first search looks at every fourth sample
+
+    private readonly double pace;
+    private readonly int channels;
+    private readonly float[] window = new float[Piece];
+    // The original that is still needed, and its mono mix for matching.
+    private float[] input = [];
+    private float[] mono = [];
+    private int filled;             // frames
+    private long dropped;           // frames already let go
+    private readonly float[] tail;  // second half of the last piece, waiting for the next one
+    private double next;            // where the next piece would come from if nothing moved
+    private long previous = -1;     // where the last piece really came from
+    private readonly List<float> output = [];
+    private int taken;
+
+    public Stretch(double pace, int channels)
+    {
+        this.pace = pace;
+        this.channels = channels;
+        tail = new float[Hop * channels];
+        // Two of these, half a piece apart, always add up to one.
+        for (var i = 0; i < Piece; i++) window[i] = 0.5f - 0.5f * MathF.Cos(2 * MathF.PI * (i + 0.5f) / Piece);
+    }
+
+    /// <summary>Frames ready to be read.</summary>
+    public int Ready => (output.Count - taken) / channels;
+
+    /// <summary>Takes interleaved sound.</summary>
+    public void Push(ReadOnlySpan<float> samples)
+    {
+        var frames = samples.Length / channels;
+        if ((filled + frames) * channels > input.Length)
+        {
+            Array.Resize(ref input, Math.Max(input.Length * 2, (filled + frames) * channels));
+            Array.Resize(ref mono, input.Length / channels);
+        }
+        samples[..(frames * channels)].CopyTo(input.AsSpan(filled * channels));
+        for (var i = 0; i < frames; i++)
+        {
+            var sum = 0f;
+            for (var c = 0; c < channels; c++) sum += samples[i * channels + c];
+            mono[filled + i] = sum;
+        }
+        filled += frames;
+        Work();
+    }
+
+    /// <summary>Call after the last sound, so its end comes out too.</summary>
+    public void Finish() => Push(new float[(2 * Piece + 2 * Reach) * channels]);
+
+    /// <summary>Copies out what is ready and returns how many frames that was.</summary>
+    public int Pull(Span<float> target)
+    {
+        var frames = Math.Min(Ready, target.Length / channels);
+        CollectionsMarshal.AsSpan(output).Slice(taken, frames * channels).CopyTo(target);
+        taken += frames * channels;
+        if (taken > 1 << 16) { output.RemoveRange(0, taken); taken = 0; }
+        return frames;
+    }
+
+    private void Work()
+    {
+        while (true)
+        {
+            var ideal = (long)Math.Round(next);
+            // Everything the search and the piece itself could touch has to be there.
+            if (ideal + Reach + Coarse + Piece > dropped + filled || previous + Hop + Hop > dropped + filled) break;
+            var at = previous < 0 ? ideal : Match(ideal, previous + Hop);
+            Emit((int)(at - dropped));
+            previous = at;
+            next += Hop * pace;
+            Drop(Math.Min((long)Math.Round(next) - Reach, previous + Hop));
+        }
+    }
+
+    /// <summary>Finds the start, near the ideal one, whose sound is most like what naturally came next.</summary>
+    private long Match(long ideal, long natural)
+    {
+        var from = Math.Max(ideal - Reach, dropped);
+        var goal = mono.AsSpan((int)(natural - dropped), Hop);
+        long best = ideal;
+        var score = float.NegativeInfinity;
+        for (var at = from; at <= ideal + Reach; at += Coarse)
+            if (Likeness(goal, mono.AsSpan((int)(at - dropped), Hop), Coarse) is var s && s > score) (best, score) = (at, s);
+        score = float.NegativeInfinity;
+        var middle = best;
+        for (var at = Math.Max(from, middle - Coarse + 1); at < middle + Coarse; at++)
+            if (Likeness(goal, mono.AsSpan((int)(at - dropped), Hop), 1) is var s && s > score) (best, score) = (at, s);
+        return best;
+    }
+
+    /// <summary>Correlation, scaled by loudness so a louder stretch doesn't win just for being loud.</summary>
+    private static float Likeness(ReadOnlySpan<float> a, ReadOnlySpan<float> b, int step)
+    {
+        float dot = 0, power = 1e-9f;
+        if (step == 1)
+        {
+            var va = MemoryMarshal.Cast<float, Vector<float>>(a);
+            var vb = MemoryMarshal.Cast<float, Vector<float>>(b);
+            Vector<float> d = default, p = default;
+            for (var i = 0; i < va.Length; i++) { d += va[i] * vb[i]; p += vb[i] * vb[i]; }
+            dot = Vector.Sum(d);
+            power += Vector.Sum(p);
+        }
+        else for (var i = 0; i < a.Length; i += step) { dot += a[i] * b[i]; power += b[i] * b[i]; }
+        return dot / MathF.Sqrt(power);
+    }
+
+    private void Emit(int at)
+    {
+        var start = output.Count;
+        CollectionsMarshal.SetCount(output, start + Hop * channels);
+        var ready = CollectionsMarshal.AsSpan(output)[start..];
+        var first = previous < 0;
+        for (var i = 0; i < Hop; i++)
+            for (var c = 0; c < channels; c++)
+            {
+                var k = i * channels + c;
+                // Nothing comes before the first piece, so it starts at full level.
+                ready[k] = first ? input[at * channels + k] : tail[k] + input[at * channels + k] * window[i];
+                tail[k] = input[(at + Hop) * channels + k] * window[Hop + i];
+            }
+    }
+
+    private void Drop(long until)
+    {
+        var frames = (int)Math.Min(until - dropped, filled);
+        if (frames < Piece * 4) return;     // moving memory rarely is cheaper than moving it often
+        Array.Copy(input, frames * channels, input, 0, (filled - frames) * channels);
+        Array.Copy(mono, frames, mono, 0, filled - frames);
+        filled -= frames;
+        dropped += frames;
+    }
+}

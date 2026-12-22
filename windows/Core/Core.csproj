@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- No Windows code in here, so it can be tested on any computer. -->
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>SimpleVideoEditor.Core</AssemblyName>
+    <RootNamespace>SimpleVideoEditor</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="SimpleVideoEditor.Core.Tests" />
+  </ItemGroup>
+</Project>
