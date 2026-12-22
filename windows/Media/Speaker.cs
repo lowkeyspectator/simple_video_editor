@@ -139,7 +139,12 @@ internal sealed unsafe class Speaker : ISpeaker
         buffer.Ptr->ReleaseBuffer(frames, 0);
     }
 
-    public void Start() => client.Ptr->Start();
+    public void Start()
+    {
+        // It may still be set from the last time.
+        hungry.Reset();
+        client.Ptr->Start();
+    }
 
     public void Stop()
     {

@@ -29,6 +29,7 @@ internal static class SoundtrackTests
         await Check.Run("Stand-in for Windows' own sound objects", CallsWindows);
         await Check.Run("Playing without sound, and without a sound device", PlaysSilently);
         await Check.Run("Files are let go after playing", LetsGo);
+        await Check.Run("Nothing runs on when the app closes", EndsWithTheApp);
         await Check.Run("Clock on this machine as it is", PlaysHere);
         await Check.Run("Sound on a real device", UsesTheDevice);
     }
@@ -208,7 +209,15 @@ internal static class SoundtrackTests
             track.Volume = 0;
             Thread.Sleep(120);
         }
-        track.Stop();
+        track.Volume = 1;
+        // And just before the end, when nothing more is mixed.
+        for (var i = 0; i < 8; i++)
+        {
+            track.Play([new("hum", 0, 2)], Recording, 1.9, 1);
+            Thread.Sleep(50 + 10 * i);
+            track.Stop();
+            Thread.Sleep(80);
+        }
         Until(() => speaker.Runs[^1].Ended, "it goes on after Stop");
         double steepest = 0, left = 0;
         foreach (var run in speaker.Runs)
@@ -384,13 +393,35 @@ internal static class SoundtrackTests
         watch.For(3.5);
         track.Stop();
         Until(() => speaker.Runs[^1].Ended, "it goes on after Stop");
-        var run = speaker.Runs[^1];
-        var silent = Enumerable.Range(4800, run.Taken - 4800).Count(i => run.Sound[2 * i] == 0) / 48000.0;
-        Check.Note($"silent for {silent:0.00} s");
-        speaker.Smooth(1);
-        Check.That(silent is > 0.1 and < 1.2, "that isn't what a disk that stops for 1.7 s should do");
+        // The device may stop in the meantime and start again. What counts is when sound came out of it.
+        var heard = speaker.Runs.SelectMany(run => run.Periods.Where(p => run.Sound.Skip(2 * p.First).Take(2 * p.Count).Any(v => v != 0))).Select(p => p.When).ToList();
+        var silent = heard.Zip(heard.Skip(1), (one, next) => Seconds(next - one)).Max();
+        Check.Note($"silent for {silent:0.00} s, {speaker.Runs.Length} starts");
+        Check.That(silent is > 0.5 and < 1, "that isn't what a disk that stops for 1.7 s should do");
         watch.Judge(0.003);
         Check.That(watch.Slowest > 0.9 && watch.Fastest < 1.1, $"the clock runs between {watch.Slowest:0.00} and {watch.Fastest:0.00} times as fast as it should");
+    }
+
+    private static void EndsWithTheApp()
+    {
+        List<double> took = [];
+        for (var i = 0; i < 6; i++)
+        {
+            var speaker = new FakeSpeaker();
+            var used = false;
+            var track = new Soundtrack(() => { used = true; return speaker; }, Listen);
+            // Before anything was played, and then in the middle of it.
+            if (i > 0) track.Play([new("hum", 0, 90)], Recording, 3, 1);
+            Thread.Sleep(40 * i);
+            var began = Stopwatch.GetTimestamp();
+            track.Dispose();
+            took.Add(Seconds(Stopwatch.GetTimestamp() - began));
+            Check.That(speaker.Disposed || !used, "the device is still in use");
+            speaker.Dispose();
+        }
+        Check.Note($"closed after {string.Join(", ", took.Select(t => $"{t * 1000:0}"))} ms");
+        // It waits for its two threads, two seconds for each. So both have ended when that is quick.
+        Check.That(took.Max() < 1, "something still runs");
     }
 
     private static void LetsGo()
@@ -470,6 +501,7 @@ internal static class SoundtrackTests
     private static void PlaysHere()
     {
         var film = Films.Open(Films.At("x264.mp4"));
+        using (var hurry = Speaker.Hurry()) Check.Note(hurry is null ? "Windows doesn't put the thread that plays sound first here" : "Windows puts the thread that plays sound first");
         using var track = new Soundtrack();
         for (var i = 0; i < 3; i++)
         {

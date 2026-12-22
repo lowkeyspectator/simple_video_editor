@@ -342,9 +342,10 @@ internal sealed class Soundtrack : IDisposable
         /// <summary>Lets the sound die away in a few milliseconds, because breaking off would click, and stops the device.</summary>
         public void End()
         {
-            if (started && speaker.Waiting > 0 && track.Take(mix, Fade, block) is > 0 and var n)
+            if (started && speaker.Waiting > 0)
             {
-                // The silence behind it is there to be cut off.
+                // When nothing more is mixed, what the device still has is the end of it. The silence is there to be cut off.
+                var n = track.Take(mix, Fade, block);
                 var last = block.AsSpan(0, 2 * Fade * Resample.Channels);
                 last[(n * Resample.Channels)..].Clear();
                 for (var i = 0; i < n * Resample.Channels; i++) last[i] = Math.Clamp(last[i] * level * (n - 1 - i / Resample.Channels) / n, -1, 1);
