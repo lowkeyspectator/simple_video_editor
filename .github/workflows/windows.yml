@@ -7,6 +7,7 @@ permissions:
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
+# Of every test only one runs at a time, and of those that wait only the newest: many pushes come at once.
 jobs:
   changed:
     name: What changed
@@ -72,6 +73,7 @@ jobs:
     name: Joined videos (${{ matrix.os }}, ${{ matrix.part }})
     needs: [changed, core]
     if: ${{ !cancelled() && needs.changed.outputs.joined == 'true' }}
+    concurrency: { group: "joined-${{ matrix.part }}-${{ matrix.os }}" }
     strategy:
       fail-fast: false
       matrix: { os: [windows-latest, windows-11-vs2026-arm], part: [play, read] }
@@ -104,6 +106,7 @@ jobs:
     name: Media (${{ matrix.os }})
     needs: [changed, videos]
     if: needs.changed.outputs.media == 'true'
+    concurrency: { group: "media-${{ matrix.os }}" }
     strategy:
       fail-fast: false
       matrix: { os: [windows-latest, windows-11-vs2026-arm] }
@@ -123,6 +126,7 @@ jobs:
     name: App (${{ matrix.os }})
     needs: changed
     if: needs.changed.outputs.app == 'true'
+    concurrency: { group: "app-${{ matrix.os }}" }
     strategy:
       fail-fast: false
       matrix: { os: [windows-latest, windows-11-vs2026-arm] }
@@ -143,7 +147,6 @@ jobs:
     name: Package (${{ matrix.os }})
     needs: changed
     if: needs.changed.outputs.package == 'true'
-    # One at a time, and of those that wait only the newest.
     concurrency: { group: "zip-${{ matrix.os }}" }
     strategy:
       fail-fast: false
@@ -168,6 +171,7 @@ jobs:
     needs: [videos, package]
     # Also if one of the two packages failed, to know about the other.
     if: ${{ !cancelled() && needs.videos.result == 'success' && (needs.package.result == 'success' || needs.package.result == 'failure') }}
+    concurrency: { group: "whole-${{ matrix.os }}" }
     strategy:
       fail-fast: false
       matrix: { os: [windows-latest, windows-11-vs2026-arm] }
@@ -195,6 +199,7 @@ jobs:
     needs: package
     # Also if the app doesn't start, to know about the rest.
     if: ${{ !cancelled() && (needs.package.result == 'success' || needs.package.result == 'failure') }}
+    concurrency: { group: "installer" }
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
@@ -219,6 +224,7 @@ jobs:
     name: Install (${{ matrix.os }})
     needs: installer
     if: ${{ !cancelled() && needs.installer.result == 'success' }}
+    concurrency: { group: "install-${{ matrix.os }}" }
     strategy:
       fail-fast: false
       matrix: { os: [windows-latest, windows-11-vs2026-arm] }
@@ -243,6 +249,7 @@ jobs:
     needs: installer
     if: ${{ !cancelled() && needs.installer.result == 'success' }}
     continue-on-error: true
+    concurrency: { group: "greeting-${{ matrix.os }}" }
     strategy:
       fail-fast: false
       matrix: { os: [windows-latest, windows-11-vs2026-arm] }
