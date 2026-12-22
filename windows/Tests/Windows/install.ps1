@@ -1,6 +1,6 @@
-# Uses the installer the way a person does, in four parts that build on each other. Each is a step of its own on GitHub,
+# Uses the installer the way a person does, in three parts that build on each other. Each is a step of its own on GitHub,
 # which shows where it stopped even if the whole machine hangs. Needs the folder with the installer.
-param($From, [ValidateSet('install', 'open', 'update', 'remove')] $Part)
+param($From, [ValidateSet('install', 'use', 'remove')] $Part)
 $ErrorActionPreference = 'Stop'
 . $PSScriptRoot\desk.ps1
 [Desk]::Limit(150)
@@ -54,7 +54,7 @@ if ($Part -eq 'install') {
     Check "Windows lists it among the installed apps: $($about.DisplayName) $($about.DisplayVersion) by $($about.Publisher), $([Math]::Round($about.EstimatedSize / 1KB)) MB" $about
 }
 
-if ($Part -eq 'open') {
+if ($Part -eq 'use') {
     $offered = [Desk]::Offered('.mp4')
     $offered | ForEach-Object { "        $_" }
     Check '"Open with" offers it for videos' ($offered -match [Regex]::Escape($exe))
@@ -71,13 +71,9 @@ if ($Part -eq 'open') {
     "        its title: $((App).MainWindowTitle)"
     Start-Sleep 2
     Save-Picture 'open-with'
-}
 
-if ($Part -eq 'update') {
-    # In the middle of playing. An earlier version of the app took GitHub's whole Arm machine down here.
-    Start-Process $exe "`"$((Get-Item 'windows\App\Tour\videos\Sunset*.mp4').FullName)`""
-    Check 'it plays a longer video' (Wait-For { (App).MainWindowTitle -like 'Sunset*' } 15)
-    Start-Sleep 2
+    "`nUpdating in the middle of playing"
+    # An earlier version of the app took GitHub's whole Arm machine down here, so nothing may come between.
     $running = App
     $again = Start-Process $setup.FullName '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=again.log' -Wait -PassThru
     Check "installing again works (code $($again.ExitCode))" ($again.ExitCode -eq 0 -and (Test-Path $exe))

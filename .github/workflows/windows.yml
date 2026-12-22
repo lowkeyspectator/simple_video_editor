@@ -215,6 +215,41 @@ jobs:
         run: windows/setup.ps1 zips
       - uses: actions/upload-artifact@v7
         with: { path: windows/artifacts/package/*-setup.exe, archive: false }
+  # Only once: does the test notice the app that took the Arm machine down (the first one), and does today's app always get through?
+  proof:
+    name: Proof (${{ matrix.run }}, ${{ matrix.how }})
+    strategy:
+      fail-fast: false
+      matrix: { include: [{ run: 51002644547, how: new }, { run: 51008418027, how: new }, { run: 51008418027, how: old 1 }, { run: 51008418027, how: old 2 }, { run: 51008418027, how: old 3 }] }
+    runs-on: windows-11-vs2026-arm
+    timeout-minutes: 4
+    permissions: { contents: read, actions: read }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { pattern: simple_video_editor-*-setup.exe, path: setup, merge-multiple: true, run-id: "${{ matrix.run }}", github-token: "${{ github.token }}" }
+      - name: The test as it was
+        if: startsWith(matrix.how, 'old')
+        shell: pwsh
+        run: |
+          git fetch -q --depth 1 origin 09d4ef18721c93991c517919d529612ae06288e8
+          git checkout -q FETCH_HEAD -- windows/Tests/Windows
+          windows/Tests/Windows/install.ps1 setup
+      - name: Install it by hand
+        if: ${{ !cancelled() && matrix.how == 'new' }}
+        shell: pwsh
+        timeout-minutes: 3
+        run: windows/Tests/Windows/install.ps1 setup install
+      - name: Open a video with it, and update it while that plays
+        if: ${{ !cancelled() && matrix.how == 'new' }}
+        shell: pwsh
+        timeout-minutes: 3
+        run: windows/Tests/Windows/install.ps1 setup use
+      - name: Remove it while it runs
+        if: ${{ !cancelled() && matrix.how == 'new' }}
+        shell: pwsh
+        timeout-minutes: 3
+        run: windows/Tests/Windows/install.ps1 setup remove
   install:
     name: Install (${{ matrix.os }})
     needs: installer
@@ -237,16 +272,11 @@ jobs:
         shell: pwsh
         timeout-minutes: 3
         run: windows/Tests/Windows/install.ps1 setup install
-      - name: Open a video with it
+      - name: Open a video with it, and update it while that plays
         if: ${{ !cancelled() }}
         shell: pwsh
         timeout-minutes: 3
-        run: windows/Tests/Windows/install.ps1 setup open
-      - name: Update it while it runs
-        if: ${{ !cancelled() }}
-        shell: pwsh
-        timeout-minutes: 3
-        run: windows/Tests/Windows/install.ps1 setup update
+        run: windows/Tests/Windows/install.ps1 setup use
       - name: Remove it while it runs
         if: ${{ !cancelled() }}
         shell: pwsh
