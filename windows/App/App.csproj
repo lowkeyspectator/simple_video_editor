@@ -32,7 +32,10 @@
     <ProjectReference Include="Tour/Standin/Standin.csproj" Condition="'$(Standin)' == 'true'" />
   </ItemGroup>
   <ItemGroup>
-    <Content Include="Assets/icon.ico" CopyToOutputDirectory="PreserveNewest" />
+    <!-- For the window. As Content it would be listed twice, because it is also the program's icon. -->
+    <Content Remove="Assets/icon.ico" />
+    <None Remove="Assets/icon.ico" />
+    <None Include="Assets/icon.ico" CopyToOutputDirectory="PreserveNewest" />
     <!-- A separate program that uses the app the way a person would. -->
     <Compile Remove="Tour/**" />
     <None Remove="Tour/**" />
