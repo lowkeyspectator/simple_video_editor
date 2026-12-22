@@ -1,5 +1,5 @@
 # Installs the signed copy of the Store package, starts it the way the Start menu does, opens its licenses and a video,
-# exports a clip and removes it again. Needs the folder with that copy and its certificate.
+# exports a clip, tries it beside a copy from the zip and removes it again. Needs the folder with that copy and its certificate.
 param($From)
 $ErrorActionPreference = 'Stop'
 . $PSScriptRoot\desk.ps1
@@ -124,9 +124,31 @@ $made = Wait-For { Get-Item "$videos\Highlights *.mp4" } 60
 Check "the video is there: $($made.Name), $($made.Length) bytes" $made
 if ($failed) { [Desk]::Windows() | ForEach-Object { "        $_" } }
 
-"`nRemoving it"
+"`nClosing it"
 if ($app = App) { $null = $app.CloseMainWindow(); Check 'it closes' $app.WaitForExit(5000) }
 Check 'its settings are in its own folder' ((Test-Path "$own\LocalCache\Local\simple_video_editor\settings.json") -and !(Test-Path "$env:LOCALAPPDATA\simple_video_editor"))
+
+"`nTogether with a copy from the zip, because both use the same highlights"
+function Running { "$((Get-Process simple_video_editor -ErrorAction Ignore).Id)" }
+Expand-Archive (Get-Item "zips\simple_video_editor-*-windows-$($package.Architecture).zip").FullName "$env:TEMP\plain"
+$plain = "$env:TEMP\plain\simple_video_editor\simple_video_editor.exe"
+Start-Process "shell:AppsFolder\$id"
+$app = Wait-For { App } 30
+$second = Start-Process $plain -PassThru
+Check 'beside the one from the Store, the other one ends' ($second.WaitForExit(15000) -and (Running) -eq $app.Id -and $app.Path -like "$folder\*")
+$null = $app.CloseMainWindow()
+Check 'it closes' $app.WaitForExit(5000)
+Start-Process $plain
+$app = Wait-For { App } 30
+Start-Process "shell:AppsFolder\$id"
+Start-Sleep 8
+Check 'beside the other one, the one from the Store ends' ((Running) -eq $app.Id -and $app.Path -eq $plain)
+Get-Process simple_video_editor -ErrorAction Ignore | ForEach-Object { "        $($_.Id) $($_.Path)" }
+$null = $app.CloseMainWindow()
+Check 'it closes' $app.WaitForExit(5000)
+Remove-Item "$env:LOCALAPPDATA\simple_video_editor" -Recurse -ErrorAction Ignore
+
+"`nRemoving it"
 $notes = Get-ChildItem $own -Recurse -Filter problems.txt -ErrorAction Ignore | Get-Content
 $crashes = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1026; StartTime = $began } -ErrorAction Ignore |
     Where-Object Message -Match simple_video_editor
