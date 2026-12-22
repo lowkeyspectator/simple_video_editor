@@ -2,6 +2,8 @@
 // tell whether the right picture is on the screen at the right time, and in every finished video.
 //
 //   whole <simple_video_editor.exe> <folder with the test videos> <watch.exe> <folder for pictures> [part ...]
+//
+// The part "update" only runs when it is asked for, see Tests/Windows/update.ps1. It installs the app, and uses the same folders as people do.
 
 using System.Diagnostics;
 using System.Globalization;
@@ -25,9 +27,18 @@ new Thread(() => { while (true) { Thread.Sleep(400); Desktop.Uncover(); } }) { I
 const ushort Ctrl = 0x11, Shift = 0x10, Alt = 0x12, Enter = 0x0D, Esc = 0x1B, Space = 0x20, End = 0x23, HomeKey = 0x24, Left = 0x25, Right = 0x27, F11 = 0x7A;
 
 var root = Directory.CreateTempSubdirectory("whole").FullName;
-string videos = Path.Combine(root, "Match"), home = Path.Combine(root, "home"), finished = Path.Combine(root, "Finished");
-foreach (var folder in (string[])[videos, home, finished]) Directory.CreateDirectory(folder);
-File.WriteAllText(Path.Combine(home, "settings.json"), new JsonObject { ["folder"] = videos }.ToJsonString());
+string videos = Path.Combine(root, "Match"), home = Path.Combine(root, "home"), finished = Path.Combine(root, "Finished"), local = home;
+var updating = parts.Contains("update");
+if (updating)
+{
+    // This removes the app and its highlights before it begins, which must never happen on anybody's own computer.
+    if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") throw new("The part “update” only runs on GitHub's machines.");
+    home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "simple_video_editor");
+    local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "simple_video_editor");
+}
+foreach (var folder in (string[])[videos, home, finished, local]) Directory.CreateDirectory(folder);
+void Settle() => File.WriteAllText(Path.Combine(local, "settings.json"), new JsonObject { ["folder"] = videos }.ToJsonString());
+Settle();
 
 var films = new List<Sample>();
 foreach (var film in (Sample[])[new("x264", "First half", 1), new("long", "Second half", 1), new("big", "Extra time", 0.5), new("hevc-open", "Penalties", 1)])
@@ -77,7 +88,7 @@ void Try(string name, Action run)
         using var picture = Desktop.Capture(Desktop.Whole);
         picture.Save(Path.Combine(Out, $"failed-{name}.png"));
     }
-    var notes = Path.Combine(home, "problems.txt");
+    var notes = Path.Combine(local, "problems.txt");
     if (File.Exists(notes))
     {
         Check(false, $"the app noted a problem:\n{File.ReadAllText(notes)}");
@@ -88,7 +99,7 @@ void Try(string name, Action run)
 
 Session Open()
 {
-    var app = new Session(exe, home);
+    var app = new Session(exe, updating ? null! : home);        // without a folder of its own it uses the usual ones
     // Windows passes a click on only a tenth of a second after the window came up, which is sooner than a person can click.
     Rest(0.5);
     return app;
@@ -572,6 +583,69 @@ Part("crowd", () =>
         Rest(0.5);
     }
     app.Close();
+});
+
+// MARK: Updating
+
+if (updating) Part("update", () =>
+{
+    void Install(string which)
+    {
+        var setup = Environment.GetEnvironmentVariable(which) ?? throw new($"{which} doesn't say where the installer is.");
+        using var run = Process.Start(setup, ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]);
+        run.WaitForExit();
+        Check(run.ExitCode == 0 && File.Exists(exe), $"{Path.GetFileName(setup)} installs version {(File.Exists(exe) ? FileVersionInfo.GetVersionInfo(exe).ProductVersion : "none")} (code {run.ExitCode})");
+    }
+    List<(string Name, string Hash)> Copies() => [.. Directory.GetFiles(Path.Combine(home, "Shots")).Order().Select(f => (Path.GetFileName(f), Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(f)))))];
+    List<string> Clips() => [.. JsonNode.Parse(File.ReadAllText(Path.Combine(home, "highlights.json")))!["shots"]!.AsArray()
+        .Select(s => string.Join(", ", ((string[])["title", "start", "end", "path", "copy"]).Select(k => s![k]?.ToJsonString() ?? $"no {k}")))];
+
+    // It may be the second time that this part begins.
+    var remove = Path.Combine(Path.GetDirectoryName(exe)!, "unins000.exe");
+    if (File.Exists(remove))
+    {
+        Process.Start(remove, ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]).WaitForExit();
+        for (var i = 0; i < 50 && File.Exists(exe); i++) Rest(0.2);
+    }
+    foreach (var old in (string[])[home, local]) { if (Directory.Exists(old)) Directory.Delete(old, true); Directory.CreateDirectory(old); }
+    Settle();
+
+    Install("LAST_SETUP");
+    var before = FileVersionInfo.GetVersionInfo(exe).ProductVersion;
+    Expected due;
+    using (var app = Open())
+    {
+        Choose(app, "First half", 1, 17, 14);
+        Choose(app, "Second half", 2, 7, 10);
+        Choose(app, "First half", 0, 4, 6);
+        due = new(Saved(3));
+        app.Shot("update-1-before");
+        app.Close();
+    }
+    var (clips, copies) = (Clips(), Copies());
+    foreach (var clip in clips) Console.WriteLine($"        {clip}");
+    Check(copies.Count > 0, $"the old version has made {copies.Count} copies of the footage");
+
+    // Now the new version has nothing but those.
+    var elsewhere = Directory.CreateDirectory(Path.Combine(root, "Elsewhere")).FullName;
+    foreach (var film in films) File.Move(Path.Combine(videos, $"{film.Name}.mp4"), Path.Combine(elsewhere, $"{film.Name}.mp4"));
+
+    Install("NEW_SETUP");
+    Console.WriteLine($"        from {before} to {FileVersionInfo.GetVersionInfo(exe).ProductVersion}");
+    using (var app = Open())
+    {
+        Check(app.Has("Watch video, Crowd*") && app.Gone("Trim video, First half*", 1), "the new version starts, and finds the folder with videos that was chosen in the old one");
+        if (!app.Has("Close clips", 0)) app.Click("Show all*", ControlType.Button);
+        app.Get("Close clips");
+        string[] titles = ["First half", "Second half", "First half"];
+        for (var i = 0; i < titles.Length; i++) Check(app.Has($"Clip {i + 1} of {titles.Length}, {titles[i]}*", 4), $"clip {i + 1} is in the list, and is called {titles[i]}");
+        app.Shot("update-2-after");
+        app.Keys(Esc);
+        Play(app, "the clips from the old version, from the copies it made", due);
+        app.Close();
+    }
+    Check(Clips().SequenceEqual(clips), $"their names, starts, ends and copies are the same as before{(Clips().SequenceEqual(clips) ? "" : $", but: {string.Join(" | ", Clips())}")}");
+    Check(Copies().SequenceEqual(copies), "and so is every byte of the copies");
 });
 
 Console.WriteLine($"\n{(Failures == 0 ? "Everything works." : $"{Failures} checks failed.")}");
