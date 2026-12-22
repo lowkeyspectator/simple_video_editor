@@ -18,6 +18,10 @@ Not tried: Windows 10, Windows 11 on x64, S mode, sharing, an update from one ve
 - The package is called "Simple Video Highlights", like the app in the other stores. From version 1.1 on, the window of the Store version shows that name too. When 1.1 comes into `windows-store`, the two window titles in `windows/Tests/Windows/store.ps1` (lines 102 and 108) have to change from "Final*simple_video_editor" to "Final*Simple Video Highlights".
 - For each new version, merge it into `windows-store` and let the run pass again.
 
+## Pictures
+
+The branch `windows-store-pictures` takes the five store pictures (2432 × 1368) on GitHub's Windows machines in about two minutes; start with `windows/Pictures/README.md` there. It stays a branch of its own because its films take 57 MB. [This run](https://github.com/lowkeyspectator/simple_video_editor/actions/runs/51072407677) made those of version 1.0. They show the old name at the top of the window, so take them again with the version that goes into the Store: change the release and its checksum in the workflow and push.
+
 ## Steps in Partner Center
 
 1. Open an account, which is free. An Individual account can't become a Company account later.
