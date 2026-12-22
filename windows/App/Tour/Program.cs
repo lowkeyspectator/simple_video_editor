@@ -28,7 +28,7 @@ foreach (var file in Directory.GetFiles(samples, "*.mp4"))
     File.SetLastWriteTime(copy, new DateTime(2026, 7, 26, 15, 30, 0).AddDays(-6 * Array.FindIndex(order, Path.GetFileName(file).StartsWith)));
 }
 
-const ushort Ctrl = 0x11, Shift = 0x10, Alt = 0x12, Enter = 0x0D, Esc = 0x1B, Space = 0x20, Left = 0x25, Up = 0x26, Right = 0x27, Down = 0x28, Delete = 0x2E, Tab = 0x09, F1 = 0x70, F11 = 0x7A;
+const ushort Ctrl = 0x11, Shift = 0x10, Alt = 0x12, Enter = 0x0D, Esc = 0x1B, Space = 0x20, Left = 0x25, Right = 0x27, F1 = 0x70, F11 = 0x7A;
 
 string Home(string name, string folder)
 {
@@ -106,6 +106,170 @@ Part("library", () =>
     Check(app.Has("Keyboard shortcuts"), "F1 lists the shortcuts");
     app.Shot("shortcuts");
     app.Keys(Esc);
+    app.Close();
+});
+
+Part("watch", () =>
+{
+    Desktop.Dark(true);
+    using var app = new Session(exe, Home("main", videos));
+    app.Size(1280, 860);
+    app.Click("Watch video, Sunset on the lake*");
+    Check(app.Has("Pause"), "a long video plays at once");
+    var line = app.Get("Position in video", ControlType.Slider);
+    Rest(1.5);
+    var before = app.Value(line);
+    Rest(1);
+    Check(app.Value(line) - before is > 0.6 and < 1.6, $"it plays at its own speed ({app.Value(line) - before:0.00} s in one)");
+    app.Shot("playing");
+    Desktop.Point(640, 300);
+    Rest(3.6);
+    app.Shot("playing-undisturbed");
+    var work = app.Work;
+    Rest(4);
+    Console.WriteLine($"        playing takes {(app.Work - work).TotalSeconds / 4 * 100:0} % of one processor core, and {app.Memory / 1048576} MB of memory");
+    Desktop.Point(660, 320);
+    app.Keys(Space);
+    Check(app.Has("Play"), "Space pauses");
+    app.Shot("paused");
+    var now = app.Value(app.Get("Position in video"));
+    app.Keys(Shift, Right);
+    Rest(0.3);
+    var step = app.Value(app.Get("Position in video")) - now;
+    Check(step is > 0.03 and < 0.06, $"Shift and an arrow go one frame ({step:0.000} s)");
+    var box = app.Get("Position in video").Current.BoundingRectangle;
+    Desktop.Click(box.X + box.Width / 2, box.Y + box.Height / 2);
+    Rest(0.6);
+    var half = app.Value(app.Get("Position in video"));
+    Check(Math.Abs(half - 47.5) < 1, $"a click on the line goes there ({half:0.0} s)");
+    Desktop.Point(box.X + box.Width / 4, box.Y + box.Height / 2);
+    Rest(0.8);
+    app.Shot("line-hover");
+    app.Click("Playback speed, 1 times");
+    app.Shot("speed-menu");
+    app.Click("1.5×");
+    Check(app.Has("Playback speed, 1.5 times"), "the speed can be chosen");
+    app.Letter('g');
+    Check(app.Has("Clip 1 added"), "G keeps the last seconds");
+    app.Shot("added");
+    app.Click("Undo");
+    Check(app.Gone("Show your clip"), "Undo takes the clip out again");
+    app.Keys(F11);
+    Rest(1);
+    app.Shot("full-screen");
+    app.Keys(Esc);
+    app.Size(600, 760);
+    app.Shot("watch-narrow");
+    app.Close();
+});
+
+Part("trim", () =>
+{
+    Desktop.Dark(true);
+    using var app = new Session(exe, Home("main", videos));
+    app.Size(1280, 860);
+    app.Click("Watch video, Sunset on the lake*");
+    app.Get("Pause");
+    app.Keys(Space);
+    app.Letter('n');
+    Check(app.Has("Start of the clip", 30), "the first loud moment is found and chosen");
+    var start = app.Value(app.Get("Start of the clip"));
+    Check(Math.Abs(start - (18 - 8 * 0.65)) < 1.5, $"it begins before the cheer ({start:0.0} s)");
+    Rest(1);
+    app.Keys(Space);
+    app.Shot("moment");
+    var (x, y) = Middle(app.Get("Start of the clip"));
+    Desktop.Drag(x, y, x + 60, y);
+    Rest(0.6);
+    var moved = app.Value(app.Get("Start of the clip"));
+    Check(moved > start + 0.3, $"dragging the yellow handle moves the start ({start:0.00} to {moved:0.00} s)");
+    app.Shot("trimmed");
+    app.Click("Zoom in");
+    Rest(0.8);
+    app.Shot("zoomed");
+    app.Keys(Enter);
+    Check(app.Has("Clip 1 added"), "Enter adds the clip");
+    app.Click("Trim");
+    Check(app.Has("Go back, Trim clip 1"), "the message leads to trimming the new clip");
+    Rest(1);
+    app.Click("More options");
+    app.Shot("trim-menu");
+    app.Keys(Esc);
+    app.Size(600, 760);
+    Rest(0.6);
+    app.Shot("trim-narrow");
+    app.Size(1280, 860);
+    app.Click("Done");
+    Check(app.Has("All videos, Sunset on the lake"), "Done goes back to the video");
+    app.Close();
+});
+
+Part("clips", () =>
+{
+    Desktop.Dark(false);
+    using var app = new Session(exe, Home("main", videos));
+    app.Size(1280, 860);
+    foreach (var name in (string[])["City", "Beach", "Riding", "Dancing"])
+    {
+        app.RightClick($"Trim video, {name}*");
+        app.Click("Add whole video to highlights");
+        Rest(0.5);
+    }
+    Check(app.Has("Show all 5 clips"), "whole videos can be added");
+    app.Click("Show all 5 clips");
+    Rest(1.2);
+    app.Shot("clips-light");
+    app.Click("Clip 2 of 5, City at night*");
+    Check(app.Has("Go back, Trim clip 2"), "a click on a clip opens it");
+    app.Keys(Alt, Left);
+    app.Click("Show all 5 clips");
+    var row = Middle(app.Get("Clip 1 of 5*"));
+    var goal = Middle(app.Get("Clip 3 of 5*"));
+    Desktop.Drag(row.X, row.Y, goal.X, goal.Y + 24, 30);
+    Rest(0.8);
+    Check(app.Has("Clip 3 of 5, Sunset*"), "clips can be dragged to another place");
+    app.RightClick("Clip 3 of 5*");
+    app.Shot("clip-menu");
+    app.Keys(Esc);
+    app.Click("Play all");
+    Check(app.Has("Go back, Highlights  ·  1 of 5"), "the highlights play");
+    Rest(1);
+    app.Shot("reel");
+    app.Click("Show all 5 clips");
+    Rest(1);
+    app.Shot("clips-dark");
+    app.Keys(Esc);
+    app.Close();
+});
+
+Part("export", () =>
+{
+    Desktop.Dark(true);
+    using var app = new Session(exe, Home("main", videos));
+    app.Size(1280, 860);
+    app.Keys(Ctrl, 'E');
+    Check(app.Has("Export highlights"), "Ctrl+E opens the export window");
+    Rest(0.6);
+    app.Shot("export");
+    app.Click("1080p, Best for sharing");
+    app.Click("Shape 9:16");
+    Rest(0.4);
+    app.Shot("export-shape");
+    app.Click("480p, Smallest file");
+    app.Click("Export…", ControlType.Button);
+    Rest(2);
+    app.Shot("export-place");
+    var file = Path.Combine(root, "Finished highlights.mp4");
+    Desktop.Keys(Ctrl, 'A');
+    Desktop.Type(file);
+    app.Keys(Enter);
+    Check(app.Has("Exporting highlights"), "the export runs");
+    app.Shot("exporting");
+    Check(app.Has("Your highlights are ready", 120), "the export finishes");
+    Rest(0.8);
+    app.Shot("exported");
+    Check(File.Exists(file) && new FileInfo(file).Length > 100_000, "the video is where it was asked for");
+    app.Click("Done");
     app.Close();
 });
 

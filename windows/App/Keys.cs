@@ -13,7 +13,7 @@ public sealed partial class MainView
         var again = e.KeyStatus.WasKeyDown;
         if (e.Key == VirtualKey.Tab) cinema?.KeyboardUsed();
         if (ctrl && alt) return;        // how some keyboards type a bracket
-        e.Handled = ctrl ? Combined(e.Key, shift, again) : alt ? Beside(e.Key) : Plain(e.Key, shift, again);
+        e.Handled = ctrl ? Combined(e.Key, shift, again) : alt ? WithAlt(e.Key) : Plain(e.Key, shift, again);
     }
 
     private static bool OnMedia(Showing s) => s.Screen != Screen.Library;
@@ -44,7 +44,7 @@ public sealed partial class MainView
     }
 
     /// <summary>With Alt, the arrow keys go back as in a browser. In the list of clips they move a clip.</summary>
-    private bool Beside(VirtualKey key)
+    private bool WithAlt(VirtualKey key)
     {
         if (key != VirtualKey.Left || !OnMedia(editor.Showing)) return false;
         cinema?.Return();
