@@ -274,7 +274,6 @@ public class FinishTests
         FromAMac(bench, """ "later": 1 """);
         File.Delete(SongFile(bench));
         editor.Start();
-        Assert.Equal([0, 0.1, 0.25, 0.5, 0.75, 1], editor.MusicLevels);
 
         string Make(string name, double? length)
         {
@@ -312,7 +311,6 @@ public class FinishTests
 
         // Another one is as loud as the last one was made.
         editor.SetMusicLevel(0.3);
-        Assert.Equal([0, 0.1, 0.25, 0.3, 0.5, 0.75, 1], editor.MusicLevels);
         await editor.AddMusicAsync(Make("Other.flac", 60));
         Assert.Equal(("Other", 0.3), (editor.Finish.Music?.Title, editor.Finish.Music?.Volume));
         Assert.True(await editor.FinishAsync(TimeSpan.FromSeconds(10)));

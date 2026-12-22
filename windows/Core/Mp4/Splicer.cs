@@ -10,13 +10,15 @@ public sealed record Patch(IReadOnlyList<(string File, double Time)> Pictures)
     public const int Quality = 90;
 
     /// <summary>
-    /// Roughly how many bits a picture takes at that quality: as many as in the recording, and more on top the leaner
-    /// that is. Measured on videos made by Windows' own encoders.
+    /// Roughly how many bits a picture takes at that quality, measured on Windows' own encoders. A lean recording has only
+    /// a small part of that. In HEVC it is smaller still, because that saves bits only where the quality is lower. But
+    /// even the richest pictures don't take more than two or three bits for each of their dots.
     /// </summary>
-    public static double Bits(Movie like) => Own(like) + Extra(like);
-
-    internal static double Own(Movie like) => like is { Duration: > 0, Video.Rate: > 0 and var rate } ? like.Bytes * 8 / like.Duration / rate : 0;
-    internal static double Extra(Movie like) => like.Video is { Stored: var (width, height) } ? 0.4 * Math.Sqrt(Own(like) * width * height) : 0;
+    public static double Bits(Track like)
+    {
+        double lean = like.Weight * (like.Codec.StartsWith('h') ? 15 : 7.5), most = 2.5 * like.Stored.Width * like.Stored.Height;
+        return Math.Max(like.Weight, lean * most / (lean + most));
+    }
 }
 
 /// <summary>
@@ -117,7 +119,7 @@ public static class Splicer
             var flow = movie.Bytes / movie.Duration;
             if (!Remakes(video)) { bytes += flow * (end - CleanStart(movie, start)); continue; }
             var next = Math.Clamp(video.KeyTimes().FirstOrDefault(k => k > start - 0.0005, end), start, end);
-            bytes += flow * (end - start) + (next - start) * video.Rate * Patch.Extra(movie) / 8;
+            bytes += flow * (end - start) + (next - start) * video.Rate * (Patch.Bits(video) - video.Weight) / 8;
         }
         return (long)bytes;
     }

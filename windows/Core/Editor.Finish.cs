@@ -20,10 +20,6 @@ public sealed partial class Editor
     /// <summary>A song is being copied.</summary>
     public bool AddingMusic { get; private set => Set(ref field, value); }
 
-    /// <summary>The levels to offer for the music, and its own if another version set one in between.</summary>
-    public IEnumerable<double> MusicLevels => usualLevels.Append(Finish.Music?.Loudness ?? 1).Distinct().Order();
-    private static readonly double[] usualLevels = [0, 0.1, 0.25, 0.5, 0.75, 1];
-
     /// <summary>The files that can be chosen as music.</summary>
     public static IReadOnlyList<string> MusicKinds { get; } = [".mp3", ".m4a", ".aac", ".wav", ".flac", ".wma"];
 
@@ -69,7 +65,6 @@ public sealed partial class Editor
         if (next == finish) return;
         finish = next;
         Changed(nameof(Finish));
-        Changed(nameof(MusicLevels));
         Changed(nameof(Total));
     }
 

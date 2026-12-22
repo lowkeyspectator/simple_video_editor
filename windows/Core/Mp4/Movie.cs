@@ -147,6 +147,8 @@ public sealed class Track
 
     /// <summary>Pictures a second, on average.</summary>
     public double Rate { get; private set; }
+    /// <summary>Bits for one of them, on average.</summary>
+    public double Weight { get; private set; }
 
     /// <summary>Size as stored, before any rotation.</summary>
     public (int Width, int Height) Stored => Entries.Count == 0 || Entries[0].Length < 36 ? (0, 0) : (Box.U16(Entries[0], 32), Box.U16(Entries[0], 34));
@@ -218,7 +220,7 @@ public sealed class Track
         }
         return new()
         {
-            Kind = Kind, Id = Id, Enabled = Enabled, Matrix = Matrix, Entries = Entries, Timescale = Timescale, Timeline = Timeline, Loose = Loose, Rate = Rate, Cuts = Cuts, keyTimes = keys,
+            Kind = Kind, Id = Id, Enabled = Enabled, Matrix = Matrix, Entries = Entries, Timescale = Timescale, Timeline = Timeline, Loose = Loose, Rate = Rate, Weight = Weight, Cuts = Cuts, keyTimes = keys,
             Offsets = Offsets[..n], Sizes = Sizes[..n], Times = Times[..(n + 1)], Shifts = Shifts[..n], Keys = Keys?[..n], EntryOf = EntryOf?[..n],
         };
     }
@@ -457,13 +459,15 @@ public sealed class Track
     {
         if (Count == 0) return;
         Rate = Times[^1] > Times[0] ? Count * (double)Timescale / (Times[^1] - Times[0]) : 0;
-        long first = long.MaxValue, final = long.MinValue, last = 0;
+        long first = long.MaxValue, final = long.MinValue, last = 0, bytes = 0;
         for (var i = 0; i < Count; i++)
         {
+            bytes += Sizes[i];
             var shown = ShownAt(i);
             first = Math.Min(first, shown);
             if (shown > final) (final, last) = (shown, shown + Times[i + 1] - Times[i]);
         }
+        Weight = bytes * 8.0 / Count;
         // The picture shown last isn't always the one decoded last, and then the time after it belongs to another.
         if (final < Times[^1]) last = Times[^1];
         var parts = new List<Edit>();
