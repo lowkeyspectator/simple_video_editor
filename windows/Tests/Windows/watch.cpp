@@ -1,6 +1,7 @@
 // What Windows itself shows of the numbered test videos, as a second opinion on our own code. Prints; never fails.
 // watch.exe read <video>: decodes every picture and compares the number drawn in it with its time, and jumps around.
 // watch.exe play <video> ...: plays five seconds in real time with the media engine that Windows' own players use.
+// watch.exe list <video>: a line for every picture with its time and number, and when each beep begins.
 #include <windows.h>
 #include <mfapi.h>
 #include <mfidl.h>
@@ -65,14 +66,23 @@ static bool next(IMFSourceReader* r, Seen& s, double* length = nullptr) {
 }
 static std::vector<Seen> visible(const std::vector<Seen>& all) { std::vector<Seen> v; for (size_t i = 0; i < all.size(); i++) if (i + 1 == all.size() || all[i + 1].time - all[i].time > 0.0005) v.push_back(all[i]); return v; }
 
+static bool decode(IMFSourceReader* r) {
+    r->SetStreamSelection(All, FALSE); r->SetStreamSelection(Video, TRUE);
+    ComPtr<IMFMediaType> t; MFCreateMediaType(&t); t->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video); t->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
+    return !bad(r->SetCurrentMediaType(Video, nullptr, t.Get()), "decode");
+}
+static void list(const wchar_t* path) {
+    ComPtr<IMFSourceReader> r; if (bad(MFCreateSourceReaderFromURL(path, nullptr, &r), "open") || !decode(r.Get())) return;
+    std::vector<Seen> all; Seen s; while (next(r.Get(), s)) all.push_back(s);
+    for (auto& p : visible(all)) printf("P %.6f %d\n", p.time, p.number);
+}
+
 static std::vector<Seen> pictures(const wchar_t* path, bool jumping) {
     ComPtr<IMFSourceReader> r; if (bad(MFCreateSourceReaderFromURL(path, nullptr, &r), "open")) return {};
     PROPVARIANT d; PropVariantInit(&d); if (SUCCEEDED(r->GetPresentationAttribute((DWORD)MF_SOURCE_READER_MEDIASOURCE, MF_PD_DURATION, &d))) printf("  duration %.4f", d.uhVal.QuadPart / 1e7);
     ComPtr<IMFMediaType> native; if (SUCCEEDED(r->GetNativeMediaType(Video, 0, &native))) { UINT32 a = 0, b = 0; MFGetAttributeRatio(native.Get(), MF_MT_FRAME_RATE, &a, &b); UINT32 bits = 0; native->GetUINT32(MF_MT_AVG_BITRATE, &bits); printf(", frame rate %u/%u, %u bits/s", a, b, bits); }
     printf("\n");
-    r->SetStreamSelection(All, FALSE); r->SetStreamSelection(Video, TRUE);
-    ComPtr<IMFMediaType> t; MFCreateMediaType(&t); t->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video); t->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
-    if (bad(r->SetCurrentMediaType(Video, nullptr, t.Get()), "decode")) return {};
+    if (!decode(r.Get())) return {};
     std::vector<Seen> all; std::vector<double> lengths; Seen s; double length;
     while (next(r.Get(), s, &length)) { all.push_back(s); lengths.push_back(length); }
     auto seen = visible(all);
@@ -107,7 +117,7 @@ static void sound(const wchar_t* path) {
         if (first < 0) first = time / 1e7;
         worst = max(worst, std::abs(time / 1e7 - first - (double)total / rate));
         ComPtr<IMFMediaBuffer> b; s->ConvertToContiguousBuffer(&b); BYTE* p; DWORD l; b->Lock(&p, nullptr, &l); short* a = (short*)p; int count = l / 2 / ch;
-        for (int k = 0; k < count; k++) { if (abs(a[k * ch]) > 3000) { if (quiet > 4800 && n++ < 30) { char x[40]; snprintf(x, sizeof x, " %.4f", time / 1e7 + (double)k / rate); beeps += x; } quiet = 0; } else quiet++; }
+        for (int k = 0; k < count; k++) { if (abs(a[k * ch]) > 3000) { if (quiet > 4800 && n++ < 100) { char x[40]; snprintf(x, sizeof x, " %.4f", time / 1e7 + (double)k / rate); beeps += x; } quiet = 0; } else quiet++; }
         total += count; b->Unlock();
     }
     printf("  sound %u Hz %u ch, %.4f s from %.4f, times off from the sample count by at most %.4f s, beeps at%s\n", rate, ch, (double)total / rate, first, worst, beeps.c_str());
@@ -158,6 +168,7 @@ static void play(const wchar_t* path, const std::vector<Seen>& seen, double seco
 
 int wmain(int c, wchar_t** v) {
     setvbuf(stdout, nullptr, _IONBF, 0); CoInitializeEx(nullptr, COINIT_MULTITHREADED); if (c < 3 || bad(MFStartup(MF_VERSION), "MFStartup")) return 1;
+    if (wcscmp(v[1], L"list") == 0) { setvbuf(stdout, nullptr, _IOFBF, 1 << 16); list(v[2]); sound(v[2]); return 0; }
     bool playing = wcscmp(v[1], L"play") == 0;
     for (int i = 2; i < c; i++) {
         wchar_t full[MAX_PATH]; GetFullPathNameW(v[i], MAX_PATH, full, nullptr); const wchar_t* name = wcsrchr(full, L'\\') + 1;

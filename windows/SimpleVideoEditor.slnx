@@ -14,5 +14,6 @@
     <Project Path="App/Tour/Tour.csproj" />
     <Project Path="Tests/Core/Core.Tests.csproj" />
     <Project Path="Tests/Media/Media.Tests.csproj" />
+    <Project Path="Tests/Whole/Whole.csproj" />
   </Folder>
 </Solution>

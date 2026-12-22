@@ -1,0 +1,351 @@
+// Uses the app that people download the way they use it, with videos whose every picture carries its own number. So it can
+// tell whether the right picture is on the screen at the right time, and in every finished video.
+//
+//   whole <simple_video_editor.exe> <folder with the test videos> <watch.exe> <folder for pictures> [part ...]
+
+using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json.Nodes;
+using SimpleVideoEditor.Tour;
+using SimpleVideoEditor.Whole;
+using static SimpleVideoEditor.Tour.Session;
+
+var (exe, made, watch) = (Path.GetFullPath(args[0]), Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
+Out = Path.GetFullPath(args[3]);
+var parts = args[4..];
+Directory.CreateDirectory(Out);
+Console.OutputEncoding = System.Text.Encoding.UTF8;
+CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+Console.WriteLine($"Screen: {Desktop.Enlarge()}, {Environment.ProcessorCount} processor cores");
+Desktop.Dark(true);
+
+const ushort Ctrl = 0x11, Shift = 0x10, Alt = 0x12, Enter = 0x0D, Esc = 0x1B, Space = 0x20, End = 0x23, HomeKey = 0x24, Left = 0x25, Right = 0x27, F11 = 0x7A;
+
+var root = Directory.CreateTempSubdirectory("whole").FullName;
+string videos = Path.Combine(root, "Match"), home = Path.Combine(root, "home"), finished = Path.Combine(root, "Finished");
+foreach (var folder in (string[])[videos, home, finished]) Directory.CreateDirectory(folder);
+File.WriteAllText(Path.Combine(home, "settings.json"), new JsonObject { ["folder"] = videos }.ToJsonString());
+
+var films = new List<Sample>();
+foreach (var film in (Sample[])[new("x264", "First half", 30, 1), new("long", "Second half", 30, 1), new("big", "Extra time", 60, 0.5), new("hevc-open", "Penalties", 30, 1)])
+{
+    var from = Path.Combine(made, $"{film.Made}.mp4");
+    if (Read(from).Trouble is { } trouble) { Console.WriteLine($"Windows can't play {film.Made}.mp4 here, so it is left out ({trouble})."); continue; }
+    Put(from, film.Name, films.Count);
+    films.Add(film);
+}
+Put(Path.Combine(made, "cheers.mp4"), "Crowd", 9);
+
+void Put(string from, string name, int days)
+{
+    var to = Path.Combine(videos, $"{name}.mp4");
+    File.Copy(from, to);
+    File.SetLastWriteTime(to, new DateTime(2026, 7, 26, 15, 30, 0).AddDays(-days));
+}
+
+/// <summary>What Windows itself finds in a video: a second opinion that shares no code with the app.</summary>
+(List<(double Time, int Number)> Pictures, List<double> Beeps, string? Trouble) Read(string file)
+{
+    using var run = Process.Start(new ProcessStartInfo(watch, ["list", file]) { RedirectStandardOutput = true })!;
+    var lines = run.StandardOutput.ReadToEnd().Split('\n', StringSplitOptions.TrimEntries);
+    run.WaitForExit();
+    static double Number(string s) => double.Parse(s, CultureInfo.InvariantCulture);
+    var pictures = lines.Where(l => l.StartsWith("P ")).Select(l => l.Split(' ')).Select(p => (Number(p[1]), int.Parse(p[2]))).ToList();
+    var beeps = lines.FirstOrDefault(l => l.Contains("beeps at"))?.Split("beeps at")[1].Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Number).ToList() ?? [];
+    return (pictures, beeps, lines.FirstOrDefault(l => l.Contains("FAILED")) ?? (pictures.Count == 0 ? "no pictures" : null));
+}
+
+void Part(string name, Action run)
+{
+    if (parts.Length > 0 && !parts.Contains(name)) return;
+    var clock = Stopwatch.StartNew();
+    Console.WriteLine($"\n{name}");
+    Desktop.Uncover();
+    try { run(); }
+    catch (Exception e)
+    {
+        Check(false, $"{name}: {e.Message}\n{e.StackTrace}");
+        using var picture = Desktop.Capture(Desktop.Whole);
+        picture.Save(Path.Combine(Out, $"failed-{name}.png"));
+    }
+    var notes = Path.Combine(home, "problems.txt");
+    if (File.Exists(notes))
+    {
+        Check(false, $"the app noted a problem:\n{File.ReadAllText(notes)}");
+        File.Delete(notes);
+    }
+    Console.WriteLine($"        {clock.Elapsed.TotalSeconds:0} s");
+}
+
+Session Open()
+{
+    var app = new Session(exe, home);
+    app.Keys(F11);
+    Rest(1);
+    return app;
+}
+
+/// <summary>Opens a video, without the selection that short ones get.</summary>
+double? Show(Session app, Sample film)
+{
+    var (x, y) = Middle(app.Get($"Trim video, {film.Name}*"));
+    Desktop.Click(x, y);
+    var took = Numbers.Wait(n => n == 0, 10);
+    app.Get("Start of the clip");
+    app.Keys(Esc);
+    app.Get("Position in video");
+    return took;
+}
+
+// MARK: Starting
+
+Part("start", () =>
+{
+    foreach (var time in (string[])["first", "second", "third"])
+    {
+        using var app = new Session(exe, home);
+        Console.WriteLine($"        {time} time: the window is there after {app.Started * 1000:0} ms");
+        if (time == "first") Check(app.Has("Watch video, Crowd*") && films.All(f => app.Has($"Trim video, {f.Name}*")), "the library lists every video");
+        app.Settle();
+        Console.WriteLine($"        {app.Memory / 1048576} MB of memory");
+        if (time == "first") app.Shot("library");
+        app.Close();
+    }
+});
+
+// MARK: Watching
+
+Part("watch", () =>
+{
+    using var app = Open();
+    foreach (var film in films)
+    {
+        var length = Read(Path.Combine(videos, $"{film.Name}.mp4")).Pictures.Count / film.Rate;
+        var opened = Show(app, film);
+        Check(opened is not null, $"{film.Name} opens{(opened is { } s ? $" in {s * 1000:0} ms" : "")}");
+
+        var wrong = new List<string>();
+        var looks = 0;
+        void Look(string after)
+        {
+            var time = app.Value(app.Get("Position in video"));
+            var due = film.At(time);
+            looks++;
+            if (Numbers.Wait(n => n == due, 1.5) is null) wrong.Add($"#{Numbers.Now()} instead of #{due} at {time:0.0000} s after {after}");
+        }
+        void Say(char sign) { Desktop.Type(sign.ToString()); Rest(0.3); }
+        void Press(string what, int times, params ushort[] keys) { for (var i = 0; i < times; i++) app.Keys(keys); Look(what); }
+
+        Press("End", 1, End);
+        Press("Home", 1, HomeKey);
+        for (var i = 0; i < 3; i++) Press("a frame forward", 1, Shift, Right);
+        Press("a quarter of a second forward, twice", 2, Right);
+        Press("two frames back", 2, Shift, Left);
+        app.Letter('l');
+        Look("5 seconds forward");
+        Press("a frame back", 1, Shift, Left);
+        app.Letter('j');
+        Look("5 seconds back");
+
+        var jumps = new List<double>();
+        var random = new Random(7);
+        for (var i = 0; i < 10; i++)
+        {
+            var line = app.Get("Position in video").Current.BoundingRectangle;
+            var before = Numbers.Now();
+            Desktop.Click(line.X + line.Width * (0.02 + 0.96 * random.NextDouble()), line.Y + line.Height / 2);
+            if (Numbers.Wait(n => n != before && n >= 0, 3) is { } took) jumps.Add(took * 1000);
+            Rest(0.2);
+            Look("a click on the line");
+        }
+        jumps.Sort();
+        Check(wrong.Count == 0, $"{film.Name}: the right picture after all of {looks} moves{(wrong.Count == 0 ? "" : $", except {string.Join("; ", wrong)}")}");
+        if (jumps.Count > 0) Console.WriteLine($"        the picture follows a click on the line after {jumps[jumps.Count / 2]:0} ms, at most {jumps[^1]:0} ms");
+
+        foreach (var speed in (int[])[1, 2])
+        {
+            // Typed as a sign, because these two aren't in the same place on every keyboard.
+            for (var i = 0; speed == 2 && i < 5 && !app.Has("Playback speed, 2 times", 0); i++) Say(']');
+            Press("Home", 1, HomeKey);
+            Rest(0.3);
+            var work = app.Work;
+            var clock = Stopwatch.StartNew();
+            Desktop.Keys(Space);
+            var seen = Numbers.Watch(Math.Min(6, length / speed - 1.5));
+            var load = (app.Work - work).TotalSeconds / clock.Elapsed.TotalSeconds;
+            if (speed == 1) app.Shot($"playing-{film.Made}");
+            app.Keys(Space);
+            Look("pausing");
+            var trouble = seen.Compare(new([new(film, 0, length)]), speed, out var summary);
+            Check(trouble is null, $"{film.Name} plays{(speed == 2 ? " at double speed" : "")}: {summary}{(trouble is null ? "" : $". {trouble}")}");
+            Console.WriteLine($"        that takes {load * 100:0} % of one processor core, and {app.Memory / 1048576} MB of memory");
+        }
+        Check(wrong.Count == 0, $"{film.Name}: pausing stays on the picture that was up{(wrong.Count == 0 ? "" : $", except {string.Join("; ", wrong)}")}");
+        for (var i = 0; i < 5 && !app.Has("Playback speed, 1 times", 0); i++) Say('[');
+        app.Keys(Alt, Left);
+    }
+    app.Close();
+});
+
+// MARK: Choosing clips
+
+/// <summary>The highlights as the app has saved them, once there is a safe copy of everything.</summary>
+List<Clip> Saved(int count)
+{
+    for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(200))
+    {
+        try
+        {
+            var shots = JsonNode.Parse(File.ReadAllText(Path.Combine(home, "highlights.json")))!["shots"]!.AsArray();
+            if (shots.Count == count && shots.All(s => s!["copy"] is not null))
+                return [.. shots.Select(s => new Clip(films.First(f => f.Name == Path.GetFileNameWithoutExtension((string)s!["path"]!)), (double)s!["start"]!, (double)s!["end"]!))];
+            if (clock.Elapsed.TotalSeconds > 20) throw new InvalidDataException($"The highlights list holds {shots.Count} clips, {shots.Count(s => s!["copy"] is not null)} of them with a copy, instead of {count}.");
+        }
+        catch (Exception e) when (e is IOException or System.Text.Json.JsonException && clock.Elapsed.TotalSeconds < 20) { }
+    }
+}
+
+void Choose(Session app, string name, int five, int frames, int length)
+{
+    if (films.FirstOrDefault(f => f.Name == name) is not { } film) return;
+    Show(app, film);
+    for (var i = 0; i < five; i++) app.Letter('l');
+    for (var i = 0; i < frames; i++) app.Keys(Shift, Right);
+    app.Letter('i');
+    // Four of these are a second.
+    for (var i = 0; i < length; i++) app.Keys(Right);
+    app.Letter('o');
+    app.Keys(Enter);
+    app.Get("Clip *");
+    app.Keys(Alt, Left);
+}
+
+/// <summary>Plays all the highlights and compares every picture that comes up.</summary>
+void Play(Session app, string what, Expected due)
+{
+    var (x, y) = Middle(app.Get("Play highlights*"));
+    Desktop.Click(x, y);
+    var seen = Numbers.Watch(due.Length + 2.5);
+    var trouble = seen.Compare(due, 1, out var summary);
+    Check(trouble is null, $"{what}: {summary}{(trouble is null ? "" : $". {trouble}")}");
+    Console.WriteLine($"        the first picture is up after {seen.Seen.FirstOrDefault(s => s.Number == due.Pictures[0].Number).At * 1000:0} ms, and the cuts are at {string.Join(", ", due.Cuts.Skip(1).Select(c => $"{c:0.00}"))} s");
+    app.Keys(Esc);
+}
+
+// MARK: Exporting
+
+string Export(Session app, string choice, bool smaller, string name)
+{
+    app.Keys(Ctrl, 'E');
+    app.Get("Export highlights");
+    Rest(0.6);
+    app.Click($"{choice}*", ControlType.RadioButton);
+    if (smaller) app.Click("Smaller file", ControlType.Button);
+    app.Shot($"choosing-{name}");
+    app.Click("Export…", ControlType.Button);
+    Rest(2);
+    var file = Path.Combine(finished, $"{name}.mp4");
+    Desktop.Keys(Ctrl, 'A');
+    Desktop.Type(file);
+    var clock = Stopwatch.StartNew();
+    app.Keys(Enter);
+    if (!app.Has("Your highlights are ready", 150)) throw new($"The export didn't finish. There is: {string.Join(", ", app.Names().Take(40))}");
+    Console.WriteLine($"        {name}: finished after {clock.Elapsed.TotalSeconds:0.0} s, {new FileInfo(file).Length / 1048576.0:0.0} MB");
+    app.Click("Done", ControlType.Button);
+    return file;
+}
+
+void Verify(string what, string file, Expected due)
+{
+    var (pictures, beeps, trouble) = Read(file);
+    if (trouble is not null) { Console.WriteLine($"        {what}: can't be looked at on this Windows ({trouble})"); return; }
+    var wrong = new List<string>();
+    var near = 0;
+    foreach (var (time, number) in pictures)
+    {
+        var right = due.At(time);
+        // On the edge between two pictures either one is right.
+        if (number == right) continue;
+        if (number == due.At(time - 0.004) || number == due.At(time + 0.004)) near++;
+        else wrong.Add($"#{number} instead of #{right} at {time:0.0000} s");
+    }
+    Check(wrong.Count == 0, $"{what}: {pictures.Count} pictures, {wrong.Count} wrong, {near} on an edge{(wrong.Count == 0 ? "" : $": {string.Join(", ", wrong.Take(6))}")}");
+    Check(Math.Abs(pictures[^1].Time - due.Pictures[^1].Time) < 0.04 && pictures[0].Time < 0.001, $"{what}: from {pictures[0].Time:0.0000} to {pictures[^1].Time:0.0000} s, as it should be ({due.Pictures[^1].Time:0.0000} s)");
+    var silent = due.Beeps.Where(b => b > 0.05 && b < due.Length - 0.1 && !beeps.Any(x => Math.Abs(x - b) < 0.04)).ToList();
+    var off = due.Beeps.SelectMany(b => beeps.Where(x => Math.Abs(x - b) < 0.04).Select(x => x - b)).ToList();
+    Check(silent.Count == 0 && beeps.Count <= due.Beeps.Count + 2 * due.Cuts.Count, $"{what}: {beeps.Count} beeps, at most {(off.Count == 0 ? 0 : off.Max(Math.Abs) * 1000):0} ms off{(silent.Count == 0 ? "" : $", but none at {string.Join(", ", silent.Select(b => $"{b:0.00}"))} s")}");
+}
+
+Part("clips", () =>
+{
+    using var app = Open();
+    Choose(app, "First half", 1, 17, 14);
+    Choose(app, "Second half", 2, 7, 10);
+    Choose(app, "First half", 0, 4, 6);
+    var due = new Expected(Saved(3));
+    app.Shot("three-clips");
+    Play(app, "three clips of two videos", due);
+    Verify("Original", Export(app, "Original", false, "Original"), due);
+    Verify("1080p", Export(app, "1080p", false, "Full HD"), due);
+
+    Choose(app, "Extra time", 0, 25, 14);
+    Choose(app, "Penalties", 1, 11, 9);
+    due = new(Saved(films.Count > 3 ? 5 : 4));
+    Play(app, "with clips of other kinds", due);
+    Verify("1080p of everything", Export(app, "1080p", false, "Everything"), due);
+    app.Keys(Ctrl, 'E');
+    app.Get("1080p*");
+    app.Click("1080p*", ControlType.RadioButton);
+    var small = app.Has("Smaller file", 1);
+    app.Keys(Esc);
+    if (small) Verify("a smaller 1080p", Export(app, "1080p", true, "Smaller"), due);
+    else Console.WriteLine("        This Windows can't make smaller files.");
+    app.Close();
+});
+
+Part("kept", () =>
+{
+    var due = new Expected(Saved(films.Count > 3 ? 5 : 4));
+    foreach (var film in films) File.Delete(Path.Combine(videos, $"{film.Name}.mp4"));
+    using var app = Open();
+    Check(app.Has("Watch video, Crowd*") && app.Gone("Trim video, First half*", 1), "deleted videos leave the library");
+    Play(app, "the highlights without the videos they came from", due);
+    Verify("720p without the videos", Export(app, "720p", false, "Kept"), due);
+
+    app.Keys(Ctrl, 'E');
+    app.Get("Export highlights");
+    app.Click("1080p*", ControlType.RadioButton);
+    app.Click("Export…", ControlType.Button);
+    Rest(2);
+    Desktop.Keys(Ctrl, 'A');
+    Desktop.Type(Path.Combine(finished, "Never.mp4"));
+    app.Keys(Enter);
+    app.Get("Exporting highlights");
+    app.Click("Cancel", ControlType.Button);
+    Rest(1.5);
+    Check(!File.Exists(Path.Combine(finished, "Never.mp4")) && !Directory.EnumerateFiles(finished, ".simple*").Any(), "a cancelled export leaves nothing behind");
+    app.Close();
+});
+
+Part("crowd", () =>
+{
+    using var app = Open();
+    app.Click("Watch video, Crowd*");
+    app.Get("Pause");
+    app.Keys(Space);
+    app.Keys(HomeKey);
+    var clock = Stopwatch.StartNew();
+    foreach (var loud in (int[])[30, 80])
+    {
+        app.Letter('n');
+        var start = app.Value(app.Get("Start of the clip", null, 40));
+        Check(Math.Abs(start - (loud - 8 * 0.65)) < 1.6, $"the loud moment at {loud} s is found, and its clip begins at {start:0.0} s");
+        if (loud == 30) Console.WriteLine($"        listening to two minutes takes {clock.Elapsed.TotalSeconds:0.0} s");
+        Rest(0.5);
+    }
+    app.Close();
+});
+
+Console.WriteLine($"\n{(Failures == 0 ? "Everything works." : $"{Failures} checks failed.")}");
+Desktop.Dark(false);
+return Failures == 0 ? 0 : 1;
