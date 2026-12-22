@@ -2,7 +2,7 @@
 #
 #   source pictures.sh emulator-5580 FOLDER        then: before; add "Balloon festival"; shot 1-library; …; after
 #
-# How the pictures were made (22 December 2026, first with 1.0 and again with 1.1):
+# How the pictures were made (22 December 2026, first with 1.0 and again with 1.1, the two of the export window with 1.1.1):
 # - The videos come from ../footage/make.sh and lie in the emulator's Movies folder. "Sunday match" stays out, because
 #   Google can reject an app whose pictures look made for children. ../footage/dates.py gives them different dates;
 #   Android only reads a file again after its change time differs, so touch it and scan the folder.
@@ -16,7 +16,11 @@
 #   four of them, 16:9, with 1080 to 7680 pixels on each side. The clip list has its place at the side there.
 # - Google takes 24-bit PNG without transparency, at most 2.3 times as long as wide. It only features apps with 16:9 or 9:16
 #   pictures of at least 1080 pixels, so the phone's 1080x2400 becomes 1080x1920.
-# - The recording for the background work form: adb shell screenrecord, a list of clips of more than a minute, 1080p.
+# - The recording for the background work form: adb shell screenrecord with six clips of 8 seconds, 1080p. It takes the emulator
+#   two minutes, and screenrecord stops after three. To make the app ask about notifications again: pm revoke, then
+#   pm clear-permission-flags ... user-set user-fixed. "cmd statusbar expand-notifications" opens them, a swipe doesn't.
+# - Run all of this from a file with "bash FILE < /dev/null". Otherwise adb reads the rest of the commands itself.
+# - The panel with the clips covers everything below 1380, so scroll a video above it before you tap its name.
 
 E=$1 P=$2 APP=io.github.lowkeyspectator.simplevideoeditor
 a() { adb -s "$E" "$@"; }

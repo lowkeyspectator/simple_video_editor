@@ -23,7 +23,7 @@ These need your account, your identity or your agreement.
 6. **Create the app.** This includes accepting the Developer Program Policies, the US export laws and the Play App Signing terms. You also need a contact email address, which everyone can see.
 7. **Set up our own signing key** before the first upload (see below).
 8. **Fill in the App content forms** (see below). The content rating also asks for an email address.
-9. **Record a short screen video** for the background work form (see below) and put it behind a link that Google can open.
+9. **Give Google a link to the short screen video** for the background work form (see below). It's recorded: `google-play/exporting-in-the-background.mp4` on the branch `store-files`.
 10. **Fill in the store page:** name (up to 30 characters), short description (80), full description (4,000), icon (512 × 512), feature graphic (1024 × 500) and 2 to 8 phone screenshots. The category is Video Players and Editors.
 11. **Upload the `.aab` file** to internal testing, try it on a phone, and then send it for review.
 
@@ -65,7 +65,7 @@ Texts for both:
 - **If it's interrupted:** "An unfinished video can't be used or continued. The person has to start again from the beginning and wait again."
 - **Add for data sync:** "Used only on Android 10 to 14, which don't have the media processing type. Everything happens on the phone. Nothing is transferred."
 
-**Video:** open a video, add clips of a minute or more altogether, tap Export, choose 1080p, start and allow notifications when the app asks. It only asks once an export has run for 1.5 seconds, and a short one can be over before that. Go to the home screen, open the notifications, show the progress and the Cancel button, wait until it's done and open the finished video. Google wants to see the person start the work themselves.
+**Video:** open a video, add clips of a minute or more altogether, tap Export, choose 1080p, start and allow notifications when the app asks. It only asks once an export has run for 1.5 seconds, and a short one can be over before that. Go to the home screen, open the notifications, show the progress and the Cancel button, wait until it's done and tap the notification, which shows the finished video. Google wants to see the person start the work themselves. The recording of 1.1.1 shows all of this in 2:19 minutes, with a film of 48 seconds.
 
 This matches Google's conditions in the code (`Exports.kt`): it's a main feature, it starts with a tap, it's visible, it can be stopped, and it ends when the work is done. Since Android 15, an app gets six hours of this a day. When they run out, the app cancels the export and deletes the unfinished file.
 
