@@ -51,7 +51,7 @@ internal sealed class SongReader : ISoundSource
         {
             ends = SongEnds.Of(file, Rate);
             length = ends.Length;
-            zero = sound.Read()?.At ?? 0;
+            zero = (sound.Read() ?? throw new EndOfStreamException()).At;      // or there is nothing to hear in it
             sound.Seek(0);
         }
         catch { sound.Dispose(); throw; }

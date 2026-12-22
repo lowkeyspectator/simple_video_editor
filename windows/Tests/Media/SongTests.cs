@@ -112,13 +112,17 @@ internal static class SongTests
         }
         Check.Note(string.Join(", ", took));
         var folder = Directory.CreateTempSubdirectory("sve songs ").FullName;
-        string words = Path.Combine(folder, "words.mp3"), empty = Path.Combine(folder, "empty.m4a"), cut = Path.Combine(folder, "cut.m4a");
+        string words = Path.Combine(folder, "words.mp3"), empty = Path.Combine(folder, "empty.m4a"), cut = Path.Combine(folder, "cut.m4a"), begun = Path.Combine(folder, "begun.wav");
         File.WriteAllText(words, string.Concat(Enumerable.Repeat("This isn't music. ", 500)));
         File.WriteAllBytes(empty, []);
         File.WriteAllBytes(cut, File.ReadAllBytes(Path.Combine(Folder, "song.m4a"))[..3000]);
-        foreach (var file in new[] { words, empty, cut, Path.Combine(folder, "nowhere.mp3"), Films.At("silent.mp4") })
+        File.WriteAllBytes(begun, Promise());
+        foreach (var file in new[] { words, empty, cut, begun, Path.Combine(folder, "nowhere.mp3"), Films.At("silent.mp4") })
             Check.That(await engine.SongAsync(file) is null, $"{Path.GetFileName(file)} could be used as music");
         Directory.Delete(folder, true);
+
+        // A WAV file that announces a second of sound, and then there is nothing.
+        static byte[] Promise() => [.. "RIFF"u8, .. BitConverter.GetBytes(88236), .. "WAVEfmt "u8, 16, 0, 0, 0, 1, 0, 1, 0, .. BitConverter.GetBytes(44100), .. BitConverter.GetBytes(88200), 2, 0, 16, 0, .. "data"u8, .. BitConverter.GetBytes(88200)];
     }
 
     private static void JumpFar()
