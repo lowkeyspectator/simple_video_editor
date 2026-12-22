@@ -31,7 +31,7 @@ public class SoundTests
     }
 
     /// <summary>Loudness of one pitch in the left channel, and of everything else.</summary>
-    private static (double Tone, double Rest) Listen(ReadOnlySpan<float> stereo, double pitch)
+    private static (double Tone, double Noise) Listen(ReadOnlySpan<float> stereo, double pitch)
     {
         double sin = 0, cos = 0, power = 0;
         var n = stereo.Length / 2;
@@ -85,9 +85,9 @@ public class SoundTests
     {
         var result = Speed(pace, Tone(440, 48000, 8, 2));
         Assert.InRange(result.Length / 2 / 48000.0, 8 / pace, 8 / pace + 0.3);
-        var (tone, rest) = Listen(result.AsSpan(9600, 48000), 440);
+        var (tone, noise) = Listen(result.AsSpan(9600, 48000), 440);
         Assert.InRange(tone, 0.47, 0.51);
-        Assert.InRange(rest, 0, 0.03);
+        Assert.InRange(noise, 0, 0.03);
     }
 
     [Theory]
