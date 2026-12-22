@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: made
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with: { path: videos, key: "videos-${{ hashFiles('windows/Tests/videos/**') }}" }
       - if: steps.made.outputs.cache-hit != 'true'
         run: |
@@ -49,4 +49,23 @@ jobs:
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: Install-WindowsFeature Server-Media-Foundation | Format-List Success
-      - run: dotnet build windows/Media -c Release
+      - shell: pwsh
+        run: windows/Tests/Media/ci.ps1
+  app:
+    name: App (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, windows-11-vs2026-arm] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Media Foundation, which Windows Server leaves out
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: Install-WindowsFeature Server-Media-Foundation | Format-List Success
+      - shell: pwsh
+        run: windows/App/ci.ps1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: "app-${{ runner.arch }}", path: windows/artifacts/out, if-no-files-found: ignore }
