@@ -17,6 +17,7 @@ internal static class JudgeTests
         await Check.Run("Chip: finds pictures in the middle of its decoder's textures", Sliced);
         await Check.Run("Chip: finds nothing wrong with any of the test videos", Innocent);
         await Check.Run("Chip: a damaged beginning proves nothing", Damaged);
+        await Check.Run("Chip: refusing one size says nothing about others", Refused);
         foreach (var mistake in Mistake.Decoding) await Check.Run($"Chip: {mistake.Name} are noticed", () => Noticed(mistake));
         await Check.Run($"Chip: {Mistake.Drawing.Name} are noticed", Blind);
         foreach (var mistake in Mistake.All)
@@ -164,6 +165,37 @@ internal static class JudgeTests
         using var wrong = Chips.Make(false, Chips.Watch(Mistake.Decoding[0]), Mistake.Decoding[0]);
         using var last = new PictureReader(single, wrong, sure: true);
         Check.That(last.Ask() is null && more.All.Count == 1, $"a chip that only makes green pictures is trusted, with {more.All.Count} notes");
+    }
+
+    /// <summary>Many chips refuse videos beyond some size.</summary>
+    private static void Refused()
+    {
+        Chips.Need();
+        var mistake = new Mistake("refusals", "x264.mp4", () => picture =>
+        {
+            picture.Dispose();
+            throw new InvalidOperationException("This is too large.");
+        });
+        var video = Films.Open(Films.At(mistake.Film));
+        using var truth = new Truth(video);
+        using (var notes = new Notes())
+        {
+            var judge = Chips.Watch(mistake);
+            using var gpu = Chips.Make(false, judge, mistake);
+            using PictureReader first = new(video, gpu, sure: true), second = new(video, gpu, sure: true);
+            Check.Note(string.Join(" / ", notes.All));
+            Check.That(notes.All.Count == 1 && first.Ask() is null && second.Ask() is null, $"it is tried again, with {notes.All.Count} notes");
+            Check.That(truth.Off(first, 3) < 0.5 && truth.Off(second, 5) < 0.5, "the processor doesn't take over");
+            Check.That(judge.Trusts(new(PInvoke.MFVideoFormat_H264, false, 1920, 1088)), "other sizes aren't tried any more");
+        }
+
+        // Once can be bad luck. The first one is the check's own.
+        var readers = 0;
+        var unlucky = new Mistake("bad luck", mistake.Film, () => readers++ > 0 ? picture => picture : mistake.Make!());
+        using var more = new Notes();
+        using var chip = Chips.Make(false, Chips.Watch(unlucky), unlucky);
+        using var last = new PictureReader(video, chip, sure: true);
+        Check.That(last.Ask() is not null && more.All.Count == 0 && readers == 3, $"the chip isn't trusted any more after {readers} readers: {string.Join(" ", more.All)}");
     }
 
     private static void Noticed(Mistake mistake)
