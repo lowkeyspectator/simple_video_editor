@@ -81,13 +81,13 @@ echo "signed    until $(cd "$OUT" && codesign -d --extract-certificates="$OUT/ce
 options upload "$OUT/upload.plist"
 quietly send xcodebuild -exportArchive -archivePath "$OUT/app.xcarchive" -exportPath "$OUT/upload" -exportOptionsPlist "$OUT/upload.plist" -allowProvisioningUpdates
 echo "Sent to Apple. This usually takes a few minutes."
-done=
+approved=
 for wait in 15 15 30 30 60 60 60 120 120 120; do
     rm -rf "$OUT/checked"
-    if xcodebuild -exportNotarizedApp -archivePath "$OUT/app.xcarchive" -exportPath "$OUT/checked" > "$OUT/check.log" 2>&1; then done=yes; break; fi
+    if xcodebuild -exportNotarizedApp -archivePath "$OUT/app.xcarchive" -exportPath "$OUT/checked" > "$OUT/check.log" 2>&1; then approved=yes; break; fi
     sleep "$wait"
 done
-[ -n "$done" ] || stop "Apple hasn't finished after 10 minutes, or refused the app. The answer is in $OUT/check.log."
+[ -n "$approved" ] || stop "Apple hasn't finished after 10 minutes, or refused the app. The answer is in $OUT/check.log."
 
 ZIP=$OUT/$NAME-$V-mac.zip
 ditto -c -k --norsrc --noextattr --noqtn --keepParent "$OUT/checked/$NAME.app" "$ZIP"
