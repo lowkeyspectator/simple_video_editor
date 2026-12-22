@@ -89,7 +89,7 @@ elif grep -q -F '**[' "$NOTES"; then echo "The release notes still have places t
 cat << END
 Try the APK on a phone first. Then push the commit and publish it from inside the repository with:
 
-  gh release create android-v$V --target $COMMIT --title "simple_video_editor $V for Android" --notes-file "$NOTES" "$OUT/$NAME.apk"
+  gh release create android-v$V --target $COMMIT --title "simple_video_editor $V for Android" --latest=false --notes-file "$NOTES" "$OUT/$NAME.apk"
 
 $NAME.aab is for Google Play.
 END

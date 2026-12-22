@@ -1,12 +1,10 @@
 # Google Play answers for the Android app, version 1.0
 
-Draft of 21 December 2026, based on the unfinished code in `android/` and on Google's own pages, listed at the end. Nothing has been entered or sent anywhere. Compare it with the finished app first. `check-apk.sh` shows the permissions that most of these answers rest on.
+Compared with the finished app (commit e7b23a8) and Google's own pages, listed at the end, on 22 December 2026. Nothing has been entered or sent anywhere. `check-apk.sh` shows the permissions that most of these answers rest on, so run it again for a later version.
 
 ## Missing in the app for Google Play
 
-- **A link to the privacy policy inside the app.** Google asks for it even if an app collects nothing. The iPhone app already links to `https://github.com/lowkeyspectator/simple_video_editor/blob/main/PRIVACY.md`, which is public since 21 December 2026.
-- **The final application id**, `io.github.lowkeyspectator.simplevideoeditor`. Once Google Play knows it, it can't be changed or reused.
-- **A higher version code than on GitHub.** The code says 1, so the first Google Play version needs 2 or more (see "Moving from GitHub to Google Play").
+- **A higher version code than on GitHub.** The code says 1, so the first Google Play version needs 2 or more (see "Moving from GitHub to Google Play"). Nothing else is missing: the app links to the privacy policy on its first screen and in its menu, and has its final application id, `io.github.lowkeyspectator.simplevideoeditor`. Once Google Play knows that id, it can't be changed or reused.
 
 ## What the developer has to do personally
 
@@ -15,7 +13,7 @@ These need your account, your identity or your agreement.
 **Before the GitHub release**
 
 1. **Keep a backup of the lasting key**, which exists since 21 December 2026. Without it, nobody can ever update the GitHub version. Keep two copies in different places, and the password apart from them.
-2. **Register the app's name and key** in Play Console under Android developer verification: click Register package name, enter the application id, click Add key and enter the SHA-256 fingerprint that `check-apk.sh` prints. From 50 installs on, you may also have to prove that the key is yours, so do this right at the release. Downloads from GitHub work without this today, but Google plans to ask for it worldwide in 2027. People would then have to allow unregistered apps in a separate setup that includes a one-day wait.
+2. **Register the app's name and key** in Play Console under Android developer verification: click Register package name, enter the application id, click Add key and enter the SHA-256 fingerprint that `check-apk.sh` prints. From 50 installs on, you may also have to prove that the key is yours, so do this right at the release. Downloads from GitHub work without it today. Since 30 September 2026 Google asks for it in Brazil, Indonesia, Singapore and Thailand, but only for apps from stores that take part, and its FAQ says that this doesn't cover direct downloads yet. In 2027 it's meant to cover all apps worldwide. People would then have to allow unregistered apps in a separate setup that includes a one-day wait.
 
 **For Google Play**
 
@@ -46,7 +44,7 @@ These need your account, your identity or your agreement.
 
 **Data safety.** Google counts data as collected when it leaves the phone. The app doesn't have the `INTERNET` permission, so it can't send anything, and it contains no library for ads, statistics or crash reports. Sharing a finished video doesn't count, because the person starts it.
 - Android's own backup can put the app's settings, but no videos or clips, into the person's Google account (`res/xml/moving.xml`). We never receive them. Google's page doesn't mention this case.
-- The player library adds the `ACCESS_NETWORK_STATE` permission. It can't send anything either, but it looks odd in an app that never goes online. According to the library's code, playing also works without it, so `check-apk.sh` asks for it to be removed. Nobody has tried that in the app yet.
+- The player library would add the `ACCESS_NETWORK_STATE` permission. The app removes it, because it never goes online. Playing and exporting work without it.
 
 **Target age.** This is your decision. Nothing in the app is made for children, and choosing a younger group can bring in Google's rules for family apps. Leave Restrict Minor Access off, because the app isn't unsuitable for younger people. Don't use pictures of children or childlike drawings on the store page. Google can reject an app whose store page seems made for children when the form says otherwise.
 
@@ -66,7 +64,7 @@ Texts for both:
 - **If it's interrupted:** "An unfinished video can't be used or continued. The person has to start again from the beginning and wait again."
 - **Add for data sync:** "Used only on Android 10 to 14, which don't have the media processing type. Everything happens on the phone. Nothing is transferred."
 
-**Video:** open a video, add a clip, tap Export, choose 1080p, start and allow notifications when the app asks. Go to the home screen, open the notifications, show the progress and the Cancel button, wait until it's done and open the finished video. Google wants to see the person start the work themselves.
+**Video:** open a video, add clips of a minute or more altogether, tap Export, choose 1080p, start and allow notifications when the app asks. It only asks once an export has run for 1.5 seconds, and short or "Original" exports are over before that. Go to the home screen, open the notifications, show the progress and the Cancel button, wait until it's done and open the finished video. Google wants to see the person start the work themselves.
 
 This matches Google's conditions in the code (`Exports.kt`): it's a main feature, it starts with a tap, it's visible, it can be stopped, and it ends when the work is done. Since Android 15, an app gets six hours of this a day. When they run out, the app cancels the export and deletes the unfinished file.
 
