@@ -21,7 +21,9 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
             if (settings.IsOriginal)
             {
                 Splicer.Join([.. reel.Pieces.Select(p => new Cut(p.Source.File, p.Start, p.End))], draft, new Hiding(draft, progress), cancel, remake);
-                Check(draft, null);
+                marks.AddRange(reel.Pieces.Select(p => (p.At, p, p.Start)));
+                using var gpu = new Gpu();
+                Check(draft, gpu);
             }
             else Convert(draft);
             File.SetAttributes(draft, FileAttributes.Archive);
@@ -115,9 +117,11 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
         using var readers = new Readers(gpu);
         using var sound = reel.HasSound ? new Ahead(reel, cancel) : null;
         Decoded? drawn = null;
+        marks.Clear();
         foreach (var (piece, time) in reel.Pictures(timing))
         {
             cancel.ThrowIfCancellationRequested();
+            if (marks.Count == 0 || marks[^1].Piece != piece) marks.Add((encoder.Time, piece, time));
             var reader = readers.For(piece.Source);
             var picture = reader.At(time, 0, cancel) ?? throw EditorException.NoVideo(piece.Shot.Title);
             var place = Reel.Place(piece.Source, size, settings.Fill);
@@ -187,13 +191,60 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
     /// <summary>The finished file isn't what it should be.</summary>
     private sealed class Broken(string what) : EditorException($"The finished video has {what}, so it was thrown away.");
 
-    private void Check(string draft, Gpu? gpu)
+    /// <summary>Where each clip begins in the finished video, and which second of its recording that shows.</summary>
+    private readonly List<(double At, Piece Piece, double Time)> marks = [];
+
+    private void Check(string draft, Gpu gpu)
     {
-        var made = Movie.TryRead(draft) ?? throw new Broken("no index");
-        if (made.Video is null || Math.Abs(made.Duration - reel.Duration) > 0.2) throw new Broken("the wrong length");
-        if (reel.HasSound && made.Sound is null) throw new Broken("no sound");
-        _ = gpu;
+        var movie = Movie.TryRead(draft);
+        if (movie is null || MediaInfo.From(movie) is not { } made) throw new Broken("no pictures");
+        if (Math.Abs(made.Duration - reel.Duration) > 0.2) throw new Broken("the wrong length");
+        if (reel.HasSound && movie.Sound is null) throw new Broken("no sound");
+
+        // Encoders can go wrong without saying so. Small pictures are enough to notice, right after the last few cuts and at the end.
+        made = Opener.Measure(made, movie);
+        var k = 128.0 / Math.Max(made.Width, made.Height);
+        var size = (Width: Math.Max(2, (int)(made.Width * k)), Height: Math.Max(2, (int)(made.Height * k)));
+        using var glance = new Glance(gpu, size.Width, size.Height);
+        using var pictures = new PictureReader(made, gpu);
+        using var readers = new Readers(gpu);
+        var end = reel.Pieces[^1];
+        foreach (var (at, piece, time) in marks.TakeLast(3).Append((made.Frames.Last, end, end.Start + (made.Frames.Last - end.At) * end.Shot.Pace)))
+        {
+            cancel.ThrowIfCancellationRequested();
+            var place = settings.IsOriginal ? (0, 0, size.Width, size.Height) : Reel.Place(piece.Source, size, settings.Fill);
+            var wanted = glance.Take(readers.For(piece.Source), Math.Min(time, piece.End), place, cancel);
+            var found = glance.Take(pictures, at, (0, 0, size.Width, size.Height), cancel);
+            if (Glance.Difference(wanted, found) > 20) throw new Broken("wrong pictures");
+        }
     }
+}
+
+/// <summary>Takes small pictures, to tell whether two look alike.</summary>
+internal sealed class Glance(Gpu gpu, int width, int height) : IDisposable
+{
+    private readonly Painter painter = new(gpu);
+    private readonly Canvas canvas = new(gpu, width, height, whole: true);
+
+    public byte[] Take(PictureReader reader, double time, (double, double, double, double) place, CancellationToken cancel)
+    {
+        var picture = reader.At(time, 0, cancel);
+        var pixels = new byte[width * height * 4];
+        if (picture is null) return pixels;
+        painter.Paint(picture, reader.Turn, place, canvas);
+        canvas.Read(pixels, width * 4);
+        return pixels;
+    }
+
+    /// <summary>From 0 to 255, on average.</summary>
+    public static double Difference(byte[] a, byte[] b)
+    {
+        long sum = 0;
+        for (var i = 0; i < a.Length; i++) sum += Math.Abs(a[i] - b[i]);
+        return sum / (a.Length * 0.75);     // the fourth value is always the same
+    }
+
+    public void Dispose() { canvas.Dispose(); painter.Dispose(); }
 }
 
 /// <summary>Keeps the videos that were read last open, because the next clip often comes from one of them.</summary>

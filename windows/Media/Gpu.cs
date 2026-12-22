@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Windows.Win32;
 using Windows.Win32.Graphics.Direct3D;
 using Windows.Win32.Graphics.Direct3D11;
@@ -51,12 +50,7 @@ internal sealed unsafe class Gpu : IDisposable
     public bool Supports(DXGI_FORMAT format)
     {
         const uint needed = (uint)(D3D11_FORMAT_SUPPORT.D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT.D3D11_FORMAT_SUPPORT_SHADER_SAMPLE | D3D11_FORMAT_SUPPORT.D3D11_FORMAT_SUPPORT_RENDER_TARGET);
-        try
-        {
-            Device.Ptr->CheckFormatSupport(format, out var support);
-            return (support & needed) == needed;
-        }
-        catch (COMException) { return false; }      // it has never heard of the format
+        return Device.Ptr->CheckFormatSupport(format, out var support).Succeeded && (support & needed) == needed;
     }
 
     /// <summary>Its driver was updated or gave up, so nothing made with it works any more.</summary>

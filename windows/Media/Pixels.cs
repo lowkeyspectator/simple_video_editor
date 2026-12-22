@@ -24,7 +24,8 @@ internal sealed unsafe class Pixels : IDisposable
         var pitch = width;
         if (flat is null) first->Lock(out data, out _, out _);
         else flat.Ptr->Lock2D(out data, out pitch);
-        (Data, Pitch) = (data, pitch);
+        Data = data;
+        Pitch = pitch;
     }
 
     public static void Copy(byte* from, int step, byte* to, int pitch, int bytes, int rows)

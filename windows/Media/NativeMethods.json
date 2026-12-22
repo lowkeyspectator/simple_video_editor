@@ -14,7 +14,9 @@
       "IMFAttributes.GetGUID",
       "IMFAttributes.GetBlob",
       "IMFAttributes.GetAllocatedString",
-      "IMFVideoSampleAllocatorEx.AllocateSample"
+      "IMFVideoSampleAllocatorEx.AllocateSample",
+      "ID3D11Device.CheckFormatSupport",
+      "ID3D11Device.GetDeviceRemovedReason"
     ]
   }
 }

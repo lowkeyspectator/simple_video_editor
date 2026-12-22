@@ -56,7 +56,8 @@ internal sealed unsafe class Opener(string cache)
         catch (Exception e) when (e is EditorException or IOException or UnauthorizedAccessException) { return info; }
     }
 
-    private static MediaInfo Measure(MediaInfo info, Movie movie)
+    /// <summary>Fills in how far Windows' own times are off.</summary>
+    public static MediaInfo Measure(MediaInfo info, Movie movie)
     {
         var lead = Lead(info.Playable, Mf.Video, movie.Video!) ?? 0;
         return info with { Lead = lead, SoundLead = movie.Sound is { } sound ? Lead(info.Playable, Mf.Sound, sound) ?? lead : lead };
