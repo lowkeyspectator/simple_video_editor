@@ -105,7 +105,7 @@ private struct ExportOptions: View {
                 Text(summary).foregroundStyle(.secondary).monospacedDigit()
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 124), spacing: 10)], spacing: 10) {
-                if choice.allowsOriginal { tile(0, "Original", "No quality loss") }
+                if choice.allowsOriginal { tile(0, "Original", "Copies your footage") }
                 ForEach(choice.heights, id: \.self) { tile($0, name($0), detail($0)) }
             }
             if choice.height != 0 {
@@ -183,7 +183,7 @@ private struct ExportOptions: View {
                                        : "An untouched copy can't hold \(extras) either.")
         }
         if choice.height == 0 {
-            lines.append("Fastest, and keeps your exact picture and sound. Some phones and apps may not play it.")
+            lines.append("Fastest. Copies your footage as it is, and encodes only the few pictures next to each cut. Some phones and apps may not play it.")
         } else if choice.fps > choice.usual {
             lines.append("Your footage is \(choice.usual) fps, so \(choice.fps) fps repeats frames and won't look smoother.")
         }

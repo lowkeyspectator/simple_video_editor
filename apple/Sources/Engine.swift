@@ -407,27 +407,18 @@ enum Engine {
         if settings.isOriginal, let extras = reel.extras {
             throw EngineError.export("An untouched copy can't hold \(extras). Choose another quality.")
         }
-        let preset = settings.isOriginal ? AVAssetExportPresetPassthrough
-            : settings.compatible ? AVAssetExportPresetHighestQuality : AVAssetExportPresetHEVCHighestQuality
-        guard let s = AVAssetExportSession(asset: reel.composition, presetName: preset) else {
-            throw EngineError.export("This device couldn't start the export.")
-        }
-        if !settings.isOriginal {
-            s.videoComposition = reel.video
-            s.audioMix = reel.audio
-            s.audioTimePitchAlgorithm = .timeDomain
-            if let m = settings.limit(at: 1 / reel.video.frameDuration.seconds) { s.fileLengthLimit = Int64(reel.duration * m * 1_000_000 / 8) }
-        }
-        s.shouldOptimizeForNetworkUse = true
         let tmp = dest.deletingLastPathComponent().appendingPathComponent(".simple_video_editor-\(UUID().uuidString).mp4")
         defer { try? FileManager.default.removeItem(at: tmp) }
-        let watcher = Task {
-            for await state in s.states(updateInterval: 0.25) {
-                if case .exporting(let p) = state { progress(p.fractionCompleted) }
+        if settings.isOriginal {
+            let places = locations(shots, copies: copies, checkBackups: false).found
+            let parts: [Joiner.Part] = shots.compactMap { s in
+                places[s.id].map { ($0.url, CMTimeRange(start: cm(s.start - $0.offset), end: cm(s.end - $0.offset))) }
             }
+            if let why = try await Joiner.problem(parts) { throw EngineError.export(why + " Choose another quality.") }
+            try await Joiner.join(parts, to: tmp, progress: progress)
+        } else {
+            try await encode(reel, to: tmp, settings: settings, progress: progress)
         }
-        defer { watcher.cancel() }
-        try await s.export(to: tmp, as: .mp4)
         try Task.checkCancellation()
         try await check(tmp, against: reel)
         try Task.checkCancellation()
@@ -436,6 +427,28 @@ enum Engine {
         } else {
             try FileManager.default.moveItem(at: tmp, to: dest)
         }
+    }
+
+    private static func encode(_ reel: Reel, to url: URL, settings: ExportSettings, progress: @escaping @Sendable (Double) -> Void) async throws {
+        let preset = settings.compatible ? AVAssetExportPresetHighestQuality : AVAssetExportPresetHEVCHighestQuality
+        guard let s = AVAssetExportSession(asset: reel.composition, presetName: preset) else {
+            throw EngineError.export("This device couldn't start the export.")
+        }
+        s.videoComposition = reel.video
+        s.audioMix = reel.audio
+        s.audioTimePitchAlgorithm = .timeDomain
+        if let m = settings.limit(at: 1 / reel.video.frameDuration.seconds) { s.fileLengthLimit = Int64(reel.duration * m * 1_000_000 / 8) }
+        s.shouldOptimizeForNetworkUse = true
+        let watcher = Task {
+            for await state in s.states(updateInterval: 0.25) {
+                if case .exporting(let p) = state { progress(p.fractionCompleted) }
+            }
+        }
+        defer { watcher.cancel() }
+        try await s.export(to: url, as: .mp4)
+        guard settings.compatible else { return }
+        // Windows 11 shows H.264 pictures late unless the first is at 0. If that can't be changed, the video is still good.
+        do { try await Joiner.settle(url, to: url) } catch { try Task.checkCancellation() }
     }
 
     /// Nothing replaces an existing video until the new one is known to be complete and playable.

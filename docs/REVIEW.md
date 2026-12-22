@@ -26,26 +26,29 @@ It picks the best moments out of long videos and joins them into one highlights 
 | No way to point a missing clip at a moved video | The clip has to be made again if its copy is gone too |
 | Signed for local use only, not notarized | Other people's Macs will warn or refuse to open it |
 
-## Known issue: "Original" exports on Windows
+## "Original" exports on Windows
+
+**Changed on 22 December 2026, and not yet checked on Windows.** `Joiner.swift` now writes these files without a picture edit list or hidden frames, and moves the first picture of H.264 exports to 0. What follows is about version 2.0.
 
 An "Original" export shows the wrong picture on Windows when a clip starts between two keyframes.
 
 - **Cause:** nothing is re-encoded, so the file also holds the frames from the last keyframe up to the cut, and an edit list tells the player to skip them. Windows doesn't follow such lists correctly.
 - **Seen:** a three-clip export from this app was read by Windows' own media framework on Windows 11 (Arm) and Windows Server 2025 (x64). On both, 271 of 285 frames came out, starting 0.4 s late, with wrong frames around the first cut and about 1.2 s of jumping back and forth around the second.
-- **Until it is fixed:** choose 1080p, 720p or another re-encoded quality for videos that will be watched on Windows. The same three clips at 1080p were tested on the same machines:
+- **In version 2.0:** choose 1080p, 720p or another re-encoded quality for videos that will be watched on Windows. The same three clips at 1080p were tested on the same machines:
   - H.264: every frame was right and in order on both. On Windows 11 the picture is 2 frames (0.07 s) late, because it ignores the edit list that marks where the picture starts.
   - HEVC: exact on Windows 11. Windows Server can't play HEVC.
-- **Next:** a new joiner that re-encodes only the frames from each cut to the next keyframe and copies the rest. The Windows version's joiner works this way and plays correctly there.
+- **The new joiner** re-encodes only the frames from each cut to the next keyframe and copies the rest. The Windows version's joiner works this way and plays correctly there.
 - These were virtual machines, not real PCs, and the Windows Media Player app itself was not tried.
 
-## Known issue: "Original" exports of mixed footage on Android
+## "Original" exports of mixed footage on Android
+
+**Changed on 22 December 2026, and not yet checked on Android.** The new files have a single `stsd` entry. What follows is about version 2.0.
 
 An "Original" export that joins clips from different cameras or encoders can show some of its clips as black or broken on Android.
 
 - **Cause:** such a file has more than one entry in its video sample description box (`stsd`), one for each kind of footage. Media3, Google's player library, keeps only the last entry and uses it for the whole track.
 - **Seen:** two H.264 clips from differently set-up encoders were joined and played on an Android 17 emulator with software decoders. In both Android's MediaPlayer and Media3, the first clip was black with a few broken blocks and the second was right. Clips from one encoder, and an H.264 1080p export of the mixed clips, played correctly. Real devices and older Android versions have not been tried.
-- **Until it is fixed:** choose a re-encoded quality when the clips come from different cameras.
-- **Next:** the new joiner should keep a single entry.
+- **In version 2.0:** choose a re-encoded quality when the clips come from different cameras.
 
 ## Missing features
 
@@ -69,5 +72,6 @@ An "Original" export that joins clips from different cameras or encoders can sho
 - `apple/` builds for Mac, iPhone and iPad (`apple/SimpleVideoEditor.xcodeproj`, or `apple/build.sh` for the Mac alone).
   - Tested on 21 December 2026: the Mac interaction, lossless and feature checks all pass. On iPhone and iPad simulators, playback, trimming, adding, reordering, exporting, adding from Photos and saving to Photos were tried by hand.
   - Tested on 22 December 2026: music, fades, the sound along the trim strip and finding moved videos pass their checks on the Mac. On the iPhone simulator, a missing clip was found again and a video with music and crossfades was exported. Nobody has listened to the result yet.
+  - The new joiner passes its checks on the Mac with footage from Apple's encoders, and made a correct file on the iPhone simulator. Footage from real cameras and phones has not been tried.
   - Not tested yet: real devices, adding videos from Files, sharing, deleting a video, large text and VoiceOver on iOS, and performance measurements.
 - `android/` and `windows/` are being built on their own branches.

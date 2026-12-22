@@ -2,7 +2,7 @@
 
 A small, native video editor for Mac, iPhone and iPad with one job: pick the best moments out of long videos and join them into one growing highlights video. It works for sport, family videos, gaming, talks, travel or any other footage. Native Android and Windows versions are being built.
 
-- **Lossless export.** "Original quality" copies the original video and sound without re-encoding. To share it elsewhere, choose 1080p, 720p or 480p (4K when the footage is) and 24, 25, 30, 50 or 60 frames a second.
+- **Lossless export.** "Original" copies the recorded video and sound. Only the few frames between a cut and the next keyframe are encoded again. To share it elsewhere, choose 1080p, 720p or 480p (4K when the footage is) and 24, 25, 30, 50 or 60 frames a second.
 - **Any shape.** Export wide, upright, square or 4:5, with the picture fitted or filling the frame, as HEVC or as H.264 for older devices.
 - **Finds loud moments.** Cheers and other loud parts are marked on the timeline, and you can jump between them.
 - **Speed and volume for each clip.** Slow a clip down, speed it up, make it quieter or mute it.
@@ -71,7 +71,8 @@ On iPhone and iPad, the videos you add are in the app's own folder in the Files 
 
 | File in `apple/Sources` | What it does |
 |---|---|
-| `Engine.swift` | Joining, lossless export, export checks, footage copies, loud moments |
+| `Engine.swift` | Joining, export and its checks, footage copies, loud moments |
+| `Joiner.swift` | "Original" exports: copies the footage and writes the MP4 file |
 | `Model.swift` | App state, playback, trimming, saving, undo and redo |
 | `Views.swift`, `Library.swift` | Window, library and first launch |
 | `Cinema.swift`, `Timeline.swift`, `Waveform.swift` | Playback controls, scrubbing, trimming and the sound along the strip |
@@ -88,11 +89,13 @@ What the app lacks and what comes next is in [docs/REVIEW.md](docs/REVIEW.md).
 
 Run `apple/build.sh` first. `apple/Tests/run.sh <empty temp folder> [folder of videos]` builds a separate copy of the Mac app, starts it twice to run two parts side by side, sends it real key, pinch and mouse events, and prints the results. It needs a 27-minute video with "Long" in its name and three 10-second ones with "Short" in theirs; without a second folder it looks in `~/Downloads/YouTube`.
 
-`apple/Tests/lossless/main.swift` compares every packet of an "Original" export with the source footage, and checks the size, frame rate, length and file size of the other settings.
+`apple/Tests/lossless/main.swift` checks that an "Original" export holds the footage's own packets everywhere but next to the cuts, and checks the size, frame rate, length and file size of the other settings.
 
-`apple/Tests/features/main.swift` checks clip speed and volume, picture shapes, H.264, loud moments, music and fades on real exports. Compile either one together with `apple/Sources/Engine.swift` and `apple/Sources/Soundtrack.swift`.
+`apple/Tests/features/main.swift` checks clip speed and volume, picture shapes, H.264, loud moments, music and fades on real exports. Compile either one together with `Engine.swift`, `Soundtrack.swift` and `Joiner.swift` from `apple/Sources`.
 
-`apple/Tests/trim/main.swift` checks the sound levels along the trim strip and how a moved video is recognised. It also needs `Waveform.swift` and `Relink.swift`.
+`apple/Tests/joiner/main.swift` joins numbered, beeping clips of many kinds and checks every picture, its time and the sound. It needs the same three files.
+
+`apple/Tests/trim/main.swift` checks the sound levels along the trim strip and how a moved video is recognised. It needs those three, `Waveform.swift` and `Relink.swift`.
 
 ## License
 
