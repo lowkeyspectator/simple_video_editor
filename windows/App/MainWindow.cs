@@ -123,7 +123,7 @@ public sealed partial class MainWindow : Window
     // MARK: Where it is
 
     private RectInt32 normal;       // where it was before it filled the screen
-    private bool wide;              // it was maximised, before anything else that came after
+    private bool wide;              // whether it was maximised before that
 
     private void Place()
     {
@@ -139,8 +139,7 @@ public sealed partial class MainWindow : Window
         }
         normal = new(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);
         LimitSize();
-        wide = saved is [_, _, _, _, 1];
-        if (wide && AppWindow.Presenter is OverlappedPresenter p) p.Maximize();
+        if (saved is [_, _, _, _, 1] && AppWindow.Presenter is OverlappedPresenter p) p.Maximize();
     }
 
     /// <summary>Small enough for a third of the screen, but no button is ever cut off.</summary>
@@ -160,21 +159,22 @@ public sealed partial class MainWindow : Window
             SetTitleBar(Full ? null : View.DragArea);
             View.FullChanged(Full);
         }
-        // In full screen or in the taskbar it keeps in mind how it was before that.
-        if ((e.DidSizeChange || e.DidPositionChange) && AppWindow.Presenter is OverlappedPresenter { State: not OverlappedPresenterState.Minimized } p)
-        {
-            wide = p.State == OverlappedPresenterState.Maximized;
-            if (!wide) normal = new(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);
-        }
+        if ((e.DidSizeChange || e.DidPositionChange) && AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Restored })
+            normal = new(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);
         if (e.DidSizeChange) LimitSize();       // also when it moved to a screen with another scale
     }
 
-    private void Remember() => App.Settings.Change(p => p with { Window = [normal.X, normal.Y, normal.Width, normal.Height, wide ? 1 : 0] });
+    private void Remember()
+    {
+        if (!Full) wide = Native.Maximised(Handle);
+        App.Settings.Change(p => p with { Window = [normal.X, normal.Y, normal.Width, normal.Height, wide ? 1 : 0] });
+    }
 
     public bool Full => AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
     public void ToggleFull()
     {
         var full = !Full;
+        if (full) wide = Native.Maximised(Handle);
         Native.FillScreen(Handle, full);
         AppWindow.SetPresenter(full ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Overlapped);
     }

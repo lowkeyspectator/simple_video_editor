@@ -27,6 +27,16 @@ internal static partial class Native
         SetForegroundWindow(window);
     }
 
+    [LibraryImport("user32")] [return: MarshalAs(UnmanagedType.Bool)] private static unsafe partial bool GetWindowPlacement(nint window, int* place);
+    /// <summary>Whether a window is maximised, or will be again when it comes back from the taskbar.</summary>
+    public static unsafe bool Maximised(nint window)
+    {
+        // Its own size in bytes, notes, how the window is shown, and eight numbers about where.
+        var place = stackalloc int[11];
+        place[0] = 44;
+        return GetWindowPlacement(window, place) && (place[2] == 3 || place[2] == 2 && (place[1] & 2) != 0);
+    }
+
     [LibraryImport("kernel32")] private static partial nint GetCurrentProcess();
     [LibraryImport("kernel32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool TerminateProcess(nint process, uint code);
     /// <summary>Ends the app at once, without asking any part of it. Whatever matters has to be saved by now.</summary>

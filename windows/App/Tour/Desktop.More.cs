@@ -98,6 +98,12 @@ internal static unsafe partial class Desktop
         thread.Join();
     }
 
+    [DllImport("user32")] private static extern bool RegisterHotKey(nint window, int id, uint with, uint key);
+    [DllImport("user32")] private static extern bool UnregisterHotKey(nint window, int id);
+
+    /// <summary>Whether another program keeps these keys for itself, so that no app hears of them. Shift is 4.</summary>
+    public static bool Taken(uint with, ushort key) => !(RegisterHotKey(0, 1, with, key) && UnregisterHotKey(0, 1));
+
     /// <summary>Does something while a key is down.</summary>
     public static void Holding(ushort key, Action what)
     {
@@ -342,9 +348,6 @@ internal static unsafe partial class Desktop
 
     /// <summary>Puts the tested window out of the way. Minimizing works while it is in front; taking the keyboard from it does not.</summary>
     public static void Minimize(nint window) => ShowWindow(window, 6);
-
-    /// <summary>Brings a minimized window back to the size it had.</summary>
-    public static void Restore(nint window) => ShowWindow(window, 9);
 
     /// <summary>Brings what covers the tested program to the front with a click. A busy machine can take a while for it.</summary>
     public static void Leave(nint window)

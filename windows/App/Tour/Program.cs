@@ -623,9 +623,14 @@ Part("clips", () =>
     Check(app.Has("Trim clip"), "the menu key opens it, too");
     app.Keys(Esc);
     app.Gone("Trim clip");
-    app.Keys(0x10, 0x79);
-    Check(app.Has("Trim clip"), "and so does Shift+F10");
-    app.Keys(Esc);
+    // Something on GitHub's Arm machine keeps these keys for itself. Then no program there gets them.
+    if (Desktop.Taken(4, 0x79)) Console.WriteLine("        Shift+F10 belongs to another program on this machine");
+    else
+    {
+        app.Keys(Shift, 0x79);
+        Check(app.Has("Trim clip"), "and so does Shift+F10");
+        app.Keys(Esc);
+    }
     app.Get("Clip 3 of 5*", ControlType.ListItem).SetFocus();
     app.Keys(Alt, Up);
     Check(app.Has("Clip 2 of 5, Sunset*"), "Alt and an arrow move a clip as well");

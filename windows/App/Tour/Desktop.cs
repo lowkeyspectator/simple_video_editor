@@ -166,6 +166,9 @@ internal static unsafe partial class Desktop
 
     private static bool Ours(nint window) { GetWindowThreadProcessId(window, out var id); return id == Owner; }
 
+    /// <summary>Brings a minimized window back to the size it had.</summary>
+    public static void Restore(nint window) => ShowWindow(window, 9);
+
     /// <summary>
     /// A window that was put out of sight can still have the keyboard, and Windows doesn't let another program take it
     /// away. A click on the empty part of the title bar does.
