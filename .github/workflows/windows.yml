@@ -16,6 +16,8 @@ jobs:
       core: ${{ steps.look.outputs.core }}
       media: ${{ steps.look.outputs.media }}
       app: ${{ steps.look.outputs.app }}
+      joined: ${{ steps.look.outputs.joined }}
+      package: ${{ steps.look.outputs.package }}
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 50 }
@@ -25,14 +27,16 @@ jobs:
           # Only what a push touches is tested again. An empty commit tests everything.
           files=$(git diff --name-only "$BEFORE" HEAD || true)
           part() { if [ -z "$files" ] || grep -qE "$2" <<< "$files"; then echo "$1=true" >> "$GITHUB_OUTPUT"; fi; }
-          part core '^windows/(Core|Tests/(Core|Windows|videos))/'
-          part media '^windows/(Media|Tests/Media)/'
+          part core '^windows/(Core|Tests/(Core|videos))/'
+          part media '^windows/(Media|Tests/Media|Core/Sound)/'
           part app '^windows/App/'
+          part joined '^windows/(Core/Mp4|Tests/(Core|Windows/watch|videos))'
+          part package '^windows/(Core/|Media/|App/([^T]|T[^o])|package|setup|Directory|Tests/Windows/(install|greeting))|^LICENSE'
           cat "$GITHUB_OUTPUT"
   videos:
     name: Test videos
     needs: changed
-    if: needs.changed.outputs.core == 'true' || needs.changed.outputs.media == 'true'
+    if: needs.changed.outputs.core == 'true' || needs.changed.outputs.media == 'true' || needs.changed.outputs.joined == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -49,7 +53,7 @@ jobs:
   core:
     name: Core
     needs: [changed, videos]
-    if: needs.changed.outputs.core == 'true'
+    if: needs.changed.outputs.core == 'true' || needs.changed.outputs.joined == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -67,7 +71,7 @@ jobs:
   joined:
     name: Joined videos (${{ matrix.os }}, ${{ matrix.part }})
     needs: [changed, core]
-    if: ${{ !cancelled() && needs.changed.outputs.core == 'true' }}
+    if: ${{ !cancelled() && needs.changed.outputs.joined == 'true' }}
     strategy:
       fail-fast: false
       matrix: { os: [windows-latest, windows-11-vs2026-arm], part: [play, read] }
@@ -141,8 +145,9 @@ jobs:
   package:
     name: Package (${{ matrix.os }})
     needs: changed
-    # Only the newest push is worth packaging.
-    concurrency: { group: "package-${{ matrix.os }}", cancel-in-progress: true }
+    if: needs.changed.outputs.package == 'true'
+    # One at a time, and of those that wait only the newest.
+    concurrency: { group: "package-${{ matrix.os }}" }
     strategy:
       fail-fast: false
       matrix: { os: [windows-latest, windows-11-vs2026-arm] }
@@ -170,8 +175,7 @@ jobs:
   installer:
     name: Installer
     needs: package
-    if: ${{ !cancelled() }}
-    concurrency: { group: installer, cancel-in-progress: true }
+    if: ${{ !cancelled() && (needs.package.result == 'success' || needs.package.result == 'failure') }}
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
