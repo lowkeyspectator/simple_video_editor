@@ -1,8 +1,8 @@
 # simple_video_editor
 
-A small, native Mac video editor for one job: pick the best moments out of long videos and join them into one growing highlights video. It works for sport, family videos, gaming, talks, travel or any other footage.
+A small, native video editor for Mac, Android and Windows with one job: pick the best moments out of long videos and join them into one growing highlights video. It works for sport, family videos, gaming, talks, travel or any other footage.
 
-- **Lossless export.** "Original quality" copies the original video and sound without re-encoding. To share it elsewhere, choose 1080p, 720p or 480p (4K when the footage is) and 24, 25, 30, 50 or 60 frames a second.
+- **Best-quality export.** "Original" copies your video and sound as they were recorded. Only the few pictures next to each cut are made again. To share it elsewhere, choose 1080p, 720p or 480p (4K when the footage is) and 24, 25, 30, 50 or 60 frames a second.
 - **One click per clip.** Watch until just after a good moment and click **Add last 8 seconds** (or press **G**). The video keeps playing.
 - **Exact trimming.** Scroll frame by frame, zoom the strip, drag the yellow edges.
 - **Safe footage.** The app keeps its own copy of the footage each clip uses, so the original videos can be deleted.
