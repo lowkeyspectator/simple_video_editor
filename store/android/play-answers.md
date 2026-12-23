@@ -14,7 +14,7 @@ Google offered to translate the page automatically and to shrink the app further
 
 ## What only the developer can do
 
-1. **Fill in the content rating.** It starts with the terms of the rating organization, IARC. They don't allow robots or other automatic programs in its rating tool, so this form isn't for a script, nor for an assistant that controls the browser. It takes a few minutes: the contact address, the category for all other kinds of apps, and No to every question (see below). By the terms, the answers have to be true and complete, and have to be given again when an update changes them. The questions only appear after agreeing to the terms, so nobody has compared them with the app yet.
+1. **Fill in the content rating.** It starts with the terms of the rating organization, IARC. They don't allow robots or other automatic programs in its rating tool, so this form isn't for a script, nor for an assistant that controls the browser. It takes a few minutes: the contact address, the category All Other App Types, and No to every question (see below). By the terms, the answers have to be true and complete, and have to be given again when an update changes them. The questions only appear after agreeing to the terms. We know them from guides by other app makers, so the form may differ a little.
 2. **Decide about the label for AI pictures.** Decided on 23 December 2026: no label. The last step of the store page asks whether to label pictures as created or edited using AI, and asks again when the pictures change. A label is public. Google leaves the choice to the developer and refers to the law. The EU's AI Act (Article 50) asks for one on pictures that look like real people, places or events and could be mistaken for authentic ones. Ours are real screenshots and plain drawings that nobody would take for photos, so no label is needed by that rule. To be open about it: the icon, the banner and the sample videos in the screenshots come from programs that an AI assistant wrote ([`../art/`](../art/)), not from an image generator. Some people read Google's question as meaning any help from AI.
 3. **Find the testers.** A personal account opened after 13 November 2023 needs a closed test with at least 12 people who stay in it for 14 days in a row. Someone who leaves and comes back starts again, so a few more are safer. They need a Google account and a phone or tablet with Android 10 or later. Play Console takes a list of up to 2,000 email addresses, which works for all apps of the account, or a Google Group. The link to join only appears after Google's first review. An invitation is in `../texts.md`. Don't use the internal test for these people: whoever is in it can't join the closed one before leaving it.
 4. **Agree to sending it to Google.** Agreed on 23 December 2026, for the time when the content rating is in. The button in Publishing overview sends the store page, the forms and the test version together. The review can take seven days, or longer in exceptional cases. Google's own check only warns that there are no testers yet, so this should work while you're still looking for them.
@@ -47,6 +47,16 @@ An organization account isn't part of this plan any more. It would need a websit
 **Data safety.** Google counts data as collected when it leaves the phone. The app doesn't have the `INTERNET` permission, so it can't send anything, and it contains no library for ads, statistics or crash reports. Sharing a finished video doesn't count, because the person starts it.
 - Android's own backup can put the app's settings, but no videos or clips, into the person's Google account (`res/xml/moving.xml`). We never receive them. When someone moves to a new phone, Android can also take the highlights and their footage along, from phone to phone. Google's page mentions neither case.
 - The player library would add the `ACCESS_NETWORK_STATE` permission. The app removes it, because it never goes online. Playing and exporting work without it.
+
+**Content rating.** These are the questions for All Other App Types, from two public guides (see the sources), compared with the code of 1.1.1 on 23 December 2026. Every answer is No:
+- Ratings-relevant content (sex, violence, language) in the download: the app contains no videos, pictures of scenes or music, only drawn icons and its texts.
+- User content sharing, which means people meeting or exchanging things inside the app: there are no other people in it. A finished video goes to Android's own Share menu.
+- Online content, which means things that aren't part of the download, such as films, songs or products: the app has no internet permission and no web view. It opens the person's own files. The link to the privacy policy opens in the browser.
+- Promoting or selling things with an age limit, such as cigarettes, alcohol, firearms or gambling.
+- Showing the person's precise location to others: it has no location permission.
+- Buying digital goods, or rewards: it has no shop.
+- Being a web browser or search engine.
+- Being mainly a news or educational product.
 
 **Target age.** This is your decision. Nothing in the app is made for children, and choosing a younger group can bring in Google's rules for family apps. Leave Restrict Minor Access off, because the app isn't unsuitable for younger people. Don't use pictures of children or childlike drawings on the store page. Google can reject an app whose store page seems made for children when the form says otherwise.
 
@@ -126,4 +136,5 @@ These pages aren't from Google:
 
 - Samsung phones have a block of their own: `https://www.samsung.com/us/support/answer/ANS10003636/`
 - Terms for the content rating: `https://web.iarcservices.com/terms`
+- Questions of the content rating: `https://develop.kde.org/docs/packaging/android/googleplay/adding-to-google-play/` (with pictures of each page) and `https://docs.nandbox.com/nandbox-app-builder/publish-on-google-play-console/configure-android-app-content`
 - Label for AI pictures in the EU: `https://ai-act-service-desk.ec.europa.eu/en/ai-act/article-50` and `https://digital-strategy.ec.europa.eu/en/faqs/transparency-obligations-under-article-50-ai-act`. A broader reading of Google's question: `https://phiture.com/asostack/eu-ai-act-aso-strategy/`
