@@ -84,6 +84,7 @@ The app is our own work. It is written in Swift and SwiftUI, uses only Apple's f
 ### Good to know
 
 - The first version has no field for "What's New in This Version". Apple asks for it from the second one on. It takes 4,000 characters.
+- **Next is 2.2.2** (build 15, commit 8d64196), which brings the new icon. All other texts stay. If 2.2.1 comes out first, 2.2.2 needs this as What's New: "A new icon: an H for Highlights, made of two trimming handles with a play sign between them."
 - "Original" makes a few pictures again at each cut, so the app says "Best quality", and the store page must not say "lossless" or "untouched" either.
 - Apple takes a new version only when the one before it is ["Ready for Distribution"](https://developer.apple.com/help/app-store-connect/update-your-app/create-a-new-version/). So a version that is approved but not released has to be released first.
 - **Pictures:** the page has the five for the iPhone and the first four for the iPad from the branch `store-files`. Picture 5 of the iPhone is newer there than on the page: it shows the export window of 2.2. Put it in with the next version, because pictures can't be changed during a review. Picture 5 of the iPad still shows the old window, so leave it out.
