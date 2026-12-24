@@ -58,4 +58,6 @@ head = struct.pack("<HHH", 0, 1, len(sizes))
 for n, d in zip(sizes, data):
     head += struct.pack("<BBBBHHII", n % 256, n % 256, 0, 0, 1, 32, len(d), at)
     at += len(d)
-Path(__file__).with_name("icon.ico").write_bytes(head + b"".join(data))
+here = Path(__file__).resolve()
+here.with_name("icon.ico").write_bytes(head + b"".join(data))
+draw(256).save(here.parents[2] / "setup.png", optimize=True)       # for the installer's window

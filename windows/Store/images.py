@@ -7,7 +7,7 @@ from PIL import Image
 here = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(here.parent / "App/Assets"))
-from icon import draw       # this writes icon.ico again too, with the same content
+from icon import draw       # this writes icon.ico and setup.png again too, with the same content
 
 logos = here / "Logos"
 shutil.rmtree(logos, ignore_errors=True)
