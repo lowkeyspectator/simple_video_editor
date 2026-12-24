@@ -256,7 +256,8 @@ object Exports {
         if (alone == underway.alone) return
         val now = underway.copy(alone = alone)
         underway = now
-        scope.launch(disk) { diary.underway = now }
+        // Not if it has ended in the meantime, or it would begin once more the next time the app is opened.
+        scope.launch(disk) { if (diary.underway != null) diary.underway = now }
     }
 
     /** Without its service the app is stopped soon after it is out of sight. */

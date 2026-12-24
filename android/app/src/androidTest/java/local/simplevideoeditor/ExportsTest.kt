@@ -406,6 +406,23 @@ class ExportsTest {
         diary.end = null
     }
 
+    /** Somebody may leave the app in the very moment when it ends. That must not bring it back. */
+    @Test fun isOverForGood() {
+        startShut()
+        goHome()
+        gate.countDown()
+        var times = 0
+        while (Exports.stage == Exports.Stage.Running) {
+            tests.runOnMainSync { Exports.held(if (times++ % 2 == 0) Exports.Leave.ASKING else Exports.Leave.YES) }
+            if (Exports.progress < 0.97f) Thread.sleep(20)      // and as often as possible at the end
+        }
+        deleteVideo()
+        // This is written after everything else.
+        tests.runOnMainSync { Exports.clear() }
+        until("everything is written down") { diary.end == null }
+        assertNull("it would begin again", diary.underway)
+    }
+
     @Test fun noticesThatThePersonRestrictsTheApp() {
         startShut()
         until("the app can be left") { Exports.leave == Exports.Leave.YES }
