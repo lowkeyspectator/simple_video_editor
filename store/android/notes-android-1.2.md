@@ -11,7 +11,7 @@ Pick the best moments out of long videos and join them into one highlights video
 - **While a video is copied into the app**, the app asks you to keep it open.
 - **A new icon:** an H for Highlights, made of two trimming handles with a play sign between them.
 - **Fixed on Android 10:** after you turned the phone, the row of clips could end up under Android's own buttons, and full screen sometimes didn't hide them.
-- **Fixed:** after 32 exports on the same day, the next ones failed.
+- **Fixed:** after about 32 exports on the same day, the next ones failed.
 
 If you have an older version, install this one over it. Your clips stay. If Android says that there isn't enough space for the update, free some first.
 
