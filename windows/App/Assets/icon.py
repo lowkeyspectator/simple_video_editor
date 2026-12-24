@@ -1,5 +1,6 @@
 # Draws the app's icon: python3 icon.py (needs Pillow). The same picture as on the Mac, without the empty edge
-# macOS wants, and with a bigger circle at small sizes so it stays readable in the taskbar.
+# macOS wants: the yellow trimming frame around a play sign, on a dark film strip. Small sizes, as in the taskbar, get
+# a bigger and plainer drawing, without the strip and the grips.
 import io, struct
 from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw
@@ -20,10 +21,33 @@ def draw(n):
     ImageDraw.Draw(edge).rounded_rectangle(box, corner, outline=46, width=max(k, round(s * 0.012)))
     face = Image.composite(Image.new("RGB", (s, s), "white"), face, ImageChops.multiply(edge, shape))
     pen = ImageDraw.Draw(face)
-    r = s * (0.34 if small else 0.285)
-    pen.ellipse((s / 2 - r, s / 2 - r, s / 2 + r, s / 2 + r), fill=(255, 209, 48))
-    a = r / 0.25
-    pen.polygon([(s / 2 + a * dx, s / 2 + a * dy) for dx, dy in ((-0.075, -0.125), (-0.075, 0.125), (0.14, 0))], fill="black")
+    yellow, dark = (255, 209, 48), (36, 36, 42)
+    def block(x, y, w, h, r, color):      # measured in 1024ths, like the drawing of the Mac's icon
+        u = s / 1024
+        pen.rounded_rectangle((x * u, y * u, (x + w) * u - 1, (y + h) * u - 1), r * u, fill=color)
+    if small:
+        # Whole pixels, so that the lines stay sharp.
+        p = 1024 / n
+        side, line = max(2, round(n * 0.125)) * p, max(1, round(n * 0.07)) * p
+        x, y = round(n * 0.11) * p, round(n * 0.18) * p
+        block(x, y, 1024 - 2 * x, 1024 - 2 * y, 90, yellow)
+        block(x + side, y + line, 1024 - 2 * (x + side), 1024 - 2 * (y + line), 20, dark)
+        size, edge = 150, 30
+    else:
+        for x in -200, 884:
+            block(x, 312, 340, 400, 36, (86, 86, 98))
+        block(172, 242, 680, 540, 72, yellow)
+        block(276, 294, 472, 436, 28, dark)
+        for x in 212, 788:
+            block(x, 431, 24, 162, 12, dark)
+        size, edge = 88, 21
+    # A triangle with round corners: a circle at each corner, and everything between them.
+    u = s / 1024
+    corners = [(512 - size * 0.68, 512 - size), (512 + size * 1.05, 512), (512 - size * 0.68, 512 + size)]
+    for x, y in corners:
+        pen.ellipse(((x - edge) * u, (y - edge) * u, (x + edge) * u, (y + edge) * u), fill="white")
+    pen.polygon([(x * u, y * u) for x, y in corners], fill="white")
+    pen.line([(x * u, y * u) for x, y in corners + corners[:1]], fill="white", width=round(2 * edge * u))
     face.putalpha(shape)
     return face.resize((n, n), Image.Resampling.LANCZOS)
 
