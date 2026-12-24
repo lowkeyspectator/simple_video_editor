@@ -4,7 +4,7 @@ What the store pages of [simple_video_editor](https://github.com/lowkeyspectator
 
 | Folder | What it holds | Shows |
 |---|---|---|
-| `app-store-iphone` | five pictures, 1206 × 2622 | version 2.1.1 |
+| `app-store-iphone` | five pictures, 1206 × 2622 | version 2.1.1, the export picture 2.2.0 |
 | `app-store-ipad` | five pictures, 2752 × 2064. The page uses the first four | version 2.1.3 |
 | `google-play` | five phone pictures, 1080 × 1920, icon, banner with and without words, and the recording that Google wants for work in the background. `exporting-in-the-background.md` shows it without a download | version 1.1, the export picture and the recording 1.1.1 |
 | `google-play-tablet` | four tablet pictures, 2560 × 1440 | version 1.1, the export picture 1.1.1 |
