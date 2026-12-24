@@ -48,7 +48,7 @@ If you get the app from a store, the store may give us download numbers. It may 
 
 ## Deleting your data
 
-You can remove clips and music at any time, and on iPhone, iPad and Android also the videos you added. On iPhone and iPad, the app deletes its copy of a video right away. It deletes all other copies later, usually one or two starts after that. If you remove all your clips, the last copies stay for as long as the list is empty. On Mac from version 2.2, on Android from version 1.1.1 and on Windows from version 1.2 on, the app deletes them, too, the second time it starts after that. If the app finds a damaged highlights list, it keeps that file, and may keep the copies named in it, so that you can still repair it. To delete everything right away:
+You can remove clips and music at any time, and on iPhone, iPad and Android also the videos you added. On iPhone and iPad, the app deletes its copy of a video right away. It deletes all other copies later, usually one or two starts after that. If you remove all your clips, the last copies stay for as long as the list is empty. On iPhone and iPad, on Mac from version 2.2, on Android from version 1.1.1 and on Windows from version 1.2 on, the app deletes them, too, the second time it starts after that. If the app finds a damaged highlights list, it keeps that file, and may keep the copies named in it, so that you can still repair it. To delete everything right away:
 
 - **iPhone, iPad and Android:** delete the app.
 - **Mac:** delete the app and the folder `simple_video_editor` in Movies.
