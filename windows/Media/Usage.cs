@@ -19,8 +19,19 @@ public sealed class Usage
     private long then = Stopwatch.GetTimestamp();
     private TimeSpan used = Environment.CpuUsage.TotalTime;
     private readonly Engines engines = new();
+    private Task<double?>? asked;
+    private double? graphics;
 
-    public Reading Read() => new(Memory(), Processor(), Power(), engines.Busiest());
+    /// <summary>For one thread at a time. What it says about the graphics chip is from the time before, because Windows can take long to answer that.</summary>
+    public Reading Read()
+    {
+        if (asked is null or { IsCompleted: true })
+        {
+            graphics = asked is { IsCompletedSuccessfully: true } ? asked.Result : null;
+            asked = Task.Run(engines.Busiest);
+        }
+        return new(Memory(), Processor(), Power(), graphics);
+    }
 
     /// <summary>On a network drive or share. Only looks at the name and the letter, so a server that is gone can't hold the app up.</summary>
     public static bool Remote(string file)
@@ -109,6 +120,7 @@ public sealed class Usage
                     shares[part] = shares.GetValueOrDefault(part) + items[i].FmtValue.doubleValue;
                 }
             }
+            failures = 0;
             return Math.Clamp(shares.Values.DefaultIfEmpty().Max() / 100, 0, 1);
 
             double? Fail()
