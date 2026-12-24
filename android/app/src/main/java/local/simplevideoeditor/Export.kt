@@ -11,6 +11,9 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import java.io.File
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.max
@@ -95,13 +98,15 @@ class Exporter(private val context: Context, private val copies: File) {
         sweep(context)
         val need = recipe?.let(plan::bytes) ?: clips.sumOf { (it.facts.bitrate / 8 * it.shot.length).toLong() }
         if (space() < need * 1.1 + SPARE) throw Trouble(context.getString(R.string.no_space))
-        val uri = resolver.insert(videos, ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, "${context.getString(R.string.file_name, LocalDate.now().toString())}.mp4")
-            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/${context.getString(R.string.highlights)}")
-            // Nobody else sees it until it is finished and checked.
-            put(MediaStore.Video.Media.IS_PENDING, 1)
-        }) ?: throw Trouble(context.getString(R.string.no_save))
+        val uri = named(name(LocalDate.now().toString())) { name ->
+            resolver.insert(videos, ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, name)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/${context.getString(R.string.highlights)}")
+                // Nobody else sees it until it is finished and checked.
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            })
+        } ?: throw Trouble(context.getString(R.string.no_save))
         try {
             val file = resolver.openFileDescriptor(uri, "rw") ?: throw Trouble(context.getString(R.string.no_save))
             val seconds: Double
@@ -126,13 +131,29 @@ class Exporter(private val context: Context, private val copies: File) {
             val heard = song != null && song.loudness > 0 || clips.any { it.facts.hasSound && it.shot.loudness > 0 }
             if (!sound(uri, seconds, joins, heard)) throw Trouble(context.getString(R.string.check_failed))
             progress(1f)
-            resolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+            // From now on others see it. It keeps its name, if that is still free.
+            named(null) { name ->
+                resolver.update(uri, ContentValues().apply {
+                    put(MediaStore.Video.Media.IS_PENDING, 0)
+                    if (name != null) put(MediaStore.Video.Media.DISPLAY_NAME, name)
+                }, null, null)
+            }
             Finished(uri, Media.name(context, uri), Media.size(context, uri) ?: 0, seconds, early)
         } catch (e: Throwable) {
             val full = space() < SPARE
             withContext(NonCancellable) { runCatching { resolver.delete(uri, null, null) } }
             throw if (e is CancellationException || e is Trouble) e else Trouble(context.getString(if (full) R.string.no_space else R.string.export_failed), e)
         }
+    }
+
+    private fun name(day: String) = "${context.getString(R.string.file_name, day)}.mp4"
+
+    /**
+     * Android numbers videos of the same name, but only up to 31. After those of one day, the time makes it a new name.
+     * Android 10 finds out when the video is begun, later ones when others are to see it.
+     */
+    private fun <T> named(name: String?, save: (String?) -> T): T = try { save(name) } catch (_: IllegalStateException) {
+        save(name(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm.ss", Locale.ROOT))))
     }
 
     private fun space() = StatFs(Environment.getExternalStorageDirectory().path).availableBytes

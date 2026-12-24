@@ -1,5 +1,6 @@
 package local.simplevideoeditor
 
+import android.content.ContentValues
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.Build
@@ -7,6 +8,7 @@ import android.provider.MediaStore
 import androidx.core.net.toUri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
+import java.time.LocalDate
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -156,6 +158,29 @@ class ExportTest {
                 assertEquals(0.0, done.early, 0.001)
             } finally { Look.app.contentResolver.delete(done.uri, null, null) }
         }
+    }
+
+    /** Android runs out of names for videos of one day, and only says so when the film is finished. That must not be the end of it. */
+    @Test fun moreInOneDayThanAndroidHasNamesFor() = runBlocking {
+        val resolver = Look.app.contentResolver
+        val all = ArrayList<Uri>()
+        try {
+            while (all.size < 50) all += runCatching {
+                resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
+                    put(MediaStore.Video.Media.DISPLAY_NAME, "Highlights ${LocalDate.now()}.mp4")
+                    put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                    put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/Highlights")
+                })!!.also { uri -> resolver.openOutputStream(uri)!!.use { it.write(0) } }
+            }.getOrNull() ?: break
+            assertTrue("${all.size} names", all.size in 1..32)
+            for (n in 1..2) {
+                val done = Exporter(Look.app, copies).export(listOf(shot("camera.mp4", 2.0, 4.0)), Choice()) {}
+                all += done.uri
+                assertTrue(done.name, Regex("Highlights 20[0-9]{2}-[0-9]{2}-[0-9]{2} [0-9]{2}\\.[0-9]{2}\\.[0-9]{2}( \\(1\\))?\\.mp4").matches(done.name))
+                assertEquals("everybody can see it", 0, gallery().first { it.first == done.name }.third)
+                assertEquals(2.0, Look.length(done.uri, "video/"), 0.1)
+            }
+        } finally { for (uri in all) resolver.delete(uri, null, null) }
     }
 
     @Test fun phoneThatCannotCutExactly() = runBlocking {
