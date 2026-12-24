@@ -92,25 +92,19 @@ func make(_ name: String, _ draw: () -> Void) { if wanted.isEmpty || wanted.cont
 
 // MARK: the icon
 
-/// The drawing of apple/Resources/AppIcon.icon as a full square, without the shine that Apple's systems add. Measured in
-/// 1024ths. `zoom` makes the frame bigger, which reads better at 48 pixels.
-func icon(_ n: Int, zoom: CGFloat) -> Canvas {
-    let v = Canvas(n, n), s = CGFloat(n), u = s / 1024 * zoom, m = s / 2, dark = CGColor(srgbRed: 0.14, green: 0.14, blue: 0.165, alpha: 1)
-    let g = CGGradient(colorsSpace: sRGB, colors: [CGColor(srgbRed: 0.24, green: 0.24, blue: 0.27, alpha: 1), CGColor(srgbRed: 0.09, green: 0.09, blue: 0.11, alpha: 1)] as CFArray, locations: [0, 1])!
+/// The drawing of apple/Resources/AppIcon.icon as a full square, without the shine that Apple's systems add: an H for
+/// Highlights, made of the two trimming handles with a play sign between them. Measured in 1024ths.
+func icon(_ n: Int) -> Canvas {
+    let v = Canvas(n, n), s = CGFloat(n), u = s / 1024, ink = CGColor(srgbRed: 26 / 255, green: 25 / 255, blue: 32 / 255, alpha: 1)
+    let g = CGGradient(colorsSpace: sRGB, colors: [CGColor(srgbRed: 1, green: 216 / 255, blue: 74 / 255, alpha: 1), CGColor(srgbRed: 1, green: 165 / 255, blue: 31 / 255, alpha: 1)] as CFArray, locations: [0, 1])!
     v.c.drawLinearGradient(g, start: CGPoint(x: 0, y: s), end: .zero, options: [])
-    func block(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ k: CGFloat, _ color: CGColor) {
-        v.round(CGRect(x: m + (x - 512) * u, y: m + (y - 512) * u, width: w * u, height: h * u), k * u, color)
-    }
-    for x: CGFloat in [-200, 884] { block(x, 312, 340, 400, 36, CGColor(srgbRed: 0.337, green: 0.337, blue: 0.384, alpha: 1)) }
-    block(172, 242, 680, 540, 72, yellow)
-    block(276, 294, 472, 436, 28, dark)
-    for x: CGFloat in [212, 788] { block(x, 431, 24, 162, 12, dark) }
-    v.c.setFillColor(gray: 1, alpha: 1); v.c.setStrokeColor(gray: 1, alpha: 1); v.c.setLineWidth(42 * u); v.c.setLineJoin(.round)
-    v.c.addLines(between: [(452, 424), (452, 600), (604, 512)].map { CGPoint(x: m + ($0.0 - 512) * u, y: m + ($0.1 - 512) * u) }); v.c.closePath(); v.c.drawPath(using: .fillStroke)
+    for x: CGFloat in [174, 702] { v.round(v.rect(x * u, 212 * u, 148 * u, 600 * u), 74 * u, ink) }
+    v.c.setFillColor(ink); v.c.setStrokeColor(ink); v.c.setLineWidth(72 * u); v.c.setLineJoin(.round)
+    v.c.addLines(between: [(398, 378), (398, 646), (626, 512)].map { CGPoint(x: $0.0 * u, y: $0.1 * u) }); v.c.closePath(); v.c.drawPath(using: .fillStroke)
     return v
 }
-make("google-icon") { icon(512, zoom: 1.08).save("google-icon", noise: false, alpha: true) }
-make("microsoft-tile") { icon(300, zoom: 1.08).save("microsoft-tile", noise: false) }
+make("google-icon") { icon(512).save("google-icon", noise: false, alpha: true) }
+make("microsoft-tile") { icon(300).save("microsoft-tile", noise: false) }
 
 // MARK: Microsoft's square and upright pictures (the shop may write over the lowest third, so only water is there)
 
