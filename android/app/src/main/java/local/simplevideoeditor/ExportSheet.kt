@@ -266,7 +266,7 @@ private fun Head(o: Options, c: Choice) = Column {
     val context = LocalContext.current
     val size = remember(o, c) { Formatter.formatShortFileSize(context, o.bytes(c)) }
     Text(stringResource(R.string.export_title), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
-    AnimatedContent("${clock(o.plan.seconds)} · ${stringResource(if (c.original) R.string.export_about else R.string.export_up_to, size)}",
+    AnimatedContent("${clock(o.plan.seconds)} · ${stringResource(R.string.export_about, size)}",
         transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) using SizeTransform(clip = false) }, label = "size") {
         Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge.digits)
     }
