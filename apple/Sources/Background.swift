@@ -8,17 +8,22 @@ import UIKit
 @MainActor
 final class KeepGoing: ObservableObject {
     private(set) var isActive = false
-    /// Whether the app has been in the background since this was last set to false.
+    /// Whether the app has been in the background, or the Mac asleep, since this was last set to false.
     var wasAway = false
 
     #if os(macOS)
     private var activity: NSObjectProtocol?
+    private var watch: NSObjectProtocol?
 
     func begin() {
         guard !isActive else { return }
         isActive = true
         // Otherwise macOS slows down an app whose window can't be seen, and a Mac left alone falls asleep.
         activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Exporting highlights")
+        // A closed lid or the Sleep command still puts the Mac to sleep.
+        watch = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.wasAway = true }
+        }
     }
 
     func show(_ progress: Double) {
@@ -31,6 +36,8 @@ final class KeepGoing: ObservableObject {
         isActive = false
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
+        if let watch { NSWorkspace.shared.notificationCenter.removeObserver(watch) }
+        watch = nil
         NSApp.dockTile.badgeLabel = nil
     }
 

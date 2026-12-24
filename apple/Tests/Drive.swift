@@ -313,6 +313,24 @@ import SwiftUI
     m.show(.nothing); m.toast = nil; await wait()
     guard m.shots.count == had.count + 1 else { return ok("There is a longer reel to export", false, m.shots.count) }
 
+    // What happens when the Mac sleeps in the middle, without sending it to sleep.
+    func trouble(asleep: Bool) async -> (Int, Bool) {
+        var goes = 0
+        m.keeper.begin(); defer { m.keeper.end(finished: false); m.exportProgress = nil }
+        do {
+            try await m.persist {
+                goes += 1
+                if goes > 1 { return }
+                if asleep { NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.willSleepNotification, object: nil) }
+                throw CocoaError(.fileWriteUnknown)
+            }
+            return (goes, true)
+        } catch { return (goes, false) }
+    }
+    let slept = await trouble(asleep: true), awake = await trouble(asleep: false)
+    ok("An export stopped by sleep starts again", slept == (2, true), slept)
+    ok("Any other failure is reported at once", awake == (1, false), awake)
+
     let started = await begin()
     ok("An export starts from the save panel", started, m.error as Any)
     if started {

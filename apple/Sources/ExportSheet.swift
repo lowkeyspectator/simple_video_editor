@@ -148,7 +148,9 @@ private struct ExportRunning: View {
         VStack(spacing: 5) {
             #if os(macOS)
             Label("You can minimize the app", systemImage: "checkmark.circle.fill").font(.headline)
-            Text("Your Mac stays awake until this finishes. Keep a MacBook's lid open.").foregroundStyle(Color.quiet)
+            Text(m.exportRestarted ? "The export was stopped while your Mac was asleep, so it started again."
+                                   : "Your Mac stays awake until this finishes. Keep a MacBook's lid open.")
+               .foregroundStyle(Color.quiet)
             #else
             Label(keeper.canLeave ? "You can leave the app" : "Keep the app open",
                   systemImage: keeper.canLeave ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").font(.headline)

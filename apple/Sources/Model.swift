@@ -955,8 +955,9 @@ enum Showing: Equatable { case nothing, video(URL), shot(UUID), reel }
     }
 
     /// iOS can take the video encoder away from an app in the background, which ends the export. That isn't
-    /// a real fault, so it starts again once the app is back. Anything that goes wrong in front is reported.
-    private func persist(_ work: () async throws -> Void) async throws {
+    /// a real fault, so it starts again once the app is back. The same goes for a Mac that slept meanwhile.
+    /// Anything else that goes wrong is reported.
+    func persist(_ work: () async throws -> Void) async throws {
         for attempt in 1... {
             keeper.wasAway = false
             do { return try await work() } catch {
