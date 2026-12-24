@@ -150,11 +150,11 @@ class Exporter(private val context: Context, private val copies: File) {
 
     /**
      * Android numbers videos of the same name, but only up to 31. After those of one day, the time makes it a new name.
-     * Android 10 finds out when the video is begun, later ones when others are to see it.
+     * Android 10 finds out when the video is begun, later ones when others are to see it. Android 10 also says no, with null,
+     * when another app deleted a video of that name without telling it.
      */
-    private fun <T> named(name: String?, save: (String?) -> T): T = try { save(name) } catch (_: IllegalStateException) {
-        save(name(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm.ss", Locale.ROOT))))
-    }
+    private fun <T : Any> named(name: String?, save: (String?) -> T?): T? = try { save(name) } catch (_: IllegalStateException) { null }
+        ?: save(name(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm.ss", Locale.ROOT))))
 
     private fun space() = StatFs(Environment.getExternalStorageDirectory().path).availableBytes
 

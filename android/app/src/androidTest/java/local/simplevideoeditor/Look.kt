@@ -10,6 +10,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.view.Surface
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
@@ -37,6 +38,10 @@ import org.junit.Assert.assertEquals
 @OptIn(UnstableApi::class)
 object Look {
     val app: Context get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    /** Does something that only a computer may, and gives what it says. There is no way to write a space within a word. */
+    fun shell(command: String): String =
+        ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)).bufferedReader().use { it.readText() }
 
     /** A test video from the assets, as a file. */
     fun asset(name: String): File = File(app.cacheDir, name).also { f ->

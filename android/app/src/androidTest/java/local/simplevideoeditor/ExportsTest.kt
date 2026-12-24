@@ -19,7 +19,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Messenger
-import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import androidx.annotation.OptIn
 import androidx.core.content.IntentCompat
@@ -107,7 +106,7 @@ class ExportsTest {
     }
 
     private fun comeBack() {
-        shell("am start -n ${app.packageName}/${MainActivity::class.java.name}")
+        Look.shell("am start -n ${app.packageName}/${MainActivity::class.java.name}")
         until("the app is on screen") { Exports.watched }
     }
 
@@ -154,7 +153,6 @@ class ExportsTest {
     private fun notice(id: Int): Notification? = notices.activeNotifications.firstOrNull { it.id == id }?.notification
     private fun Notification.says(key: String) = extras.getCharSequence(key)?.toString()
 
-    private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(tests.uiAutomation.executeShellCommand(command)).bufferedReader().use { it.readText() }
 
     /** This app's videos in the gallery, unfinished ones too: name to whether it is unfinished. */
     private fun gallery() = app.contentResolver.query(MediaStore.setIncludePending(MediaStore.Video.Media.EXTERNAL_CONTENT_URI),
@@ -180,7 +178,7 @@ class ExportsTest {
     private fun video() = (Exports.stage as? Exports.Stage.Done)?.video
     private fun deleteVideo() { app.contentResolver.delete(video()!!.uri, null, null) }
     /** Whether the export keeps the phone awake. Further down, the same list has a log with older ones. */
-    private fun awake() = shell("dumpsys power").lines().any { "PARTIAL_WAKE_LOCK" in it && "highlights:export" in it }
+    private fun awake() = Look.shell("dumpsys power").lines().any { "PARTIAL_WAKE_LOCK" in it && "highlights:export" in it }
 
     private fun checkLong(before: List<Pair<String, Boolean>>) {
         val video = (Exports.stage as Exports.Stage.Done).video
@@ -197,7 +195,7 @@ class ExportsTest {
         until("there is a notification") { notice(1) != null }
         if (Build.VERSION.SDK_INT >= 34) {
             val kind = if (Build.VERSION.SDK_INT >= 35) 0x2000 else 1       // media processing, or data sync before that
-            val seen = Regex("types=(?:0x)?([0-9A-Fa-f]+)").find(shell("dumpsys activity services ${app.packageName}"))
+            val seen = Regex("types=(?:0x)?([0-9A-Fa-f]+)").find(Look.shell("dumpsys activity services ${app.packageName}"))
             assertEquals(kind, seen!!.groupValues[1].toInt(16))
         }
         assertTrue(notice(1)!!.flags and Notification.FLAG_FOREGROUND_SERVICE != 0)
@@ -443,12 +441,12 @@ class ExportsTest {
         startShut()
         until("the app can be left") { Exports.leave == Exports.Leave.YES }
         try {
-            shell("cmd appops set ${app.packageName} RUN_ANY_IN_BACKGROUND ignore")
+            Look.shell("cmd appops set ${app.packageName} RUN_ANY_IN_BACKGROUND ignore")
             until("it is noticed") { Exports.leave == Exports.Leave.RESTRICTED }
             goHome()
             until("the notification says so") { notice(1)?.says(Notification.EXTRA_TEXT)?.endsWith("% · ${app.getString(R.string.export_keep_open)}") == true }
             assertNull("nobody can count on it", diary.underway!!.alone)
-        } finally { shell("cmd appops set ${app.packageName} RUN_ANY_IN_BACKGROUND allow") }
+        } finally { Look.shell("cmd appops set ${app.packageName} RUN_ANY_IN_BACKGROUND allow") }
         comeBack()
         until("the app can be left again") { Exports.leave == Exports.Leave.YES && service()?.foreground == true }
         assertEquals(Exports.Stage.Running, Exports.stage)

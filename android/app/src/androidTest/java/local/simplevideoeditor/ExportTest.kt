@@ -183,6 +183,23 @@ class ExportTest {
         } finally { for (uri in all) resolver.delete(uri, null, null) }
     }
 
+    /** Some apps delete a video without telling Android. On Android 10 its list then keeps the name, and takes no other video under it. */
+    @Test fun afterAnotherAppDeletedOne() = runBlocking {
+        val all = ArrayList<Uri>()
+        try {
+            for (n in 1..2) {
+                val done = Exporter(Look.app, copies).export(listOf(shot("camera.mp4", 2.0, 4.0)), Choice()) {}
+                all += done.uri
+                assertEquals("everybody can see it", 0, gallery().first { it.first == done.name }.third)
+                assertEquals(2.0, Look.length(done.uri, "video/"), 0.1)
+                val file = "find /sdcard/Movies/Highlights -name ${done.name.replace(' ', '?')}"
+                assertTrue(done.name, done.name in Look.shell(file))
+                Look.shell("$file -delete")
+                assertEquals("", Look.shell(file))
+            }
+        } finally { for (uri in all) runCatching { Look.app.contentResolver.delete(uri, null, null) } } // Later versions notice by themselves that it is gone.
+    }
+
     @Test fun phoneThatCannotCutExactly() = runBlocking {
         val shots = listOf(shot("camera.mp4", 2.0, 4.0), shot("camera.mp4", 10.0, 12.0))
         val exporter = Exporter(Look.app, copies)
