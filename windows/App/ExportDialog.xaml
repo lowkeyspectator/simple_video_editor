@@ -6,6 +6,31 @@
     Style="{ThemeResource DefaultContentDialogStyle}">
     <ContentDialog.Resources>
         <x:Double x:Key="ContentDialogMaxWidth">620</x:Double>
+        <!-- With large text it needs more than usual. It never gets higher than the window. -->
+        <x:Double x:Key="ContentDialogMaxHeight">960</x:Double>
+        <!-- Only to read, not to press like the tiles. -->
+        <Style x:Key="CardStyle" TargetType="Grid">
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="16,12" />
+        </Style>
+        <Style x:Key="FineStyle" TargetType="FontIcon">
+            <Setter Property="Foreground" Value="{ThemeResource SystemFillColorSuccessBrush}" />
+            <Setter Property="Glyph" Value="&#xE73E;" />
+        </Style>
+        <Style x:Key="CautionStyle" TargetType="FontIcon">
+            <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCautionBrush}" />
+            <Setter Property="Glyph" Value="&#xE7BA;" />
+        </Style>
+        <Style x:Key="TimeLeftStyle" BasedOn="{StaticResource BodyStrongTextBlockStyle}" TargetType="TextBlock">
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="TextAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="LabelStyle" BasedOn="{StaticResource CaptionTextBlockStyle}" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+        </Style>
     </ContentDialog.Resources>
     <Grid x:Name="Body" Width="524">
         <StackPanel x:Name="Options" Spacing="16">
@@ -37,13 +62,65 @@
             <TextBlock x:Name="Note" MinHeight="40" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{ThemeResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
         </StackPanel>
 
-        <StackPanel x:Name="Running" Padding="0,16,0,8" HorizontalAlignment="Center" Spacing="16" Visibility="Collapsed">
-            <Grid>
-                <ProgressRing x:Name="Ring" Width="136" Height="136" AutomationProperties.Name="Export progress" Background="{ThemeResource ControlStrongFillColorDisabledBrush}" IsIndeterminate="False" Maximum="1" />
-                <TextBlock x:Name="Percent" HorizontalAlignment="Center" AutomationProperties.AccessibilityView="Raw" Style="{ThemeResource TitleTextBlockStyle}" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" />
-            </Grid>
-            <TextBlock x:Name="Into" MaxWidth="440" HorizontalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextAlignment="Center" TextTrimming="CharacterEllipsis" />
-        </StackPanel>
+        <!-- Scrolls where the window is too low for all of it. The bar lies beside the cards, not on them. -->
+        <ScrollViewer x:Name="Running" Margin="0,0,-16,0" AutomationProperties.Name="Export details" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+            <StackPanel Padding="0,16,16,8" Spacing="16">
+                <Grid HorizontalAlignment="Center">
+                    <ProgressRing x:Name="Ring" Width="136" Height="136" AutomationProperties.Name="Export progress" Background="{ThemeResource RingTrackBrush}" IsIndeterminate="False" Maximum="1" />
+                    <TextBlock x:Name="Percent" HorizontalAlignment="Center" AutomationProperties.AccessibilityView="Raw" Style="{ThemeResource TitleTextBlockStyle}" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" />
+                </Grid>
+                <StackPanel Spacing="2">
+                    <Grid>
+                        <!-- Keeps enough room for the longest words, so nothing moves when they change. -->
+                        <TextBlock AutomationProperties.AccessibilityView="Raw" Opacity="0" Style="{StaticResource TimeLeftStyle}" Text="About 10 hours 50 minutes left" />
+                        <TextBlock x:Name="TimeLeft" Style="{StaticResource TimeLeftStyle}" />
+                    </Grid>
+                    <TextBlock x:Name="Into" MaxWidth="440" HorizontalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextAlignment="Center" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular" />
+                </StackPanel>
+                <StackPanel Spacing="8">
+                    <Grid ColumnSpacing="14" Style="{StaticResource CardStyle}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon x:Name="AdviceIcon" VerticalAlignment="Center" FontSize="{StaticResource IconLarge}" />
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock x:Name="AdviceTitle" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <TextBlock x:Name="AdviceText" Style="{StaticResource LabelStyle}" />
+                        </StackPanel>
+                    </Grid>
+                    <!-- The four are put in place by Spread. Their backgrounds let the tooltips come between the words, too. -->
+                    <Grid x:Name="Figures" ColumnSpacing="8" Style="{StaticResource CardStyle}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition />
+                            <ColumnDefinition />
+                            <ColumnDefinition />
+                            <ColumnDefinition />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <StackPanel x:Name="MemoryCell" Background="Transparent" ToolTipService.ToolTip="This app's memory, as in Task Manager">
+                            <TextBlock x:Name="Memory" Style="{StaticResource BodyStrongTextBlockStyle}" Text="–" Typography.NumeralAlignment="Tabular" />
+                            <TextBlock AutomationProperties.AccessibilityView="Raw" Style="{StaticResource LabelStyle}" Text="Memory" />
+                        </StackPanel>
+                        <StackPanel x:Name="ProcessorCell" Background="Transparent" ToolTipService.ToolTip="This app's share of all processor cores">
+                            <TextBlock x:Name="Processor" Style="{StaticResource BodyStrongTextBlockStyle}" Text="–" Typography.NumeralAlignment="Tabular" />
+                            <TextBlock AutomationProperties.AccessibilityView="Raw" Style="{StaticResource LabelStyle}" Text="Processor" />
+                        </StackPanel>
+                        <StackPanel x:Name="GraphicsCell" Background="Transparent">
+                            <TextBlock x:Name="Graphics" Style="{StaticResource BodyStrongTextBlockStyle}" Text="–" Typography.NumeralAlignment="Tabular" />
+                            <TextBlock AutomationProperties.AccessibilityView="Raw" Style="{StaticResource LabelStyle}" Text="Graphics chip" />
+                        </StackPanel>
+                        <StackPanel x:Name="NetworkCell" Background="Transparent" ToolTipService.ToolTip="This app never goes online">
+                            <TextBlock x:Name="Network" Style="{StaticResource BodyStrongTextBlockStyle}" Text="–" />
+                            <TextBlock AutomationProperties.AccessibilityView="Raw" Style="{StaticResource LabelStyle}" Text="Network" />
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
 
         <StackPanel x:Name="Done" Padding="0,8,0,8" HorizontalAlignment="Center" Spacing="16" Visibility="Collapsed">
             <Grid x:Name="Check" Width="72" Height="72" AutomationProperties.AccessibilityView="Raw">

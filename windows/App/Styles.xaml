@@ -25,6 +25,7 @@
             <StaticResource x:Key="FlatHoverTextBrush" ResourceKey="TextFillColorPrimaryBrush" />
             <StaticResource x:Key="TileHoverBrush" ResourceKey="SubtleFillColorSecondaryBrush" />
             <SolidColorBrush x:Key="TileHoverEdgeBrush" Color="#00000000" />
+            <StaticResource x:Key="RingTrackBrush" ResourceKey="ControlStrongFillColorDisabledBrush" />
             <SolidColorBrush x:Key="RailTrackBrush" Color="#4DFFFFFF" />
             <SolidColorBrush x:Key="RailFillBrush" Color="#FFFFFF" />
             <SolidColorBrush x:Key="RailUsedBrush" Color="#4CD07D" />
@@ -58,6 +59,7 @@
             <StaticResource x:Key="FlatHoverTextBrush" ResourceKey="TextFillColorPrimaryBrush" />
             <StaticResource x:Key="TileHoverBrush" ResourceKey="SubtleFillColorSecondaryBrush" />
             <SolidColorBrush x:Key="TileHoverEdgeBrush" Color="#00000000" />
+            <StaticResource x:Key="RingTrackBrush" ResourceKey="ControlStrongFillColorDisabledBrush" />
             <SolidColorBrush x:Key="RailTrackBrush" Color="#4DFFFFFF" />
             <SolidColorBrush x:Key="RailFillBrush" Color="#FFFFFF" />
             <SolidColorBrush x:Key="RailUsedBrush" Color="#4CD07D" />
@@ -95,6 +97,7 @@
             <!-- The words of a clip have colours of their own, which don't change when the pointer is on it. -->
             <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="RingTrackBrush" Color="{ThemeResource SystemColorGrayTextColor}" />
             <SolidColorBrush x:Key="RailTrackBrush" Color="{ThemeResource SystemColorGrayTextColor}" />
             <SolidColorBrush x:Key="RailFillBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
             <SolidColorBrush x:Key="RailUsedBrush" Color="{ThemeResource SystemColorHotlightColor}" />

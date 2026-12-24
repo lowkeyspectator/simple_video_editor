@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.Windows.Storage.Pickers;
 using Windows.System;
 using Rectangle = Microsoft.UI.Xaml.Shapes.Rectangle;
@@ -18,15 +19,25 @@ public sealed partial class ExportDialog : ContentDialog
         InitializeComponent();
         Loaded += (_, _) => Fit();
         SizeChanged += (_, _) => Careful.Do(Fit);
+        each.Tick += (_, _) => Careful.Do(Tell);
+        Read();     // now already, so the advice is there from the first moment of the export
     }
 
-    /// <summary>A narrow window gets a narrower dialog.</summary>
+    /// <summary>A narrow window gets a narrower dialog. Where it is low, the words need the room more than the ring does.</summary>
     private void Fit()
     {
-        var room = Math.Clamp((XamlRoot?.Size.Width ?? 620) - 96, 280, 524);
+        var space = XamlRoot?.Size ?? new(620, 860);
+        var ring = space.Height < 260 + 280 * Look.TextScale ? 96 : 136;
+        if (Ring.Width != ring)
+        {
+            Ring.Width = Ring.Height = ring;
+            Percent.Style = (Style)Application.Current.Resources[ring < 100 ? "SubtitleTextBlockStyle" : "TitleTextBlockStyle"];
+        }
+        var room = Math.Clamp(space.Width - 96, 280, 524);
         if (Body.Width == room) return;
         Body.Width = room;
         Arrange();
+        Spread();
     }
 
     public void Show(ExportStage stage)
@@ -46,8 +57,8 @@ public sealed partial class ExportDialog : ContentDialog
                 break;
             case ExportStage.Running r:
                 Title = "Exporting highlights";
-                Into.Text = Path.GetFileName(r.File);
                 Move();
+                Follow(r);
                 break;
             case ExportStage.Done d:
                 Title = "Your highlights are ready";
@@ -58,11 +69,119 @@ public sealed partial class ExportDialog : ContentDialog
         }
     }
 
+    // MARK: While it runs
+
+    private readonly DispatcherTimer each = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly Stopwatch since = new();
+    private readonly Pace pace = new();
+    private Usage? usage;
+    private bool reading;
+    private Advice? advice;
+    private string? explained;
+
     /// <summary>The export got a little further.</summary>
     public void Move()
     {
         Ring.Value = editor.Progress;
         Percent.Text = Look.Percent(editor.Progress);
+    }
+
+    private async void Follow(ExportStage.Running work)
+    {
+        Spread();
+        since.Start();
+        each.Start();
+        Tell();
+        // The files stay where they are, so once is enough.
+        var remote = await Task.Run(() => work.Footage.Append(work.File).Any(Usage.Remote));
+        Put(Network, "Network", remote ? "Network drive" : "Not used");
+        if (remote) ToolTipService.SetToolTip(NetworkCell, "Only the network drive with your files is used. This app never goes online.");
+    }
+
+    /// <summary>Comes every second. It ends by itself, because nobody calls Show after an export that failed or was cancelled.</summary>
+    private void Tell()
+    {
+        if (editor.Export is not ExportStage.Running work) { each.Stop(); return; }
+        var time = since.Elapsed.TotalSeconds;
+        pace.Note(time, editor.Progress);
+        TimeLeft.Text = Pace.Text(pace.Left);
+        Into.Text = $"{Clock.Text(time)} so far  ·  {Path.GetFileName(work.File)}";
+        // Nothing in it takes the keyboard, so without this the arrow keys couldn't scroll it.
+        Running.IsTabStop = Running.ScrollableHeight > 0;
+        Read();
+    }
+
+    /// <summary>Not on the window's thread, because Windows can take a moment to answer, and never twice at the same time.</summary>
+    private async void Read()
+    {
+        if (reading) return;
+        reading = true;
+        try { Say(await Task.Run(() => (usage ??= new()).Read())); }
+        finally { reading = false; }
+    }
+
+    private void Say(Usage.Reading now)
+    {
+        var power = now.Power;
+#if DRIVE
+        if (Enum.TryParse<PowerSource>(Environment.GetEnvironmentVariable("SVE_POWER"), out var said)) power = said;
+#endif
+        Advise(Advice.For(power));
+        if (since.Elapsed.TotalSeconds < 0.5) return;       // the rest is still about the time before the export
+        Put(Memory, "Memory", FileSize.Text(now.Memory));
+        Put(Processor, "Processor", now.Processor is { } cores ? Look.Percent(cores) : "–");
+        var chip = App.Engine.Chip;
+        Put(Graphics, "Graphics chip", (chip, now.Graphics) switch
+        {
+            (Chip.Unused, _) => editor.Progress > 0 ? "Not used" : "–",     // as long as there is no progress, nobody has decided yet
+            (_, { } share) => Look.Percent(share),
+            _ => "In use",
+        });
+        Explain(chip);
+    }
+
+    /// <summary>What people may do meanwhile. It changes when somebody plugs the PC in, or pulls the plug.</summary>
+    private void Advise(Advice next)
+    {
+        if (next == advice) return;
+        if (advice is not null) Look.Announce(this, next.Title);
+        advice = next;
+        AdviceIcon.Style = (Style)Resources[next.Fine ? "FineStyle" : "CautionStyle"];
+        AdviceTitle.Text = next.Title;
+        AdviceText.Text = next.Text;
+    }
+
+    /// <summary>What the graphics chip does for this export. That can change, because the processor takes over when a driver lets us down.</summary>
+    private void Explain(Chip chip)
+    {
+        const string share = "This app's share of the graphics chip (GPU), as in Task Manager.";
+        var tip = choice is { Converts: false } ? $"{share} This export copies almost all of your footage as it is, so the chip has little to do."
+            : chip == Chip.Compresses ? $"{share} It reads, draws and compresses the video."
+            : chip == Chip.Draws ? $"{share} It reads and draws the video. The processor compresses it."
+            : editor.Progress > 0 ? "This export can't use a graphics chip, so the processor does all the work." : share;
+        if (tip == explained) return;       // setting it again would close it
+        ToolTipService.SetToolTip(GraphicsCell, explained = tip);
+    }
+
+    /// <summary>Narrator reads a figure together with what it is.</summary>
+    private static void Put(TextBlock figure, string what, string value)
+    {
+        figure.Text = value;
+        AutomationProperties.SetName(figure, $"{what}, {value}");
+    }
+
+    /// <summary>The four figures next to each other, or two by two where that is too narrow.</summary>
+    private void Spread()
+    {
+        var narrow = Body.Width < 440 * Look.TextScale;
+        var cells = (FrameworkElement[])[MemoryCell, ProcessorCell, GraphicsCell, NetworkCell];
+        for (var i = 0; i < cells.Length; i++)
+        {
+            Grid.SetColumn(cells[i], narrow ? i % 2 * 2 : i);
+            Grid.SetColumnSpan(cells[i], narrow ? 2 : 1);
+            Grid.SetRow(cells[i], narrow ? i / 2 : 0);
+        }
+        Figures.RowSpacing = narrow ? 12 : 0;
     }
 
     // MARK: Choosing

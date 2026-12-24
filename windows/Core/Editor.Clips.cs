@@ -3,7 +3,8 @@ namespace SimpleVideoEditor;
 public abstract record ExportStage
 {
     public sealed record Options(ExportChoice Choice) : ExportStage;
-    public sealed record Running(string File) : ExportStage;
+    /// <param name="Footage">The files it reads, each once.</param>
+    public sealed record Running(string File, IReadOnlyList<string> Footage) : ExportStage;
     /// <param name="Note">Why it has another name than the one that was chosen. Null when it doesn't.</param>
     public sealed record Done(string File, long Bytes, string? Note = null) : ExportStage;
 }
@@ -411,7 +412,9 @@ public sealed partial class Editor
         }
         var cancel = (exporting = new()).Token;
         Progress = 0;
-        Export = new ExportStage.Running(destination);
+        var reads = reel.Pieces.Select(p => p.Source.File);
+        if (reel.Arrangement.Song is { } song) reads = reads.Append(song.File);
+        Export = new ExportStage.Running(destination, [.. reads.Distinct(StringComparer.OrdinalIgnoreCase)]);
         try
         {
             var file = await media.ExportAsync(reel, choice.Settings, destination, new Progress<double>(p => { if (!cancel.IsCancellationRequested) Progress = Math.Max(Progress, p); }), cancel);

@@ -71,9 +71,10 @@ public sealed partial class MainView : UserControl
             case nameof(Editor.Toast): Tell(); break;
             case nameof(Editor.Problem) when editor.Problem is not null: _ = ExplainAsync(); break;
             case nameof(Editor.Fetching) when Messages.Children.Count == 1: Messages.Children.Insert(0, new DownloadCard()); break;
-            case nameof(Editor.Export): _ = ShowExportAsync(); break;
+            case nameof(Editor.Export): Entitle(); _ = ShowExportAsync(); break;
             case nameof(Editor.Progress) when editor.Exporting:
                 Native.Progress(window.Handle, editor.Progress);
+                Entitle();
                 export?.Move();
                 break;
             case nameof(Editor.Shots) when editor.Shots.Count == 0: Browsing = false; break;
@@ -87,7 +88,7 @@ public sealed partial class MainView : UserControl
     {
         Browsing = false;
         var watching = editor.Showing.Screen != Screen.Library;
-        window.Title = editor.Showing is { Screen: Screen.Video, File: { } file } ? $"{new ClipName(file).Title} – {App.Called}" : App.Called;
+        Entitle();
         if (watching == (Stage.Visibility == Visibility.Visible)) return;
         var player = Cinema();
         Stage.Visibility = Look.When(watching);
@@ -105,6 +106,14 @@ public sealed partial class MainView : UserControl
             // Back to the video that was open, so the next one is one key away.
             if (opened is null || !Library.GoTo(opened)) Focus(FocusState.Programmatic);
         }
+    }
+
+    /// <summary>The window's name, which is also what the taskbar shows of a minimized one. So it says how far an export is.</summary>
+    private void Entitle()
+    {
+        var title = editor.Exporting ? $"{Look.Percent(editor.Progress)} · {App.Called}"
+            : editor.Showing is { Screen: Screen.Video, File: { } file } ? $"{new ClipName(file).Title} – {App.Called}" : App.Called;
+        if (window.Title != title) window.Title = title;
     }
 
     private string? opened;
