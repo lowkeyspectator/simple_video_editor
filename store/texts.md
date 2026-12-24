@@ -80,7 +80,7 @@ The app is our own work. It is written in Swift and SwiftUI, uses only Apple's f
 
 ### The next update, version 2.2.1
 
-For build 14, commit b6c33fa, once Apple has approved 2.1.3. It holds everything that was planned for 2.1.4 and 2.2.0. "What's New in This Version" takes 4,000 characters:
+For build 14, commit b6c33fa, once 2.1.3 is in the App Store: Apple takes a new version only when the one before it is ["Ready for Distribution"](https://developer.apple.com/help/app-store-connect/update-your-app/create-a-new-version/), so 2.1.3 has to be released first. It holds everything that was planned for 2.1.4 and 2.2.0. "What's New in This Version" takes 4,000 characters:
 
 ```text
 See what an export is doing: how much time is left, and how much memory and processor power it takes.

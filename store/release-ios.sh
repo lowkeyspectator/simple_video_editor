@@ -8,6 +8,7 @@
 # Needs Xcode, signed in to the developer account that the app belongs to. The first run registers the app's
 # identifier there and makes a certificate for the App Store. The upload also needs the app's entry in App Store Connect.
 # DRY=1 stops after the checks, before anything is signed or sent.
+# While the Mac's screen is locked, Xcode can't sign. WAIT=1 waits until somebody unlocks it.
 
 set -euo pipefail
 source "$(dirname "$0")/apple.sh"
@@ -31,6 +32,15 @@ info() { plutil -extract "$1" raw "$app/Info.plist"; }
 echo "built     $COMMIT"
 echo "version   $(info CFBundleShortVersionString) ($(info CFBundleVersion)). Apple takes each build number only once."
 [ -z "${DRY:-}" ] || { echo "Stopped here because of DRY. Nothing was signed or sent."; exit 0; }
+
+locked() { [ "$(ioreg -n Root -d1 -a | plutil -extract IOConsoleLocked raw - 2> /dev/null)" = true ]; }
+if locked; then
+    [ -n "${WAIT:-}" ] || stop "The Mac's screen is locked, so Xcode can't sign. Unlock it and try again, or use WAIT=1."
+    echo "waiting   for somebody to unlock the Mac's screen, since $(date '+%H:%M')"
+    while locked; do sleep 10; done
+    sleep 10
+    echo "unlocked  at $(date '+%H:%M')"
+fi
 
 options app-store-connect export "$OUT/export.plist"
 quietly sign xcodebuild -exportArchive -archivePath "$OUT/app.xcarchive" -exportPath "$OUT/signed" -exportOptionsPlist "$OUT/export.plist" -allowProvisioningUpdates
