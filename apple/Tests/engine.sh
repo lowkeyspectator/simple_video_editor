@@ -29,11 +29,12 @@ one lossless Tests/lossless/main.swift -- "$T/home" "$T/loss" &
 one features Tests/features/main.swift -- "$C" "$T/feat" &
 one trim Sources/Waveform.swift Sources/Relink.swift Tests/trim/main.swift -- "$C" "$T/trim" &
 one joiner Tests/joiner/main.swift -- "$T/join" &
+one usage Sources/Usage.swift Tests/usage/main.swift -- &
 wait
 one playback Tests/playback/main.swift -- "$T/play"     # alone, because it plays in real time
 
 bad=0
-for name in lossless features trim joiner playback; do
+for name in lossless features trim joiner usage playback; do
   f="$T/$name.txt"; echo "$name: $(grep -c '^PASS' "$f") passed, $(grep -c '^FAIL' "$f") failed, $(tail -1 "$f")"
   grep -E '^FAIL|error' "$f"
   [ "$(tail -1 "$f")" = "exit 0" ] && ! grep -q '^FAIL' "$f" || bad=1

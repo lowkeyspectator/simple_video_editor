@@ -12,9 +12,9 @@ codesign --force --options runtime -s - "$APP"
 mkdir -p "$T/videos"; cp -cn "${2:-$HOME/Downloads/YouTube}"/*.mp4(N) "$T/videos/" || true
 # Two copies at once: one measures the playback speeds, the other does everything else.
 for part in main speeds; do
-  open -n -g --env SIMPLE_VIDEO_EDITOR_HOME="$T/home$RANDOM" --env DRIVE_LOG="$T/log-$part.txt" --env DRIVE_PART=$part "$APP" --args -folder "$T/videos"
+  open -n -g --env SIMPLE_VIDEO_EDITOR_HOME="$T/home$RANDOM" --env DRIVE_LOG="$T/log-$part.txt" --env DRIVE_PART=$part "$APP" --args -folder "$T/videos" -ApplePersistenceIgnoreState YES     # or macOS asks about the last, stopped run
 done
 # macOS can take a while to check a freshly built app before it starts.
-for i in {1..210}; do sleep 1; [ "$(cat /dev/null "$T"/log-*.txt(N) | grep -c '^DONE')" = 2 ] && break; done
+for i in {1..420}; do sleep 1; [ "$(cat /dev/null "$T"/log-*.txt(N) | grep -c '^DONE')" = 2 ] && break; done
 sleep 1; for part in main speeds; do echo "== $part"; cat "$T/log-$part.txt"; echo; done
 pkill -f "$APP/Contents/MacOS" || true

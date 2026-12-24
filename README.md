@@ -9,6 +9,7 @@ A small, native video editor for Mac, iPhone and iPad with one job: pick the bes
 - **Music and fades.** Add one music file under the whole video, set how loud it is, and join clips with a crossfade or a fade through black.
 - **One click per clip.** Watch until just after a good moment and click **Add last 8 seconds** (or press **G**). The video keeps playing.
 - **Exact trimming.** Scroll frame by frame, zoom the strip, drag the yellow edges. The strip shows the sound too, so quiet gaps are easy to find.
+- **Exports you can leave alone.** While it exports, the app shows the time left and what it uses: memory, processor and video chip, and on a Mac the graphics chip. A minimized Mac app keeps going. On iOS 26 and later the export goes on in the background when iOS allows it, and the screen says whether it does.
 - **Safe footage.** The app keeps its own copy of the footage each clip uses, so the original videos can be deleted. If footage does go missing, **Find video…** on the clip points it at the moved file.
 
 ## Download
@@ -80,6 +81,7 @@ On iPhone and iPad, the videos you add are in the app's own folder in the Files 
 | `Relink.swift`, `FindVideo.swift` | Finding videos that were moved |
 | `Highlights.swift`, `Thumbnails.swift` | Storyboard and image cache |
 | `ExportSheet.swift`, `Import.swift` | Export choices and progress, adding videos from Photos and Files |
+| `Background.swift`, `Usage.swift` | Keeping an export going in the background; time left, memory, processor and graphics readings |
 | `Platform.swift` | What differs between Mac and iPhone or iPad |
 | `App.swift` | Startup, menus, keyboard and mouse buttons |
 
@@ -98,6 +100,8 @@ Run `apple/build.sh` first. `apple/Tests/run.sh <empty temp folder> [folder of v
 `apple/Tests/joiner/main.swift` joins numbered, beeping clips of many kinds and checks every picture, its time and the sound. It needs the same three files.
 
 `apple/Tests/trim/main.swift` checks the sound levels along the trim strip and how a moved video is recognised. It needs those three, `Waveform.swift` and `Relink.swift`.
+
+`apple/Tests/usage/main.swift` checks the time left and the readings shown while exporting. It needs only `Usage.swift`.
 
 `apple/Tests/playback/main.swift` plays six 4K clips with each kind of fade to the end. It needs the first three.
 

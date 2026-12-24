@@ -3,6 +3,9 @@ import AppKit
 import AVFoundation
 import SwiftUI
 
+/// The app's own window, also while it is hidden or minimized.
+@MainActor func mainWindow() -> NSWindow? { NSApp.windows.first { $0.styleMask.contains(.titled) && $0.styleMask.contains(.miniaturizable) && !($0 is NSPanel) } }
+
 @MainActor func drive(_ m: Model) {
     guard let log = ProcessInfo.processInfo.environment["DRIVE_LOG"] else { return }
     var lines: [String] = []
@@ -14,7 +17,7 @@ import SwiftUI
     /// Waits for something that takes longer on a busy Mac, up to ten seconds.
     func until(_ done: () -> Bool) async { for _ in 0..<100 where !done() { await wait(0.1) } }
     func key(_ c: String, _ code: UInt16 = 0, _ f: NSEvent.ModifierFlags = [], pause: Double = 0.25) async {
-        let w = NSApp.windows.first { $0.canBecomeMain && !($0 is NSPanel) }!
+        guard let w = mainWindow() else { return ok("The app has a window for \(c)", false) }
         for t in [NSEvent.EventType.keyDown, .keyUp] {
             NSApp.postEvent(NSEvent.keyEvent(with: t, location: .zero, modifierFlags: f, timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: w.windowNumber, context: nil, characters: c, charactersIgnoringModifiers: c, isARepeat: false, keyCode: code)!, atStart: false)
@@ -26,7 +29,8 @@ import SwiftUI
         for _ in 0..<40 where m.videos.isEmpty { await wait() }
         guard !m.videos.isEmpty else { ok("Match videos are listed", false); lines.append("DONE"); ok("stopped", false); return }
         await wait(1)
-        let w = NSApp.windows.first { $0.canBecomeMain && !($0 is NSPanel) }!
+        await until { mainWindow() != nil }
+        guard let w = mainWindow() else { ok("The app has a window", false); lines.append("DONE"); ok("stopped", false); return }
         let long = m.videos.first { $0.url.path.contains("Long") }!.url
         m.show(.video(long)); await wait(1.5)
         m.seek(360); await wait()
@@ -184,6 +188,7 @@ import SwiftUI
         m.removeMusic(); m.setFade(.none); await wait()
         ok("Without them the list is as before", near(m.total, plainTotal) && m.shots.map(\.id) == clipsNow.map(\.id) && !saved().contains("\"music\"") && !saved().contains("\"fade\""))
         await driveReel(m, long, ok, until)
+        await driveExport(m, long, w, ok, until)
         ok("Export starts at Original", ExportChoice().settings == .original)
         ok("Export starts at 1080p when clips don't match", ExportChoice(mismatched: ["x"]).settings == ExportSettings(height: 1080))
         lines.append("DONE"); ok("ready for drag test", m.shots.count == 4, m.shots.count)
@@ -269,4 +274,77 @@ import SwiftUI
     m.gaveUp(m.player.currentItem!, useless: true)
     ok("Highlights that can't be opened say so and close", m.showing == .nothing && m.error?.contains("can't be played") == true, m.error as Any); m.error = nil
     await wait()
+}
+
+/// Real exports: what shows while one runs, with the window minimized, and after it finishes or is cancelled.
+@MainActor func driveExport(_ m: Model, _ long: URL, _ w: NSWindow, _ ok: (String, Bool, Any) -> Void, _ until: (() -> Bool) async -> Void) async {
+    func wait(_ s: Double = 0.25) async { try? await Task.sleep(for: .seconds(s)) }
+    var badge: String? { NSApp.dockTile.badgeLabel }
+    func idle() -> Bool { !m.keeper.isActive && badge == nil }
+    func file() -> URL? { if case .done(let url)? = m.export { return url }; return nil }
+    var restarted = false
+    // Opens the options and presses Export, then says yes in the save panel as Cmd-O above says no.
+    func begin() async -> Bool {
+        m.startExport(); await until { m.export != nil }; await wait(0.8)
+        guard case .options(let choice)? = m.export else { return false }
+        choice.height = 1080    // re-encoded, so that it takes a while
+        var panel: NSSavePanel?, tries = 0
+        let answer = Timer(timeInterval: 1.2, repeats: true) { _ in MainActor.assumeIsolated {
+            guard let p = NSApp.modalWindow as? NSSavePanel else { return }
+            panel = p; tries += 1
+            // Never into the real Movies folder: the panel starts beside the test's own home.
+            let safe = p.directoryURL.map { !$0.path.hasPrefix(NSHomeDirectory() + "/Movies") } ?? false
+            if safe && tries < 3 { NSApp.stopModal(withCode: .OK) } else { p.cancel(nil) }
+        } }
+        RunLoop.main.add(answer, forMode: .common)
+        // From a timer, not from this task: the panel must not run inside a job of the main queue.
+        RunLoop.main.add(Timer(timeInterval: 0.1, repeats: false) { _ in MainActor.assumeIsolated { m.export(choice) } }, forMode: .common)
+        await until { m.keeper.isActive }
+        answer.invalidate(); panel?.orderOut(nil)
+        return m.keeper.isActive
+    }
+    /// An export can take far longer than anything else here.
+    func ended() async { for _ in 0..<900 where m.keeper.isActive { restarted = restarted || m.exportRestarted; await wait(0.1) } }
+
+    let had = m.shots
+    ok("Before an export nothing is kept going and the Dock has no badge", idle() && !m.exportRestarted, badge as Any)
+    m.show(.video(long)); await until { m.duration > 0 }; await wait(0.5)
+    m.selection = 60...180; m.addSelection(); await until { !m.hasPendingCopies }
+    m.show(.nothing); m.toast = nil; await wait()
+    guard m.shots.count == had.count + 1 else { return ok("There is a longer reel to export", false, m.shots.count) }
+
+    let started = await begin()
+    ok("An export starts from the save panel", started, m.error as Any)
+    if started {
+        await until { badge?.hasSuffix("%") == true }
+        ok("While it runs it is kept going and the Dock shows the progress", m.keeper.isActive && badge?.hasSuffix("%") == true, badge as Any)
+        await wait(0.8)
+        let sheet = w.attachedSheet != nil, before = m.exportProgress ?? 1
+        w.performMiniaturize(nil); await until { w.isMiniaturized }
+        ok("The window minimizes with the export sheet open", sheet && w.isMiniaturized && m.keeper.isActive, "sheet \(sheet), minimized \(w.isMiniaturized), at \(before)")
+        await until { !m.keeper.isActive || (m.exportProgress ?? 0) > before }
+        ok("It goes on while minimized", w.isMiniaturized && (!m.keeper.isActive || (m.exportProgress ?? 0) > before), badge as Any)
+        await ended()
+        let made = file()
+        // macOS opens the window again by itself when something brings the app to the front meanwhile.
+        ok("It finishes while minimized and the file is there", (w.isMiniaturized || NSApp.isActive) && made.map { FileManager.default.fileExists(atPath: $0.path) } == true, "minimized \(w.isMiniaturized), \(m.error ?? made?.path ?? "no file")")
+        ok("Afterwards nothing is kept going and the badge is gone", idle() && m.exportProgress == nil, badge as Any)
+        if let made { try? FileManager.default.removeItem(at: made) }
+    }
+    w.deminiaturize(nil); await until { !w.isMiniaturized }; w.makeKeyAndOrderFront(nil)
+    ok("The window is restored", !w.isMiniaturized && w.isVisible, "")
+    if m.keeper.isActive { m.cancelExport(); await until { !m.keeper.isActive } }
+    m.export = nil; await wait(0.8)
+
+    if await begin() {
+        await until { badge?.hasSuffix("%") == true }
+        let was = m.keeper.isActive && badge?.hasSuffix("%") == true
+        m.cancelExport(); await ended(); await wait()
+        ok("Cancelling stops keeping it going and removes the badge", was && idle() && m.export == nil && m.exportProgress == nil && m.error == nil, m.error ?? badge ?? "")
+    } else { ok("A second export starts, to be cancelled", false, m.error as Any) }
+    ok("No export says it was started again", !restarted && !m.exportRestarted, "")
+
+    m.export = nil; m.error = nil; await wait(0.8)
+    m.undo(); m.toast = nil; await wait()
+    ok("The clips are as before the exports", m.shots == had, m.shots.count)
 }

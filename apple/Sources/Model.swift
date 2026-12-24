@@ -71,7 +71,12 @@ enum Showing: Equatable { case nothing, video(URL), shot(UUID), reel }
     nonisolated static let jumps: [Double] = [0.1, 0.25, 0.5, 1, 2, 5, 10]
     @Published var stripSpan = 30.0     // seconds shown in the trim strip
     @Published var reelStarts: [Double] = []
-    @Published var exportProgress: Double?
+    @Published var exportProgress: Double? { didSet { if let exportProgress { keeper.show(exportProgress) } } }
+    /// The system stopped the export while the app was away, so it started again.
+    @Published private(set) var exportRestarted = false
+    let keeper = KeepGoing()
+    /// What the running export was asked to make.
+    private(set) var exportSettings = ExportSettings.original
     @Published var error: String?
     @Published var toast: String?
     @Published var justAdded: UUID?     // marked in the strip while its message shows
@@ -919,14 +924,21 @@ enum Showing: Equatable { case nothing, video(URL), shot(UUID), reel }
         let dest = place.appendingPathComponent(name)
         UIApplication.shared.isIdleTimerDisabled = true
         #endif
+        exportSettings = choice.settings
         export = .running
+        keeper.begin()
         exportProgress = 0
+        exportRestarted = false
         let list = shots, copies = copies, settings = choice.settings, finish = finish
         exportTask = Task {
+            var finished = false
             do {
-                try await Engine.export(list, copies: copies, to: dest, settings: settings, finish: finish) { p in
-                    Task { @MainActor in if self.exportProgress != nil { self.exportProgress = p } }
+                try await persist {
+                    try await Engine.export(list, copies: copies, to: dest, settings: settings, finish: finish) { p in
+                        Task { @MainActor in if self.exportProgress != nil { self.exportProgress = p } }
+                    }
                 }
+                finished = true
                 exportFromClips = false
                 export = .done(dest)
             } catch {
@@ -935,9 +947,26 @@ enum Showing: Equatable { case nothing, video(URL), shot(UUID), reel }
                 if !Task.isCancelled { self.error = "The export didn't finish. \(error.localizedDescription)" }
             }
             exportProgress = nil
+            keeper.end(finished: finished)
             #if os(iOS)
             UIApplication.shared.isIdleTimerDisabled = false
             #endif
+        }
+    }
+
+    /// iOS can take the video encoder away from an app in the background, which ends the export. That isn't
+    /// a real fault, so it starts again once the app is back. Anything that goes wrong in front is reported.
+    private func persist(_ work: () async throws -> Void) async throws {
+        for attempt in 1... {
+            keeper.wasAway = false
+            do { return try await work() } catch {
+                guard keeper.wasAway, attempt < 5, !Task.isCancelled else { throw error }
+                await keeper.untilBack()
+                try Task.checkCancellation()
+                exportProgress = 0
+                exportRestarted = true
+                keeper.again()
+            }
         }
     }
 

@@ -70,7 +70,7 @@ struct ExportSheet: View {
         Group {
             switch stage {
             case .options(let choice): ExportOptions(choice: choice)
-            case .running: running
+            case .running: ExportRunning(keeper: m.keeper)
             case .done(let url): ExportDone(url: url)
             }
         }
@@ -83,29 +83,93 @@ struct ExportSheet: View {
         .presentationDetents([.large])
         #endif
     }
+}
 
-    private var running: some View {
-        VStack(spacing: 22) {
+private struct ExportRunning: View {
+    @EnvironmentObject private var m: Model
+    @ObservedObject var keeper: KeepGoing
+    @ViewState private var usage: Usage?
+    @ViewState private var left = TimeLeft()
+    @ViewState private var chip: Bool?
+    @Environment(\.scenePhase) private var phase
+
+    private var percent: String { (m.exportProgress ?? 0).formatted(.percent.precision(.fractionLength(0))) }
+
+    var body: some View {
+        VStack(spacing: 20) {
             ZStack {
                 Circle().stroke(Color.primary.opacity(0.12), lineWidth: 10)
                 Circle().trim(from: 0, to: max(0.01, m.exportProgress ?? 0))
                     .stroke(trimYellow, style: StrokeStyle(lineWidth: 10, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .animation(.linear(duration: 0.25), value: m.exportProgress)
-                Text((m.exportProgress ?? 0).formatted(.percent.precision(.fractionLength(0))))
-                    .font(.system(size: 30, weight: .bold)).monospacedDigit()
+                Text(percent).font(.system(size: 30, weight: .bold)).monospacedDigit()
             }
             .frame(width: 140, height: 140).padding(.top, 12)
-            .accessibilityElement().accessibilityLabel("Export progress")
-            .accessibilityValue((m.exportProgress ?? 0).formatted(.percent.precision(.fractionLength(0))))
-            Text("Exporting highlights").font(.title2.bold())
-            #if os(iOS)
-            Text("Keep the app open until this finishes.").foregroundStyle(Color.quiet)
+            .accessibilityElement().accessibilityLabel("Export progress").accessibilityValue(percent)
+            VStack(spacing: 5) {
+                Text("Exporting highlights").font(.title2.bold())
+                Text((m.exportProgress ?? 0) > 0.99 ? "Almost done" : left.words ?? "Working out the time left…").foregroundStyle(Color.quiet).monospacedDigit()
+            }
+            advice
+            HStack(spacing: 8) {
+                reading("Memory", usage.map { $0.memory.formatted(.byteCount(style: .memory)) })
+                reading("Processor", usage.map { $0.processor.formatted(.percent.precision(.fractionLength(0))) })
+                if let graphics = usage?.graphics { reading("Graphics", graphics.formatted(.percent.precision(.fractionLength(0)))) }
+                reading("Video chip", chip.map { $0 ? "In use" : "None" })
+                reading("Network", "Not used")      // the app never goes online
+            }
+            #if os(macOS)
+            if usage?.graphics != nil { Text("Graphics is for the whole Mac, the rest is this app.").font(.caption).foregroundStyle(Color.quiet) }
             #endif
             Button("Cancel") { m.cancelExport() }.keyboardShortcut(.cancelAction)
         }
         .frame(maxWidth: .infinity)
         .interactiveDismissDisabled()
+        .task {
+            let settings = m.exportSettings
+            chip = await Task.detached { UsageMeter.hasVideoChip(h264: settings.compatible, height: settings.height ?? 1080) }.value
+        }
+        .task(id: phase == .background) {
+            guard phase != .background else { return }      // nobody sees it
+            var meter = UsageMeter()
+            left = TimeLeft()       // the clock below starts again too
+            let start = ContinuousClock.now
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                usage = meter.read()
+                left.add(m.exportProgress ?? 0, at: (ContinuousClock.now - start) / .seconds(1))
+            }
+        }
+    }
+
+    /// Whether the app can be left alone, and what happens then.
+    private var advice: some View {
+        VStack(spacing: 5) {
+            #if os(macOS)
+            Label("You can minimize the app", systemImage: "checkmark.circle.fill").font(.headline)
+            Text("Your Mac stays awake until this finishes. Keep a MacBook's lid open.").foregroundStyle(Color.quiet)
+            #else
+            Label(keeper.canLeave ? "You can leave the app" : "Keep the app open",
+                  systemImage: keeper.canLeave ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").font(.headline)
+            Text(m.exportRestarted ? "The export was stopped while you were away, so it started again."
+                 : keeper.canLeave ? "The export goes on in the background. If iOS stops it, it starts again when you come back."
+                                   : "If you leave, the export may stop. It then starts again when you come back.")
+                .foregroundStyle(Color.quiet)
+            #endif
+        }
+        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func reading(_ name: String, _ value: String?) -> some View {
+        VStack(spacing: 3) {
+            Text(value ?? "–").font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+            Text(name).font(.caption).foregroundStyle(Color.quiet).lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity).padding(.vertical, 10).padding(.horizontal, 4)
+        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }
 
