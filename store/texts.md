@@ -149,7 +149,20 @@ Does something not work, or isn’t it clear? Write to devaraventures@gmail.com.
 
 ### Invitation for testers
 
-To send to people you know. The link to join comes later, after Google's first review.
+For someone whose address is already on the list in Play Console:
+
+```text
+Would you help me test an app? It’s called Simple Video Highlights and picks the best moments out of long videos and joins them into one film.
+
+1. On an Android phone or tablet, open this link with the Google account of this email address: https://play.google.com/apps/testing/io.github.lowkeyspectator.simplevideoeditor
+2. Tap “Become a tester”, then install the app from Google Play.
+3. Please stay in the test for at least 14 days without leaving it. Use the app now and then with your own videos.
+4. Tell me what works, what doesn’t and what’s missing: devaraventures@gmail.com
+
+It needs Android 10 or later. The app is free and has no ads, and your videos stay on your phone. Thank you!
+```
+
+For someone new, whose address has to go on the list first:
 
 ```text
 Would you help me test an app? It’s called Simple Video Highlights and picks the best moments out of long videos and joins them into one film. Google wants at least 12 people to test it for two weeks before it can go public.
@@ -157,7 +170,7 @@ Would you help me test an app? It’s called Simple Video Highlights and picks t
 You need a phone or tablet with Android 10 or later and a Google account. The app is free and has no ads, and your videos stay on your phone.
 
 1. Send me the email address you use in the Play Store.
-2. I’ll send you a link as soon as Google has checked the app. Open it, agree to be a tester and install the app from Google Play.
+2. I’ll send you a link as soon as you’re on the list. Open it, tap “Become a tester” and install the app from Google Play.
 3. Please stay in the test for at least 14 days without leaving it. Use the app now and then with your own videos.
 4. Tell me what works, what doesn’t and what’s missing: devaraventures@gmail.com
 
