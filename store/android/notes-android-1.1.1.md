@@ -68,4 +68,4 @@ Your videos stay on your phone. The app has no permission to use the internet an
 
 The [guide](https://github.com/lowkeyspectator/simple_video_editor/blob/android-v1.1.1/android/README.md) explains the app's gestures and keys. Please report anything else under [Issues](https://github.com/lowkeyspectator/simple_video_editor/issues).
 
-There are also versions for [Mac](https://github.com/lowkeyspectator/simple_video_editor/releases/latest) and [Windows](https://github.com/lowkeyspectator/simple_video_editor/releases/tag/windows-v1.2).
+There are also versions for [Mac](https://github.com/lowkeyspectator/simple_video_editor/releases/latest) and [Windows](https://github.com/lowkeyspectator/simple_video_editor/releases/tag/windows-v1.3).
