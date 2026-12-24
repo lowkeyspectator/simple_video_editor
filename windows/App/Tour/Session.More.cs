@@ -39,6 +39,18 @@ internal sealed partial class Session
         return $"        {left} of the app still running. {(found.Count == 0 ? "Windows noted no crash." : string.Join("\n", found))}";
     }
 
+    /// <summary>What one of Windows' own tools says.</summary>
+    public static string Ask(string tool, string what)
+    {
+        using var run = Process.Start(new ProcessStartInfo(tool, what) { RedirectStandardOutput = true, CreateNoWindow = true })!;
+        var said = run.StandardOutput.ReadToEnd();
+        run.WaitForExit();
+        return said;
+    }
+
+    /// <summary>The memory the app has asked for, also what isn't in use right now.</summary>
+    public long Private { get { process.Refresh(); return process.PrivateMemorySize64; } }
+
     /// <summary>What the app is busy with, see there.</summary>
     public string Busy(double seconds) => Tour.Busy.Look(process, seconds);
 

@@ -32,7 +32,7 @@ internal sealed partial class Session : IDisposable
         {
             var (consoles, failures) = (Desktop.Consoles, Failures);
             part();
-            if (Failures == failures || Desktop.Consoles == consoles || again == 2 || !whole || !Copied(kept, root, passing)) return;
+            if (Failures == failures || Desktop.Consoles == consoles || again == 4 || !whole || !Copied(kept, root, passing)) return;
             Failures = failures;
             Console.WriteLine("\n        A console came up in the middle of this part, so what went wrong in it doesn't count, and it starts over.");
         }

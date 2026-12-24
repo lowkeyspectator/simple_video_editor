@@ -117,9 +117,25 @@ internal static unsafe partial class Desktop
                         if (!IsWindowVisible(window) || Mine(window) || Ours(window)) continue;
                         ShowWindow(window, 0);
                         Consoles++;
-                        Console.WriteLine($"        a console came up: {Describe(window)}");
+                        Console.WriteLine($"        a console came up: {Describe(window)}, started by {Starter(window)}");
                     }
         }) { IsBackground = true }.Start();
+    }
+
+    [DllImport("ntdll")] private static extern int NtQueryInformationProcess(nint process, int kind, nint* info, int size, int* length);
+    /// <summary>The program that started the one with this window.</summary>
+    private static string Starter(nint window)
+    {
+        GetWindowThreadProcessId(window, out var id);
+        var info = stackalloc nint[6];
+        try
+        {
+            using var program = System.Diagnostics.Process.GetProcessById((int)id);
+            if (NtQueryInformationProcess(program.Handle, 0, info, 6 * sizeof(nint), null) != 0) return "something unknown";
+            using var starter = System.Diagnostics.Process.GetProcessById((int)info[5]);
+            return $"{starter.ProcessName} ({starter.MainModule?.FileName})";
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return "a program that has ended"; }
     }
 
     /// <summary>Another program that belongs to the test, while there is one.</summary>

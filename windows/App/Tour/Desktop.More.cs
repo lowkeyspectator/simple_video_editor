@@ -346,8 +346,18 @@ internal static unsafe partial class Desktop
         Send(Stroke(true));
     }
 
-    /// <summary>Puts the tested window out of the way. Minimizing works while it is in front; taking the keyboard from it does not.</summary>
-    public static void Minimize(nint window) => ShowWindow(window, 6);
+    /// <summary>Puts the tested window out of the way, and tells whether that worked. Minimizing works while it is in front; taking the keyboard from it does not.</summary>
+    public static bool Minimize(nint window) => ShowWindow(window, 6) && IsIconic(window);
+
+    [DllImport("kernel32")] private static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
+
+    /// <summary>How long all processor cores together have been busy since the PC started, with everything that runs on it.</summary>
+    public static TimeSpan Busy { get { GetSystemTimes(out var idle, out var kernel, out var user); return new(kernel + user - idle); } }
+
+    [DllImport("user32")] private static extern nint SendMessageTimeoutW(nint window, uint message, nint w, nint l, uint flags, uint time, out nint result);
+
+    /// <summary>What a window answers when Windows asks it whether it may shut down. It is only asked, and nothing follows. Null when no answer comes.</summary>
+    public static bool? MayShutDown(nint window) => SendMessageTimeoutW(window, 0x11, 0, 0, 2, 5000, out var answer) == 0 ? null : answer != 0;
 
     /// <summary>Brings what covers the tested program to the front with a click. A busy machine can take a while for it.</summary>
     public static void Leave(nint window)

@@ -220,6 +220,37 @@ void Name(Session app, string file, string shot = "")
     app.Keys(Enter);
 }
 
+/// <summary>The same view ten times, so that every second of an export is as much work as any other.</summary>
+void Lasts(string home, double seconds) => File.WriteAllText(Path.Combine(home, "highlights.json"),
+    System.Text.Json.JsonSerializer.Serialize(new { shots = Enumerable.Range(0, 10).Select(_ => Saved(Directory.GetFiles(videos, "Sunset*")[0], 0, seconds / 10, 95)) }));
+
+void Begin(Session app, string file)
+{
+    app.Size(1280, 860);
+    app.Keys(Ctrl, 'E');
+    app.Click("1080p, Best for sharing");
+    app.Click("Export…", ControlType.Button);
+    Name(app, file);
+    app.Get("Exporting highlights");
+}
+
+/// <summary>An export while it runs, for settings that change how everything is drawn.</summary>
+void Exporting(string name)
+{
+    var home = Home($"exporting-{name}", videos);
+    Lasts(home, 600);
+    using var app = new Session(exe, home);
+    Begin(app, Path.Combine(root, "Never finished.mp4"));
+    app.Get("Export progress");
+    Rest(6);        // until the time left and all figures are there
+    app.Shot($"{name}-exporting");
+    app.Size(600, 520);
+    app.Shot($"{name}-exporting-small");
+    app.Click("Cancel");
+    Check(app.Gone("Exporting highlights", 20), "an export can also be cancelled in a small window");
+    app.Close();
+}
+
 object Saved(string file, double from, double to, double length, long? size = null) => new
 {
     id = Guid.NewGuid(), path = file, title = Path.GetFileNameWithoutExtension(file), start = from, end = to, sourceDuration = length, sourceSize = size ?? new FileInfo(file).Length,
@@ -798,6 +829,111 @@ Part("export", () =>
     Check(File.Exists(made) && app.Names().Any(n => n.Contains("“Finished highlights.mp4” is open in another app")), "a video that another program has open is kept, and the new one gets another name");
     app.Click("Done");
     app.Close();
+});
+
+// People do something else during a long export. It has to go on as fast without its window, and what the app says meanwhile has to be true.
+Part("background", () =>
+{
+    var home = Home("background", videos);
+
+    // First as on a battery. That one is too long to finish, and tells how fast this machine is.
+    var speed = 0.0;
+    Lasts(home, 600);
+    Environment.SetEnvironmentVariable("SVE_POWER", "Battery");
+    try
+    {
+        Desktop.Dark(true);
+        using var app = new Session(exe, home);
+        var never = Path.Combine(root, "Never finished.mp4");
+        Begin(app, never);
+        Check(app.Has("You can minimize the app, but plug in your PC"), "on its battery, a laptop should be plugged in");
+        var ring = app.Get("Export progress");
+        app.Has("Graphics chip, Not used");     // the last figure to come, with the first progress
+        app.Shot("background-battery-dark");
+        var (done, clock) = (app.Value(ring), Stopwatch.StartNew());
+        Desktop.Dark(false);
+        Rest(3);
+        app.Shot("background-battery-light");
+        speed = (app.Value(ring) - done) * 600 / clock.Elapsed.TotalSeconds;
+        app.Click("Cancel");
+        Check(app.Gone("Exporting highlights", 20) && app.Titled("simple_video_editor") && !File.Exists(never), "a cancelled export leaves nothing behind, and the window has its usual title");
+        app.Close();
+    }
+    finally { Environment.SetEnvironmentVariable("SVE_POWER", null); }
+
+    Console.WriteLine($"        this machine gets {speed:0.0} seconds of video done in a second");
+    Lasts(home, Math.Clamp(speed * 50, 20, 940));     // 50 seconds of work
+    var finished = Path.Combine(root, "Long highlights.mp4");
+    using (var app = new Session(exe, home))
+    {
+        Check(Desktop.MayShutDown(app.Window) is true, "Windows may shut down while nothing is exported");
+        Begin(app, finished);
+        var clock = Stopwatch.StartNew();
+        Check(Desktop.MayShutDown(app.Window) is false, "during an export it has to ask first");
+        var lines = Ask("netstat", "-ano").Split('\n');
+        var online = lines.Where(l => l.TrimEnd().EndsWith($" {Desktop.Owner}")).ToList();
+        Check(lines.Length > 4 && online.Count == 0, $"the app has no connection{string.Concat(online)}");
+
+        // In front for five seconds, and then without its window.
+        var ring = app.Get("Export progress");
+        app.Has("Graphics chip, Not used");
+        static int Percent(string title) => int.TryParse(title.Split('%')[0], out var n) ? n : -1;
+        // How much of the export is done in a second, how many processor cores the app has, and how many other programs have.
+        (double Speed, double Cores, double Others) Watch()
+        {
+            var (done, at, work, busy) = (app.Value(ring), clock.Elapsed, app.Work, Desktop.Busy);
+            Rest(5);
+            var time = clock.Elapsed - at;
+            var (speed, cores) = ((app.Value(ring) - done) * 100 / time.TotalSeconds, (app.Work - work) / time);
+            return (speed, cores, Math.Max(0, (Desktop.Busy - busy) / time - cores));
+        }
+        // Windows shares the processor evenly between a minimized app and all others, such as its search. What those take isn't lost.
+        static double Alone((double Speed, double Cores, double Others) x) => x.Speed / Math.Max(0.25, 1 - x.Others / Environment.ProcessorCount);
+        static string Told((double Speed, double Cores, double Others) x) => $"{x.Speed:0.00} % in a second with {x.Cores:0.0} processor cores, while others had {x.Others:0.0}";
+        var front = Watch();
+        var title = Desktop.Title(app.Window);
+        Check(Desktop.Minimize(app.Window), "the window can be minimized");
+        var (hidden, requests, later) = (Watch(), Ask("powercfg", "/requests"), Desktop.Title(app.Window));
+        Desktop.Activate(app.Window);
+        Check(front.Speed > 0 && Alone(hidden) >= Alone(front) * 0.8, $"minimized, the export goes on as fast as before ({Told(front)}; now {Told(hidden)})");
+        Check(Percent(title) >= 0 && Percent(later) > Percent(title), $"and the window's title says how far it is (“{title}”, now “{later}”)");
+        if (!requests.Contains("SYSTEM:")) Console.WriteLine($"        powercfg doesn't tell what keeps this PC awake: {requests.Trim()}");
+        else foreach (var kind in (string[])["SYSTEM", "EXECUTION"])
+        {
+            var listed = requests.ReplaceLineEndings("\n").Split("\n\n").Any(p => p.StartsWith($"{kind}:") && p.Contains("simple_video_editor.exe\nExporting a video"));
+            Check(listed, $"powercfg lists the export under {kind}{(listed ? "" : $":\n{requests}")}");
+        }
+
+        // Back on the screen, everything on it is still there and right.
+        string Says(string words)
+        {
+            var said = app.See(e => System.Text.RegularExpressions.Regex.IsMatch(e.Current.Name, $"^({words})$"), 4)?.Current.Name;
+            Check(said is not null, $"it says “{said ?? words}”");
+            return said ?? "";
+        }
+        static double Number(string text) => double.TryParse(System.Text.RegularExpressions.Regex.Match(text, @"[\d.]+").Value, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : 0;
+        Says("You can minimize the app, but don't close it");
+        Says("Working out the time left…|A few seconds left|About .+ left");
+        var (told, time) = (Says(@"\d:\d\d so far +· +Long highlights\.mp4"), clock.Elapsed);
+        _ = TimeSpan.TryParse($"0:{told.Split(' ')[0]}", out var far);
+        Check(Math.Abs((far - time).TotalSeconds) < 5, $"which is right ({time.TotalSeconds:0} s)");
+        var (memory, processor) = (Says(@"Memory, [\d.]+ [MG]B"), Says(@"Processor, \d+%"));
+        double size = Number(memory) * (memory.EndsWith("GB") ? 1024 : 1), one = app.Memory / 1048576.0, other = app.Private / 1048576.0, share = front.Cores / Environment.ProcessorCount * 100;
+        Check(size > Math.Min(one, other) / 2 && size < Math.Max(one, other) * 2, $"the memory is about right (Windows says {one:0} MB in use, {other:0} MB asked for)");
+        Check(Number(processor) > share / 2 && Number(processor) < share * 2, $"and so is the processor ({share:0}%)");
+        Says("Graphics chip, Not used");        // GitHub's machines have none
+        Says("Network, Not used");
+        app.Shot("background");
+        app.Size(600, 760);
+        app.Shot("background-narrow");
+
+        Check(app.Has("Your highlights are ready", 120) && File.Exists(finished), $"the export finishes ({clock.Elapsed.TotalSeconds:0} s)");
+        Check(app.Titled("simple_video_editor") && Desktop.MayShutDown(app.Window) is true, "then the window has its usual title, and Windows may shut down");
+        Check(!Ask("powercfg", "/requests").Contains("Exporting a video"), "and nothing keeps the PC awake any more");
+        app.Click("Done");
+        app.Close();
+    }
+    File.Delete(finished);
 });
 
 Part("touch", () =>
@@ -1492,14 +1628,14 @@ Part("contrast", () =>
 {
     Desktop.Dark(true);
     Desktop.HighContrast(true);
-    try { Round("contrast"); Tune("contrast"); } finally { Desktop.HighContrast(false); }
+    try { Round("contrast"); Tune("contrast"); Exporting("contrast"); } finally { Desktop.HighContrast(false); }
 });
 
 Part("text", () =>
 {
     Desktop.Dark(false);
     Desktop.TextSize(200);
-    try { Round("text"); Tune("text"); } finally { Desktop.TextSize(100); }
+    try { Round("text"); Tune("text"); Exporting("text"); } finally { Desktop.TextSize(100); }
 });
 
 // Only when it is asked for by name: the same few things over and over, to find what goes wrong once in a hundred times.
