@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Build
+import android.os.SystemClock
 import android.os.health.SystemHealthManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -119,7 +120,9 @@ class UsageTest {
         val window = open { if (both) Readings(meter); Readings(meter) }
         until("nothing is read") { meter.past.count > 0 }
         val times = mutableSetOf<Long>()
-        repeat(200) { times += meter.past.at; Thread.sleep(20) }
+        // By the clock, because short naps get longer when the computer is busy.
+        val began = SystemClock.elapsedRealtime()
+        while (SystemClock.elapsedRealtime() - began < 4000) { times += meter.past.at; Thread.sleep(20) }
         phone.runOnMainSync { both = false }
         val count = meter.past.count
         until("the other one doesn't go on") { meter.past.count >= count + 2 }

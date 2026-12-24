@@ -213,7 +213,8 @@ object Look {
     /**
      * Jumps to each of the [times] in turn with one decoder, as a player does, and gives the number of the frame it finds
      * there, or -1. On Android 10 a frame counts once it was seen twice. Its own H.264 decoder starts over when a clip from
-     * another camera begins, and finds nothing if somebody jumps just then, so there that only counts if it is always so.
+     * another camera begins. It works ahead, and if a jump empties it just then, it shows nothing up to the next key
+     * picture, also where both are untouched copies. So there that only counts if it is always so.
      */
     fun jumps(uri: Uri, times: List<Double>): List<Int> {
         val t = track(uri, "video/")!!
@@ -231,9 +232,9 @@ object Look {
             else t.packets.filter { it.key }.flatMap { p -> settings(p.bytes, hevc = false).filter { kind(it[0], hevc = false) == 7 }.map { it.asList() } }.distinct().size
         val looks = ArrayList<List<Int>>()
         fun seen(i: Int) = looks.map { it[i] }.filter { it >= 0 || cameras < 2 }.groupingBy { it }.eachCount().entries.firstOrNull { it.value > 1 }?.key
-        do looks += look() while (looks.size < 6 && times.indices.any { seen(it) == null })
-        val lost = looks.sumOf { look -> look.count { it < 0 } }
-        if (lost > 0) println("REEL ${uri.lastPathSegment}: nothing after $lost of ${looks.size * times.size} jumps")
+        do looks += look() while (looks.size < 12 && times.indices.any { seen(it) == null })
+        val lost = times.indices.associateWith { i -> looks.count { it[i] < 0 } }.filterValues { it > 0 }
+        if (lost.isNotEmpty()) println("REEL ${uri.lastPathSegment}: ${looks.size} times ${times.size} jumps, nothing after " + lost.entries.joinToString { (i, n) -> "$n to ${times[i]} from ${times.getOrNull(i - 1)}" })
         return times.indices.map { seen(it) ?: looks.last()[it] }
     }
 
