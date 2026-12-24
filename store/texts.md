@@ -86,7 +86,7 @@ The app is our own work. It is written in Swift and SwiftUI, uses only Apple's f
 - The first version has no field for "What's New in This Version". Apple asks for it from the second one on. It takes 4,000 characters.
 - "Original" makes a few pictures again at each cut, so the app says "Best quality", and the store page must not say "lossless" or "untouched" either.
 - Apple takes a new version only when the one before it is ["Ready for Distribution"](https://developer.apple.com/help/app-store-connect/update-your-app/create-a-new-version/). So a version that is approved but not released has to be released first.
-- **Pictures:** the five for the iPhone and four for the iPad are on the branch `store-files`. Picture 5 of the iPhone shows the export window of 2.2.
+- **Pictures:** the page has the five for the iPhone and the first four for the iPad from the branch `store-files`. Picture 5 of the iPhone shows the export window of 2.2. Picture 5 of the iPad still shows the old one, so leave it out.
 - **Privacy policy:** from 2.2 on, the app deletes the last copies when it is opened twice in a row with an empty list. The policy says so for Mac, Android and Windows. Add iPhone and iPad when 2.2.1 comes out.
 
 ## Google Play
