@@ -97,7 +97,7 @@ After you remove all your clips, the app soon frees the space their footage took
 
 - **Keywords:** `editor,clips,trim,cut,join,merge,reel,moments,sports,slow motion,music,fade,montage,combine,film`. "lossless" is gone.
 - **Promotional text:** Turn long videos into one highlights film. Tap when something good happens, trim it to the frame and export it in the best quality. No account, no ads.
-- **Picture 5** still says "Copies your footage" under "Original". Take it again.
+- **Picture 5** for the iPhone: replace the one at Apple with the new one on the branch `store-files`. There, "Original" says "Best quality", too. The iPad page has no picture of the export window.
 
 Add this to the note for Apple's reviewer:
 
