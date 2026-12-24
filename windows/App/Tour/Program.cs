@@ -209,14 +209,20 @@ string Notes(string home, string file)
     return new StreamReader(stream).ReadToEnd();
 }
 
-/// <summary>Gives a file's whole path to one of Windows' own dialogs. The first one takes a while to open.</summary>
+/// <summary>Gives a file's whole path to one of Windows' own dialogs. The first one takes a while to open, and what is typed until then can get lost.</summary>
 void Name(Session app, string file, string shot = "")
 {
     app.Has("File name:", 30);
     Rest(1);
     if (shot != "") app.Shot(shot);
-    Desktop.Keys(Ctrl, 'A');
-    Desktop.Type(file);
+    for (var tries = 1; ; tries++)
+    {
+        Desktop.Keys(Ctrl, 'A');
+        Desktop.Type(file);
+        Rest(0.3);
+        if (app.Text("File name:") == file || tries == 5) break;
+        Rest(1);
+    }
     app.Keys(Enter);
 }
 

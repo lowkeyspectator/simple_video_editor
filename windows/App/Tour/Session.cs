@@ -207,6 +207,9 @@ internal sealed partial class Session : IDisposable
     public void Letter(char c) { Desktop.Keys((ushort)char.ToUpperInvariant(c)); Rest(0.3); }
     public static void Rest(double seconds) => Thread.Sleep(TimeSpan.FromSeconds(seconds));
 
+    /// <summary>What is in a text box.</summary>
+    public string Text(string name) => ((ValuePattern)Get(name, ControlType.Edit).GetCurrentPattern(ValuePattern.Pattern)).Current.Value;
+
     public double Value(AutomationElement e) => ((RangeValuePattern)e.GetCurrentPattern(RangeValuePattern.Pattern)).Current.Value;
 
     public void Size(int width, int height, int x = 40, int y = 20) { Desktop.MoveWindow(Window, x, y, width, height, true); Rest(0.7); }
