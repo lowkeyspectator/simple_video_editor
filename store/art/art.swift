@@ -92,19 +92,19 @@ func make(_ name: String, _ draw: () -> Void) { if wanted.isEmpty || wanted.cont
 
 // MARK: the icon
 
-/// The drawing of apple/icon.swift as a full square. `circle` is the circle's share of the width: 0.625 is what the
-/// Mac icon has inside its rounded box (0.5 of 0.8), and it reads better at 48 pixels than the 0.5 of ios.png.
-func icon(_ n: Int, circle: CGFloat) -> Canvas {
-    let v = Canvas(n, n), s = CGFloat(n), r = s * circle / 2, m = s / 2
-    let g = CGGradient(colorsSpace: sRGB, colors: [CGColor(srgbRed: 0.24, green: 0.24, blue: 0.27, alpha: 1), CGColor(srgbRed: 0.09, green: 0.09, blue: 0.11, alpha: 1)] as CFArray, locations: [0, 1])!
+/// The drawing of apple/Resources/AppIcon.icon as a full square, without the shine that Apple's systems add: an H for
+/// Highlights, made of the two trimming handles with a play sign between them. Measured in 1024ths.
+func icon(_ n: Int) -> Canvas {
+    let v = Canvas(n, n), s = CGFloat(n), u = s / 1024, ink = CGColor(srgbRed: 26 / 255, green: 25 / 255, blue: 32 / 255, alpha: 1)
+    let g = CGGradient(colorsSpace: sRGB, colors: [CGColor(srgbRed: 1, green: 216 / 255, blue: 74 / 255, alpha: 1), CGColor(srgbRed: 1, green: 165 / 255, blue: 31 / 255, alpha: 1)] as CFArray, locations: [0, 1])!
     v.c.drawLinearGradient(g, start: CGPoint(x: 0, y: s), end: .zero, options: [])
-    v.c.setFillColor(yellow); v.c.fillEllipse(in: CGRect(x: m - r, y: m - r, width: 2 * r, height: 2 * r))
-    v.c.setFillColor(CGColor(gray: 0, alpha: 1))
-    v.c.addLines(between: [CGPoint(x: m - 0.24 * r, y: m - 0.48 * r), CGPoint(x: m - 0.24 * r, y: m + 0.48 * r), CGPoint(x: m + 0.56 * r, y: m)]); v.c.closePath(); v.c.fillPath()
+    for x: CGFloat in [174, 702] { v.round(v.rect(x * u, 212 * u, 148 * u, 600 * u), 74 * u, ink) }
+    v.c.setFillColor(ink); v.c.setStrokeColor(ink); v.c.setLineWidth(72 * u); v.c.setLineJoin(.round)
+    v.c.addLines(between: [(398, 378), (398, 646), (626, 512)].map { CGPoint(x: $0.0 * u, y: $0.1 * u) }); v.c.closePath(); v.c.drawPath(using: .fillStroke)
     return v
 }
-make("google-icon") { icon(512, circle: 0.625).save("google-icon", noise: false, alpha: true) }
-make("microsoft-tile") { icon(300, circle: 0.625).save("microsoft-tile", noise: false) }
+make("google-icon") { icon(512).save("google-icon", noise: false, alpha: true) }
+make("microsoft-tile") { icon(300).save("microsoft-tile", noise: false) }
 
 // MARK: Microsoft's square and upright pictures (the shop may write over the lowest third, so only water is there)
 
