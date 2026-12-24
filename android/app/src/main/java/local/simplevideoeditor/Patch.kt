@@ -220,12 +220,12 @@ internal class Maker private constructor(val decoder: String, val encoder: Strin
     fun make(context: Context, s: Source, p: Piece, gap: Gap, alive: () -> Unit, progress: (Double) -> Unit = {}): Patch? {
         val format = format(s.picture)
         // Another app can take the video chip away for a moment, so a second try is worth it.
-        repeat(2) {
+        repeat(2) { n ->
             if (stuck) return null
             try {
                 val part = part(s, gap.from, gap.start, gap.next, p.end.micros - SLACK)
                 if (part.times.isEmpty()) return Patch(format, emptyList(), gap.next, null, Double.MAX_VALUE, null)
-                val patch = attempt(context, s, part, alive, progress)
+                val patch = attempt(context, s, part, alive, progress, wary = n == 0)
                 if (patch.format.initializationDataEquals(format)) return patch
                 patch.close()
             } catch (e: Exception) {
@@ -247,8 +247,12 @@ internal class Maker private constructor(val decoder: String, val encoder: Strin
         val next: Long?, val after: Long?,
     )
 
-    /** Makes the pictures and looks at them. Throws when anything about them isn't as it should be. */
-    private fun attempt(context: Context, s: Source, part: Part, alive: () -> Unit, progress: (Double) -> Unit = {}): Patch {
+    /**
+     * Makes the pictures and looks at them. Throws when anything about them isn't as it should be. While it is [wary], that is
+     * also so when the decoder seems to hand over an old picture again. The recording may be like that, but then a second
+     * try finds the same.
+     */
+    private fun attempt(context: Context, s: Source, part: Part, alive: () -> Unit, progress: (Double) -> Unit = {}, wary: Boolean = false): Patch {
         val f = s.picture
         val times = part.shown.map { it - part.shown[0] }
         val pile = Pile(context)
@@ -270,7 +274,9 @@ internal class Maker private constructor(val decoder: String, val encoder: Strin
                     if (read == part.count || x.sampleTrackIndex < 0) null
                     else { read++; x.readSampleData(data, 0); x.sampleTime.also { x.advance() } }
                 }) { image ->
-                    looks += glance(image)
+                    val look = glance(image)
+                    check(!wary || !again(looks, look)) { "an old picture came again" }
+                    looks += look
                     e.add(image, times[looks.size - 1])
                     progress(0.7 * looks.size / times.size)
                 }
@@ -639,6 +645,12 @@ private fun glance(image: Image): ByteArray {
     }
     return found
 }
+
+/**
+ * Whether a picture is exactly one of those before it, though not the last. No camera takes the same picture twice, but Android
+ * 10's virtual phone now and then hands over what was in a buffer before, once in some ten thousand pictures.
+ */
+internal fun again(before: List<ByteArray>, new: ByteArray) = before.size > 1 && !new.contentEquals(before.last()) && before.any { it.contentEquals(new) }
 
 /** How little two pictures differ, in decibels. Beyond 40 nobody sees a difference. */
 private fun likeness(a: ByteArray, b: ByteArray): Double {
