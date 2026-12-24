@@ -1,29 +1,43 @@
 # Draws the app's icon: python3 icon.py (needs Pillow). The same picture as on the Mac, without the empty edge
-# macOS wants, and with a bigger circle at small sizes so it stays readable in the taskbar.
+# macOS wants: an H for Highlights, made of the two trimming handles with a play sign between them. Small sizes, as in
+# the taskbar, get a bigger mark whose edges lie on whole pixels.
 import io, struct
 from pathlib import Path
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageDraw
 
 def draw(n):
     k = 8 if n > 64 else 16
     s = n * k
     small = n <= 32
     inset, corner = 0 if small else s * 0.03, s * 0.21
-    box = (inset, inset, s - 1 - inset, s - 1 - inset)
-    top, bottom = (61, 61, 69), (23, 23, 28)
+    top, bottom, ink = (255, 216, 74), (255, 165, 31), (26, 25, 32)
     fade = Image.linear_gradient("L").resize((s, s))
     face = Image.composite(Image.new("RGB", (s, s), bottom), Image.new("RGB", (s, s), top), fade)
     shape = Image.new("L", (s, s), 0)
-    ImageDraw.Draw(shape).rounded_rectangle(box, corner, fill=255)
-    # A thin light edge keeps the dark square visible on a dark taskbar.
-    edge = Image.new("L", (s, s), 0)
-    ImageDraw.Draw(edge).rounded_rectangle(box, corner, outline=46, width=max(k, round(s * 0.012)))
-    face = Image.composite(Image.new("RGB", (s, s), "white"), face, ImageChops.multiply(edge, shape))
+    ImageDraw.Draw(shape).rounded_rectangle((inset, inset, s - 1 - inset, s - 1 - inset), corner, fill=255)
     pen = ImageDraw.Draw(face)
-    r = s * (0.34 if small else 0.285)
-    pen.ellipse((s / 2 - r, s / 2 - r, s / 2 + r, s / 2 + r), fill=(255, 209, 48))
-    a = r / 0.25
-    pen.polygon([(s / 2 + a * dx, s / 2 + a * dy) for dx, dy in ((-0.075, -0.125), (-0.075, 0.125), (0.14, 0))], fill="black")
+    if small:
+        side, wide, high = round(n * 0.14), round(n * 0.165), round(n * 0.18)      # in pixels of the finished icon
+        gap = max(1, round(n * 0.05))
+        left, right, up, down = side, n - side, high, n - high
+        round_bar, edge = wide * 0.4, n * 0.02
+        start, end, tall = side + wide + gap, n - side - wide - gap, n * 0.19
+    else:
+        u = n / 1024 * 0.97      # measured in 1024ths, like the drawing of the Mac's icon
+        at = lambda v: n / 2 + (v - 512) * u
+        left, right, up, down, wide = at(174), at(850), at(212), at(812), 148 * u
+        round_bar, edge = 74 * u, 36 * u
+        start, end, tall = at(362), at(662), 134 * u + edge
+    for x in left, right - wide:
+        pen.rounded_rectangle((x * k, up * k, (x + wide) * k - 1, down * k - 1), round_bar * k, fill=ink)
+    # A triangle with round corners: a circle at each corner, and everything between them.
+    corners = [(start + edge, n / 2 - tall + edge), (end - edge, n / 2), (start + edge, n / 2 + tall - edge)]
+    corners = [(x * k, y * k) for x, y in corners]
+    e = edge * k
+    for x, y in corners:
+        pen.ellipse((x - e, y - e, x + e, y + e), fill=ink)
+    pen.polygon(corners, fill=ink)
+    pen.line(corners + corners[:1], fill=ink, width=round(2 * e))
     face.putalpha(shape)
     return face.resize((n, n), Image.Resampling.LANCZOS)
 
