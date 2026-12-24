@@ -18,13 +18,13 @@
                     <Rectangle RadiusX="4" RadiusY="4">
                         <Rectangle.Fill>
                             <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                <GradientStop Color="#3D3D45" />
-                                <GradientStop Offset="1" Color="#17171C" />
+                                <GradientStop Color="#FFD84A" />
+                                <GradientStop Offset="1" Color="#FFA51F" />
                             </LinearGradientBrush>
                         </Rectangle.Fill>
                     </Rectangle>
-                    <Ellipse Width="12" Height="12" Fill="#FFD130" />
-                    <Polygon Fill="Black" Points="7.2,6 7.2,12 12.4,9" />
+                    <!-- The same drawing as in Assets/icon.py. -->
+                    <Path Fill="#1A1920" Data="M3,5.4a1.4,1.4 0 0 1 2.8,0v7.2a1.4,1.4 0 0 1 -2.8,0zM12.2,5.4a1.4,1.4 0 0 1 2.8,0v7.2a1.4,1.4 0 0 1 -2.8,0zM6.8,6.3L11.6,9L6.8,11.7z" />
                 </Grid>
                 <TextBlock x:Name="AppName" Style="{ThemeResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
             </StackPanel>
