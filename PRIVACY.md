@@ -13,6 +13,7 @@ This policy covers Simple Video Highlights for iPhone, iPad, Mac, Android and Wi
 - If you add music, a copy of that file.
 - Your highlights list: the name of each video and where it's stored, start and end times, speed, volume, fades and the name of the music.
 - On Android, a list of the videos you added, with details such as their name, recording date and where you stopped watching.
+- On Android from version 1.2 on, a note of the export that is under way, with its clips and the settings you chose, so that it can start again after an interruption. The app deletes the note when the export ends. It also remembers how the last export ended until you have seen it, and when Android last ended one in the background.
 - Your settings, such as the chosen folder and how far one jump goes.
 - Small files that make the app faster, such as preview pictures.
 - On Windows, temporary copies of videos that Windows can't play correctly by itself, and a list of errors. The list can contain file and folder names, which may include your Windows user name, and the name and driver version of your graphics chip.
