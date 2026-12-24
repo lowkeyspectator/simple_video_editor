@@ -1,6 +1,6 @@
 # Store texts
 
-What the store pages say. The App Store texts are those of version 2.1.3, which went to Apple's review on 22 December 2026. They say the same as [the privacy policy](https://github.com/lowkeyspectator/simple_video_editor/blob/main/PRIVACY.md).
+What the store pages say. The App Store texts are those of version 2.2.1 (build 14, commit b6c33fa). It takes the place of 2.1.3 as the first version, so that people get the new export window right away. The texts of 2.1.3 are in commit 0ee7a10. They say the same as [the privacy policy](https://github.com/lowkeyspectator/simple_video_editor/blob/main/PRIVACY.md).
 
 ## App Store, for iPhone and iPad
 
@@ -8,8 +8,8 @@ What the store pages say. The App Store texts are those of version 2.1.3, which 
 |---|---|---|
 | Name | Simple Video Highlights | 30 characters |
 | Subtitle | Keep only the best moments | 30 characters |
-| Promotional text | Turn long videos into one highlights film. Tap when something good happens, trim it to the frame and export it in full quality. No account, no ads. | 170 characters |
-| Keywords | editor,clips,trim,cut,join,merge,reel,moments,sports,slow motion,lossless,montage,combine,film | 100 bytes |
+| Promotional text | Turn long videos into one highlights film. Tap when something good happens, trim it to the frame and export it in the best quality. No account, no ads. | 170 characters |
+| Keywords | editor,clips,trim,cut,join,merge,reel,moments,sports,slow motion,music,fade,montage,combine,film | 100 bytes |
 | Category | Photo & Video | one, and a second if you like |
 | Support link | https://github.com/lowkeyspectator/simple_video_editor/blob/main/PRIVACY.md#contact | has to show a way to write to you |
 | Privacy policy link | https://github.com/lowkeyspectator/simple_video_editor/blob/main/PRIVACY.md | |
@@ -38,7 +38,7 @@ ADD MUSIC AND FADES
 Put a song from Files under the whole film. It repeats if it’s too short and fades out at the end. Let one clip fade into the next, or fade through black.
 
 EXPORT IT YOUR WAY
-“Original” copies your clips as they were recorded, so they keep their full quality. Only the pictures right after a cut are compressed again. It’s there when your clips have the same shape, normal speed and volume, and no music or fades. Or choose 1080p, 720p or 480p (4K for 4K footage), 24 to 60 frames a second, and a wide, upright, square or 4:5 picture. Save the film to Photos or share it.
+“Original” copies your clips as they were recorded, for the best quality. Only the pictures right after a cut are compressed again. It’s there when your clips have the same shape, normal speed and volume, and no music or fades. Or choose 1080p, 720p or 480p (4K for 4K footage), 24 to 60 frames a second, and a wide, upright, square or 4:5 picture. Save the film to Photos or share it. On iOS 26 or iPadOS 26 and later, an export can go on while you use other apps.
 
 KEEP YOUR FOOTAGE SAFE
 The app keeps its own copy of the footage in your highlights, so you can delete the long originals when you need the space.
@@ -67,6 +67,9 @@ HOW TO TRY THE APP (about 2 minutes)
 
 "Find moments" (the waveform button) marks loud parts. The crowd in the sample video cheers three times every 24 seconds.
 
+EXPORTS IN THE BACKGROUND
+On iOS 26 or iPadOS 26 and later, an export can go on while the app is in the background (BGContinuedProcessingTask). It only starts when you tap "Export", and the system shows its progress. A few short clips are finished within seconds, so you will only see this with longer ones.
+
 The app is our own work. It is written in Swift and SwiftUI, uses only Apple's frameworks, contains no third-party code and isn't based on a template.
 ```
 
@@ -78,35 +81,13 @@ The app is our own work. It is written in Swift and SwiftUI, uses only Apple's f
 - **Third-party content:** none.
 - **Sign-in for the reviewer:** not needed.
 
-### The next update, version 2.2.1
+### Good to know
 
-For build 14, commit b6c33fa, once 2.1.3 is in the App Store: Apple takes a new version only when the one before it is ["Ready for Distribution"](https://developer.apple.com/help/app-store-connect/update-your-app/create-a-new-version/), so 2.1.3 has to be released first. It holds everything that was planned for 2.1.4 and 2.2.0. "What's New in This Version" takes 4,000 characters:
-
-```text
-See what an export is doing: how much time is left, and how much memory and processor power it takes.
-On iOS 26 or iPadOS 26 and later, an export can go on while you use other apps. The app tells you when you can leave it. If the system stops the export, it starts again when you come back.
-More room when you hold your iPhone sideways: the clip list shows several clips at once, and the big picture reaches the edges.
-Search results stay above the keyboard.
-Small text is easier to read.
-After you remove all your clips, the app soon frees the space their footage took.
-```
-
-**Description:** in "EXPORT IT YOUR WAY", the first sentence becomes: “Original” copies your clips as they were recorded, for the best quality. A new last sentence says: On iOS 26 or later, an export can go on while you use other apps.
-
-"Original" makes a few pictures again at each cut, so the app says "Best quality" from this version on, and the store page should say the same:
-
-- **Keywords:** `editor,clips,trim,cut,join,merge,reel,moments,sports,slow motion,music,fade,montage,combine,film`. "lossless" is gone.
-- **Promotional text:** Turn long videos into one highlights film. Tap when something good happens, trim it to the frame and export it in the best quality. No account, no ads.
-- **Picture 5** for the iPhone: replace the one at Apple with the new one on the branch `store-files`. There, "Original" says "Best quality", too. The iPad page has no picture of the export window.
-
-Add this to the note for Apple's reviewer:
-
-```text
-NEW IN THIS VERSION
-On iOS 26 and later, an export can go on in the background (BGContinuedProcessingTask). It only starts when you tap "Export", and iOS shows its progress. To try it, start an export and go to the Home Screen.
-```
-
-**Privacy policy:** this version deletes the last copies when it is opened twice in a row with an empty list. The policy says so for Mac, Android and Windows. Add iPhone and iPad when the update comes out.
+- The first version has no field for "What's New in This Version". Apple asks for it from the second one on. It takes 4,000 characters.
+- "Original" makes a few pictures again at each cut, so the app says "Best quality", and the store page must not say "lossless" or "untouched" either.
+- Apple takes a new version only when the one before it is ["Ready for Distribution"](https://developer.apple.com/help/app-store-connect/update-your-app/create-a-new-version/). So a version that is approved but not released has to be released first.
+- **Pictures:** the five for the iPhone and four for the iPad are on the branch `store-files`. Picture 5 of the iPhone shows the export window of 2.2.
+- **Privacy policy:** from 2.2 on, the app deletes the last copies when it is opened twice in a row with an empty list. The policy says so for Mac, Android and Windows. Add iPhone and iPad when 2.2.1 comes out.
 
 ## Google Play
 
