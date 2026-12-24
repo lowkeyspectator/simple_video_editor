@@ -14,6 +14,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -46,6 +47,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -133,6 +135,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -143,10 +146,12 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -162,6 +167,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 private val BAR = 64.dp
 private val GAP = 12.dp
@@ -568,20 +574,38 @@ private fun AddingPill(editor: Editor, modifier: Modifier) {
     var shown by remember { mutableStateOf(false) }
     // Most videos are there at once, and showing how far they are would only flicker.
     LaunchedEffect(busy) { if (busy) delay(250); shown = busy }
+    // Videos that are only lent to the app are copied into it, and Android stops that once the app is out of sight.
+    var long by remember { mutableStateOf(false) }
+    LaunchedEffect(busy) {
+        if (!busy) return@LaunchedEffect     // the line stays while the pill leaves
+        long = false
+        snapshotFlow { editor.importing?.copying == true }.first { it }
+        delay(1500)
+        long = true
+    }
+    val awake = if (busy && long) Modifier.keepScreenOn() else Modifier
     AnimatedVisibility(shown, enter = fadeIn() + scaleIn(initialScale = 0.9f) + expandVertically(expandFrom = Alignment.Top, clip = false),
         exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Top, clip = false)) {
         var now by remember { mutableStateOf(editor.importing) }
         editor.importing?.let { now = it }         // it keeps its words while it leaves
         val n = now ?: return@AnimatedVisibility
         val done by animateFloatAsState((n.number - 1 + n.progress) / n.count, label = "adding")
-        Surface(modifier.padding(horizontal = 16.dp), RoundedCornerShape(26.dp), MaterialTheme.colorScheme.inverseSurface, MaterialTheme.colorScheme.inverseOnSurface, shadowElevation = 6.dp) {
+        Surface(modifier.padding(horizontal = 16.dp).then(awake), RoundedCornerShape(26.dp), MaterialTheme.colorScheme.inverseSurface, MaterialTheme.colorScheme.inverseOnSurface, shadowElevation = 6.dp) {
             Row(Modifier.heightIn(min = 52.dp).padding(start = 14.dp, end = 2.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 val color = MaterialTheme.colorScheme.inversePrimary
                 val track = LocalContentColor.current.copy(alpha = 0.2f)
                 if (n.count > 1 || n.progress > 0) CircularProgressIndicator({ done }, Modifier.size(24.dp), color, 3.dp, track)
                 else CircularProgressIndicator(Modifier.size(24.dp), color, 3.dp, track)
-                Text(if (n.count > 1) stringResource(R.string.videos_adding, n.number, n.count) else stringResource(R.string.videos_adding_one),
-                    Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium.digits)
+                Column(Modifier.weight(1f, fill = false).padding(vertical = 6.dp)) {
+                    Text(if (n.count > 1) stringResource(R.string.videos_adding, n.number, n.count) else stringResource(R.string.videos_adding_one),
+                        style = MaterialTheme.typography.bodyMedium.digits)
+                    // A screen reader only hears what appears in a region that was there before, and it isn't there without a size.
+                    Column(Modifier.defaultMinSize(1.dp, 1.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
+                        AnimatedVisibility(long, enter = fadeIn(tween(500)) + expandVertically()) {
+                            Text(stringResource(R.string.videos_adding_stay), color = LocalContentColor.current.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
                 RoundButton(Icons.Close, stringResource(R.string.videos_adding_stop), editor::stopBringing, iconSize = 20.dp)
             }
         }

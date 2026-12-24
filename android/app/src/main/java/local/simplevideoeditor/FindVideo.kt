@@ -10,9 +10,11 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -53,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -112,7 +116,7 @@ class Finder(
 ) {
     var search by mutableStateOf<Search?>(null)
         private set
-    /** How much of the chosen video is in the app already, while it is being copied. */
+    /** How much of the chosen video is in the app already, while it is being copied. It stays at 0 if nobody knows how large it is. */
     var copied by mutableStateOf<Float?>(null)
         private set
     private var job: Job? = null
@@ -360,13 +364,29 @@ private fun Where(editor: Editor, search: Search, photos: () -> Unit, files: () 
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun Waiting(copied: Float?, stop: () -> Unit) = Column(Modifier.fillMaxWidth().padding(top = 16.dp), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
-    val far by animateFloatAsState(copied ?: 0f, label = "copied")
-    if (copied == null) LoadingIndicator(Modifier.size(56.dp), Tint.yellow)
-    else CircularProgressIndicator({ far }, Modifier.size(56.dp), Tint.yellow, 5.dp, MaterialTheme.colorScheme.surfaceContainerHighest)
-    Text(stringResource(if (copied == null) R.string.find_checking else R.string.find_copying), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        AlertDialogDefaults.textContentColor, style = MaterialTheme.typography.bodyLarge)
-    TextButton(stop, Modifier.align(Alignment.End)) { Text(stringResource(R.string.cancel)) }
+private fun Waiting(copied: Float?, stop: () -> Unit) {
+    // A copy stops once the app is out of sight. Most are over before there is any need to say so.
+    val copying = copied != null
+    var long by remember { mutableStateOf(false) }
+    LaunchedEffect(copying) { long = false; if (copying) { delay(1500); long = true } }
+    val awake = if (copying && long) Modifier.keepScreenOn() else Modifier
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp).then(awake), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
+        val far by animateFloatAsState(copied ?: 0f, label = "copied")
+        if (copied == null || copied == 0f) LoadingIndicator(Modifier.size(56.dp), Tint.yellow)
+        else CircularProgressIndicator({ far }, Modifier.size(56.dp), Tint.yellow, 5.dp, MaterialTheme.colorScheme.surfaceContainerHighest)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(stringResource(if (copied == null) R.string.find_checking else R.string.find_copying), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                AlertDialogDefaults.textContentColor, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
+            // A screen reader only hears what appears in a region that was there before, and it isn't there without a size.
+            Column(Modifier.defaultMinSize(1.dp, 1.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
+                AnimatedVisibility(copying && long, enter = fadeIn(tween(500)) + expandVertically()) {
+                    Text(stringResource(R.string.find_stay), Modifier.padding(top = 4.dp), AlertDialogDefaults.textContentColor, textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+        TextButton(stop, Modifier.align(Alignment.End)) { Text(stringResource(R.string.cancel)) }
+    }
 }
 
 @Composable

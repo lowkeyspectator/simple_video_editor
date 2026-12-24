@@ -87,6 +87,7 @@ class Leaving(private val context: Context) {
         // It is the first to go when the phone runs out of decoders.
         p.setPriority(C.PRIORITY_PLAYBACK_PRELOAD)
         p.setSeekParameters(SeekParameters.EXACT)
+        p.addAnalyticsListener(Stills.Players)
         p.setVideoFrameMetadataListener { time: Long, _: Long, _: Format, _: MediaFormat? -> latest = time }
         p.addListener(object : Player.Listener {
             override fun onRenderedFirstFrame() {

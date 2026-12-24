@@ -21,6 +21,7 @@
     <string name="videos_drop">Drop to add</string>
     <string name="videos_adding_one">Adding video…</string>
     <string name="videos_adding">Adding %1$d of %2$d…</string>
+    <string name="videos_adding_stay">Keep the app open</string>
     <string name="videos_adding_stop">Stop adding</string>
     <string name="welcome_title">Add your videos</string>
     <string name="welcome_text">Pick long videos from Photos or Files, then keep the best moments with one tap.</string>

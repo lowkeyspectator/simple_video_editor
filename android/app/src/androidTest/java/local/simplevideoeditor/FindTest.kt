@@ -243,6 +243,49 @@ class FindTest {
         }
     }
 
+    @Test fun longCopyAsksToKeepTheAppOpen() {
+        val list = listOf(clip("camera.mp4", 2.0, 4.0))
+        run(list) { e, _ ->
+            until("it is missed") { e.found?.isEmpty() == true }
+            Page.open { FindVideo(e) }.use { page ->
+                val words = app.getString(R.string.find_stay)
+                val search = e.seek(list[0])
+                val step = state<Search?>(e.finder, "search")
+                val copied = state<Float?>(e.finder, "copied")
+                step.value = search.copy(step = Search.Step.Wait)
+                delay(2500)
+                assertTrue("it is only looked at", page.says(app.getString(R.string.find_checking)))
+                assertFalse(page.says(words) || page.awake())
+
+                copied.value = 0.2f
+                delay(700)
+                assertFalse("too soon", page.awake())      // the line comes with it, and takes longer to look for
+                page.listen()
+                delay(1500)
+                assertTrue(page.says(words) && page.awake())
+                copied.value = 0.7f
+                delay(700)
+                assertEquals("a screen reader hears it once", 1, page.heard(words))
+                picture("find-copying")
+
+                copied.value = null                     // it is all there
+                delay(700)
+                assertFalse(page.says(words) || page.awake())
+                copied.value = 0.5f                     // a quick one
+                delay(900)
+                assertFalse(page.awake())
+                copied.value = null
+
+                copied.value = 0.1f
+                delay(2300)
+                assertTrue(page.awake())
+                e.finder.stop()
+                delay(700)
+                assertFalse("stopped", page.says(words) || page.awake())
+            }
+        }
+    }
+
     @Test fun missingFootageLeadsToTheSearch() {
         val list = listOf(clip("camera.mp4", 2.0, 4.0), clip("open.mp4", 1.0, 3.0))
         run(list) { e, _ ->

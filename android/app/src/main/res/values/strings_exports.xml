@@ -1,3 +1,9 @@
 <resources>
-    <string name="export_too_long">This took longer than Android allows in one day, so it was stopped. Choose a smaller size, or make your highlights shorter.</string>
+    <!-- In notifications, while the app is out of sight -->
+    <string name="export_keep_open">Keep the app open</string>
+    <string name="export_waiting">Open the app to finish the export</string>
+    <string name="export_waiting_why">Android doesn’t let it go on in the background any longer.</string>
+    <!-- An export that was cut short -->
+    <string name="export_stopped">The export was stopped before it finished.</string>
+    <string name="export_gave_up">It was interrupted three times. Keep the app open until it’s done, and try again.</string>
 </resources>

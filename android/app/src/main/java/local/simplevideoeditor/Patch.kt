@@ -206,7 +206,7 @@ internal class Pile(context: Context) : Closeable {
  * everything it makes is looked at the way a player would.
  */
 @OptIn(UnstableApi::class)
-internal class Maker private constructor(private val decoder: String, private val encoder: String, private val wish: MediaFormat) {
+internal class Maker private constructor(val decoder: String, val encoder: String, private val wish: MediaFormat) {
     /** What a decoder has to know about the new pictures. It is always the same, because a reel's header is written before most of them are made. */
     private var settings = emptyList<ByteArray>()
     fun format(f: Format): Format = f.buildUpon().setInitializationData(settings).build()
@@ -350,15 +350,14 @@ internal class Maker private constructor(private val decoder: String, private va
         /** Which codecs to take, how large the pictures are for the encoder, and whether it gets them through a surface. */
         private class Way(val decoder: MediaCodecInfo, val encoder: MediaCodecInfo, val size: Pair<Int, Int>, val surface: Boolean)
 
-        /** What to try: the phone's own codecs before Android's, which are slower but the same everywhere. */
+        /** What to try: chips first, and the phone's own codecs before Android's, which are slower but the same everywhere. */
         private fun ways(type: String, own: Settings): List<Way> {
             val all = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { c -> !c.isAlias && c.supportedTypes.any { it.equals(type, true) } && usable(c) }
             return own.sizes().flatMap { size ->
                 val (encoders, decoders) = all.filter { EncoderUtil.isSizeSupported(it, type, size.first, size.second) }.partition { it.isEncoder }
-                val plain = decoders.firstOrNull { it.isSoftwareOnly }
-                listOf(decoders.firstOrNull() to encoders.firstOrNull(), plain to encoders.firstOrNull(), plain to encoders.firstOrNull { it.isSoftwareOnly })
-                    .flatMap { (d, e) -> if (d == null || e == null) emptyList() else listOf(Way(d, e, size, false), Way(d, e, size, true)) }
-            }.distinctBy { listOf(it.decoder.name, it.encoder.name, it.size, it.surface) }.sortedWith(compareBy({ it.encoder.isSoftwareOnly }, { it.surface }))
+                pairs(decoders, encoders, { it.isHardwareAccelerated }, { it.isSoftwareOnly }).flatMap { (d, e) -> listOf(Way(d, e, size, false), Way(d, e, size, true)) }
+            }.distinctBy { listOf(it.decoder.name, it.encoder.name, it.size, it.surface) }
+                .sortedWith(compareBy({ !it.encoder.isHardwareAccelerated }, { it.encoder.isSoftwareOnly }, { it.surface }))
         }
 
         private fun wish(type: String, way: Way, profile: Int?, fps: Int, rate: Int, colors: ColorInfo?): MediaFormat {

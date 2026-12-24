@@ -62,7 +62,8 @@ sealed interface Screen {
 class Action(@StringRes val label: Int, val run: () -> Unit)
 /** Shown for a few seconds, without getting in the way. */
 class Message(val text: String, val actions: List<Action> = emptyList())
-class Importing(val number: Int, val count: Int, val progress: Float)
+/** While a video is copied into the app, [progress] stays at 0 if nobody knows how large it is. */
+class Importing(val number: Int, val count: Int, val progress: Float, val copying: Boolean = progress > 0)
 enum class Order { NEWEST, OLDEST, NAME }
 
 /** Everything the app does. The screens show this and call it; they decide nothing themselves. */
@@ -77,7 +78,7 @@ class Editor(
     private val history = History<Reel>()
     // Finishes writing even when the screen is closed right after a change.
     private val disk = CoroutineScope(SupervisorJob() + inOrder)
-    val frames = Frames(app)
+    val frames = Frames(app) { Exports.stage == Exports.Stage.Running || this.player.isInitialized() && deck.busy }
     val waves = Waves(app)
 
     private val player = lazy { Deck(app, ::stopped) }
@@ -188,6 +189,9 @@ class Editor(
     val finder = Finder(app, viewModelScope, this, store.copies, saved)
 
     init {
+        // An export that was cut short comes first, because it may need what is thrown away below.
+        val stopped = !Exports.takeUp(app, opening = true)
+        if (stopped) Exports.drop(app)
         val place = saved.get<android.os.Bundle>("place")
         saved.setSavedStateProvider("place") {
             val now = selection.takeUnless { untouched }
@@ -208,6 +212,7 @@ class Editor(
             if (place != null) runCatching { Json.decodeFromString<Screen>(place.getString("screen")!!) }.getOrNull()?.let {
                 if (it != Screen.Library) show(it, place.getDouble("at"), Span(place.getDouble("from"), place.getDouble("to")).takeIf { r -> r.start >= 0 })
             }
+            if (stopped) say(text(R.string.export_stopped), Action(R.string.export_again) { hush(); openExport() }, seconds = 6.0)
             Looper.myQueue().addIdleHandler { deck; false }
         }
         finder.resume()
@@ -267,7 +272,7 @@ class Editor(
                 for ((i, uri) in uris.withIndex()) {
                     importing = Importing(i + 1, uris.size, 0f)
                     try {
-                        val v = withContext(Dispatchers.IO) { take(uri, System.currentTimeMillis() - i) { importing = Importing(i + 1, uris.size, it) } }
+                        val v = withContext(Dispatchers.IO) { take(uri, System.currentTimeMillis() - i) { importing = Importing(i + 1, uris.size, it, copying = true) } }
                         videos = listOf(v) + videos.filter { it.uri != v.uri }
                         keepVideos()
                         last = v
@@ -286,6 +291,7 @@ class Editor(
 
     fun stopBringing() { bringing?.cancel() }
 
+    /** Tells its [progress] only while it copies something. */
     private suspend fun take(uri: Uri, now: Long, progress: (Float) -> Unit): Video {
         val kept = runCatching { app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }.isSuccess
         val name = Media.name(app, uri)
@@ -314,6 +320,7 @@ class Editor(
         val clean = name.replace(Regex("[/\\\\\\p{Cntrl}]"), "_").takeLast(120).trimStart('.').ifEmpty { "Video.mp4" }
         val file = generateSequence(1) { it + 1 }.map { File(store.brought, if (it == 1) clean else "$it $clean") }.first { !it.exists() }
         val side = File(store.brought, ".tmp-${file.name}")
+        progress(0f)
         try {
             (app.contentResolver.openInputStream(uri) ?: throw Trouble(text(R.string.no_video))).use { from ->
                 side.outputStream().use { pour(from, it) { done -> if (size > 0) progress(done.toFloat() / size) } }
@@ -441,6 +448,8 @@ class Editor(
                 }
             }
         }
+        // Behind the export sheet nothing plays, and the export needs the video chip.
+        if (Exports.stage == Exports.Stage.Running) viewModelScope.launch { opening?.join(); if (screen != Screen.Library) deck.rest() }
     }
 
     /** Next time, the video opens where watching stopped. */
@@ -473,6 +482,7 @@ class Editor(
 
     fun wake() {
         if (ready) find()       // footage may have been deleted in the meantime
+        if (Exports.stage != Exports.Stage.None) exporting = true
         if (screen != Screen.Library && Exports.stage != Exports.Stage.Running) deck.wake()
     }
 

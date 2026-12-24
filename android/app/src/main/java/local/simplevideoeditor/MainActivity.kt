@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         Exports.watched = true
-        ExportService.seen(this)
+        Notices.seen(this)
         editor.wake()
     }
 

@@ -1,0 +1,24 @@
+<resources>
+    <!-- What the app takes of the phone while it exports: a value, and below it what it is -->
+    <string name="usage_memory">Memory</string>
+    <string name="usage_processor">Processor</string>
+    <string name="usage_network">Network</string>
+    <string name="usage_network_none">Not used</string>
+    <!-- Before anything is known -->
+    <string name="usage_unknown">–</string>
+    <!-- As screen readers say it: Memory, 212 MB -->
+    <string name="usage_said">%1$s, %2$s</string>
+
+    <!-- Android tells how much of the GPU is free on the whole phone, but never what an app takes of it. Many phones don’t tell at all. -->
+    <string name="usage_gpu_phone">Phone’s GPU</string>
+    <string name="usage_gpu_free">%1$s free</string>
+    <string name="usage_gpu">GPU</string>
+    <string name="usage_gpu_chip">In use</string>
+    <string name="usage_gpu_processor">No GPU</string>
+    <string name="usage_gpu_nobody">Not needed</string>
+
+    <!-- Who encodes the video -->
+    <string name="usage_video_chip">This phone’s video chip encodes your video.</string>
+    <string name="usage_video_processor">No video chip can do this here, so the processor encodes your video. That takes longer.</string>
+    <string name="usage_video_nobody">Your clips are joined as they are, so there is little to compute.</string>
+</resources>

@@ -19,7 +19,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /** Still pictures from videos: posters for the library, and frames along the trim strip. */
-class Frames(private val context: Context) {
+class Frames(private val context: Context, busy: () -> Boolean = { false }) {
     private data class Key(val uri: Uri, val ms: Long, val height: Int, val exact: Boolean)
     private class Reader(val uri: Uri, val retriever: MediaMetadataRetriever)
 
@@ -29,6 +29,8 @@ class Frames(private val context: Context) {
     // Opening a video is slow, so a few stay open. Each can only do one thing at a time.
     private val idle = ArrayList<Reader>()
     private val gate = Semaphore(3)
+    // The video chip is asked first, unless it is [busy].
+    private val stills = Stills(context, busy, ::read)
     private val folder = File(context.cacheDir, "posters")
 
     fun known(uri: Uri, seconds: Double, height: Int, exact: Boolean = false): ImageBitmap? = memory[key(uri, seconds, height, exact)]
@@ -40,11 +42,13 @@ class Frames(private val context: Context) {
         val key = key(uri, seconds, height, exact)
         memory[key]?.let { return it }
         return withContext(Dispatchers.IO) {
-            suspend fun get() = gate.withPermit { memory[key] ?: read(uri, seconds, height, exact)?.asImageBitmap()?.also { it.prepareToDraw(); memory.put(key, it) } }
+            suspend fun get() = gate.withPermit { memory[key] ?: read(uri, seconds, height, exact)?.let { keep(key, it) } }
             // While it is busy playing, a phone may have none to give. A moment later it does.
-            get() ?: run { delay(500); get() }
+            stills.at(uri, seconds, height, exact)?.let { keep(key, it) } ?: get() ?: run { delay(500); get() }
         }
     }
+
+    private fun keep(key: Key, picture: Bitmap) = picture.asImageBitmap().also { it.prepareToDraw(); memory.put(key, it) }
 
     /** A picture that stands for the whole video. Kept on disk, so the library is there at once next time. */
     suspend fun poster(uri: Uri, size: Long, duration: Double, height: Int): ImageBitmap? {
@@ -52,10 +56,11 @@ class Frames(private val context: Context) {
         memory[key]?.let { return it }
         return withContext(Dispatchers.IO) {
             val file = File(folder, "${mark(uri, size)}$height.webp")
-            val made = BitmapFactory.decodeFile(file.path) ?: gate.withPermit {
+            suspend fun get(seconds: Double) = stills.at(uri, seconds, height, false) ?: gate.withPermit { read(uri, seconds, height, false) }
+            val made = BitmapFactory.decodeFile(file.path) ?: run {
                 // Videos often begin in the dark. Take a later frame if this one is nearly black.
-                val first = read(uri, min(duration * 0.15, 20.0), height, false)
-                (if (first == null || dark(first)) read(uri, duration * 0.45, height, false) ?: first else first)?.also { b ->
+                val first = get(min(duration * 0.15, 20.0))
+                (if (first == null || dark(first)) get(duration * 0.45) ?: first else first)?.also { b ->
                     runCatching {
                         folder.mkdirs()
                         val side = File(folder, ".${file.name}")
@@ -66,7 +71,7 @@ class Frames(private val context: Context) {
                     }
                 }
             }
-            made?.asImageBitmap()?.also { it.prepareToDraw(); memory.put(key, it) }
+            made?.let { keep(key, it) }
         }
     }
 
@@ -89,19 +94,13 @@ class Frames(private val context: Context) {
     }
 
     /** Android 10 sometimes gives a picture before it is filled in, above all while a video plays. It comes out as one flat green, and is better left out. */
-    private fun read(uri: Uri, seconds: Double, height: Int, exact: Boolean): Bitmap? {
+    internal fun read(uri: Uri, seconds: Double, height: Int, exact: Boolean): Bitmap? {
         if (Build.VERSION.SDK_INT > 29) return ask(uri, seconds, height, exact)
         for (wait in listOf(0L, 5, 20, 60, 150, 300)) {
             if (wait > 0) Thread.sleep(wait)
             ask(uri, seconds, height, exact).let { if (it == null || !blank(it)) return it }
         }
         return null
-    }
-
-    private fun blank(b: Bitmap): Boolean {
-        val first = b.getPixel(0, 0)
-        if (first and 0xff00ff != 0) return false
-        return (0 until 64).all { b.getPixel(b.width * (it % 8 * 2 + 1) / 16, b.height * (it / 8 * 2 + 1) / 16) == first }
     }
 
     private fun ask(uri: Uri, seconds: Double, height: Int, exact: Boolean): Bitmap? {
@@ -128,5 +127,15 @@ class Frames(private val context: Context) {
     }
 
     /** Lets go of open files, for when the app is left or a video is deleted. */
-    fun rest() = synchronized(idle) { idle.toList().also { idle.clear() } }.forEach { runCatching { it.retriever.release() } }
+    fun rest() {
+        stills.rest()
+        synchronized(idle) { idle.toList().also { idle.clear() } }.forEach { runCatching { it.retriever.release() } }
+    }
+}
+
+/** Whether a picture is one flat green, or black. */
+internal fun blank(b: Bitmap): Boolean {
+    val first = b.getPixel(0, 0)
+    if (first and 0xff00ff != 0) return false
+    return (0 until 64).all { b.getPixel(b.width * (it % 8 * 2 + 1) / 16, b.height * (it / 8 * 2 + 1) / 16) == first }
 }

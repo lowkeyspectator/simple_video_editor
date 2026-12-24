@@ -83,7 +83,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Room at both ends, so that the grips of a clip that fills the strip can still be reached. */
 private val EDGE = 24.dp
@@ -157,6 +159,8 @@ fun FilmStrip(editor: Editor, height: Dp, modifier: Modifier = Modifier, touchin
     val fading = rememberCoroutineScope()
     LaunchedEffect(deck.uri, deck.parts, cells, deck.duration) {
         if (width <= 0 || deck.duration <= 0) return@LaunchedEffect
+        // The player gets its decoder first. After that the video chip has time for these.
+        withTimeoutOrNull(800) { snapshotFlow { deck.visible || deck.playing }.first { it } }
         snapshotFlow {
             val step = step()
             step to frames(lens.now, deck.duration, step)

@@ -1,0 +1,13 @@
+<resources>
+    <!-- Whether the app can be left alone while it exports -->
+    <string name="leave_yes">You can leave the app</string>
+    <string name="leave_yes_told">The export goes on, and a notification tells you when your video is ready.</string>
+    <string name="leave_yes_untold">The export goes on in the background.</string>
+    <string name="leave_no">Keep the app open</string>
+    <string name="leave_restricted">Background use is restricted for this app, so the export may stop when you leave.</string>
+    <string name="leave_stopped">Android has stopped an export in the background before, so it may happen again.</string>
+    <string name="leave_time">Android limits how long an app may work in the background, and that time is over.</string>
+    <string name="leave_refused">Android doesn’t let this export go on in the background right now.</string>
+    <string name="leave_restarted">The export was interrupted, so it started again. %1$s</string>
+    <string name="leave_settings">Open settings</string>
+</resources>

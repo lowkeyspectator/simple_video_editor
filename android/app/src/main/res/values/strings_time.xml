@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="time_unknown">Working out the time left…</string>
+    <string name="time_almost">Almost done</string>
+    <string name="time_seconds">About %1$d seconds left</string>
+    <plurals name="time_minutes">
+        <item quantity="one">About %1$d minute left</item>
+        <item quantity="other">About %1$d minutes left</item>
+    </plurals>
+    <string name="time_hours">About %1$d h left</string>
+    <string name="time_hours_minutes">About %1$d h %2$d min left</string>
+</resources>

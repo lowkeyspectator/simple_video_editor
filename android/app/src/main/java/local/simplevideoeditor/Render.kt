@@ -1,7 +1,11 @@
 package local.simplevideoeditor
 
 import android.content.Context
+import android.graphics.Matrix
+import android.media.MediaCodecInfo
+import android.media.MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
 import android.media.metrics.LogSessionId
+import android.opengl.GLES20
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -23,6 +27,7 @@ import androidx.media3.common.util.MediaFormatUtil
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.container.Mp4OrientationData
 import androidx.media3.datasource.DataSourceBitmapLoader
+import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.RgbMatrix
 import androidx.media3.muxer.BufferInfo
@@ -39,6 +44,7 @@ import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
+import androidx.media3.transformer.EncoderSelector
 import androidx.media3.transformer.EncoderUtil
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
@@ -52,6 +58,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -74,26 +81,55 @@ object Render {
     /** Lets tests put something between the library and the encoders. */
     internal var around: (Codec.EncoderFactory) -> Codec.EncoderFactory = { it }
 
-    fun canEncode(width: Int, height: Int, hevc: Boolean): Boolean {
-        val type = if (hevc) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264
-        return EncoderUtil.getSupportedEncoders(type).any { EncoderUtil.isSizeSupported(it, type, max(width, height), min(width, height)) }
+    /** What the phone has for making videos. The library asks for a bitrate that may vary, which not every encoder offers. */
+    private val coders by lazy {
+        listOf(MimeTypes.VIDEO_H264, MimeTypes.VIDEO_H265).flatMap { type ->
+            EncoderUtil.getSupportedEncoders(type).filter { !it.isAlias && EncoderUtil.isBitrateModeSupported(it, type, BITRATE_MODE_VBR) }
+                .map { c -> Coder(c.name, type == MimeTypes.VIDEO_H265, c.isHardwareAccelerated) { w, h -> fits(c, type, w, h) } }
+        }
+    }
+
+    /** Whether the library would really have [c] make this size, give or take the few lines that it rounds to when a chip only does multiples of 16. */
+    private fun fits(c: MediaCodecInfo, type: String, width: Int, height: Int): Boolean {
+        val able = c.getCapabilitiesForType(type).videoCapabilities!!
+        fun near(side: Int, step: Int) = (side.toDouble() / step).roundToInt() * step
+        val w = near(width, able.widthAlignment)
+        val h = near(height, able.heightAlignment)
+        // Some chips can do 1080p or 4K and don't say so. Then the library believes the phone's camera, but it does that with Android's own encoders too.
+        return if (c.isHardwareAccelerated) EncoderUtil.isSizeSupported(c, type, w, h) else able.isSizeSupported(w, h)
+    }
+
+    /** What makes a video of this size this way, if that is a good idea at all: see [best]. */
+    internal fun coder(width: Int, height: Int, hevc: Boolean) = coders.best(width, height, hevc)
+    fun canEncode(width: Int, height: Int, hevc: Boolean) = coder(width, height, hevc) != null
+
+    /** Has the library take the very encoder that was counted on, where it would choose by its own rules. */
+    private fun chosen(r: Recipe) = EncoderSelector { type ->
+        val one = coder(r.width, r.height, hevc = type == MimeTypes.VIDEO_H265)
+        ImmutableList.copyOf(EncoderUtil.getSupportedEncoders(type).filter { it.name == one?.name }.ifEmpty { EncoderSelector.DEFAULT.selectEncoderInfos(type) })
     }
 
     /** Other apps can take the video chip away for a moment, so when it lets this one down, a second try is worth it. */
     suspend fun export(context: Context, clips: List<Clip>, recipe: Recipe, file: FileDescriptor, fade: Fade = Fade.NONE, song: Song? = null, progress: (Float) -> Unit) {
         var most = 0f
         fun further(p: Float) { if (p > most) { most = p; progress(p) } }
-        try { once(context, clips, recipe, file, fade, song, ::further) } catch (e: ExportException) {
-            if (e.errorCode !in chip) throw e
-            once(context, clips, recipe, file, fade, song, ::further)
+        val crew = Crew(recipe.width, recipe.height)
+        crew.log {
+            val made = try { once(context, clips, recipe, file, fade, song, crew, ::further) } catch (e: ExportException) {
+                if (e.errorCode !in chip) throw e
+                crew.again(e)
+                once(context, clips, recipe, file, fade, song, crew, ::further)
+            }
+            crew.made(max(made.width, made.height), min(made.width, made.height))
+            withContext(Dispatchers.IO) { Header.complete(file) }
         }
-        withContext(Dispatchers.IO) { Header.complete(file) }
     }
 
     private val chip = setOf(ExportException.ERROR_CODE_DECODER_INIT_FAILED, ExportException.ERROR_CODE_DECODING_FAILED,
         ExportException.ERROR_CODE_ENCODER_INIT_FAILED, ExportException.ERROR_CODE_ENCODING_FAILED, ExportException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED)
 
-    private suspend fun once(context: Context, clips: List<Clip>, recipe: Recipe, file: FileDescriptor, fade: Fade, song: Song?, progress: (Float) -> Unit): ExportResult =
+    private suspend fun once(context: Context, clips: List<Clip>, recipe: Recipe, file: FileDescriptor, fade: Fade, song: Song?,
+                             crew: Crew, progress: (Float) -> Unit): ExportResult =
         withContext(Dispatchers.Main.immediate) {
             val out = FileOutputStream(file)        // the library closes it, but not the file itself
             out.channel.truncate(0).position(0)
@@ -106,14 +142,15 @@ object Render {
             // Where clips cross, one ends here as soon as the next begins. The rest of its picture comes from a second
             // sequence below, and the rest of its sound from the mix.
             val tails = seams.tails { 1 / min(clips[it].fps * clips[it].pace, recipe.fps.toDouble()) }
+            val drawn = Drawn(crew)
             val items = clips.mapIndexed { i, c ->
-                item(if (i < tails.size) c.part(0.0, c.length - seams.joins[i]) else c, recipe, rate, last = i == clips.lastIndex, opaque = tails.isNotEmpty())
+                item(if (i < tails.size) c.part(0.0, c.length - seams.joins[i]) else c, recipe, rate, drawn, last = i == clips.lastIndex, opaque = tails.isNotEmpty())
             }
             val reel = if (rates.isEmpty()) EditedMediaItemSequence.withVideoFrom(items) else EditedMediaItemSequence.withAudioAndVideoFrom(items)
             val below = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_VIDEO))
             for (t in tails) {
                 if (t.gap > 0) below.addGap(t.gap.micros)
-                below.addItem(item(clips[t.clip].part(t.from, clips[t.clip].length), recipe, rate, last = false, opaque = true))
+                below.addItem(item(clips[t.clip].part(t.from, clips[t.clip].length), recipe, rate, drawn, last = false, opaque = true))
             }
             val composition = Composition.Builder(if (tails.isEmpty()) listOf(reel) else listOf(reel, below.build()))
                 // Bright HDR footage would look washed out on most screens and in most apps.
@@ -122,16 +159,18 @@ object Render {
                 .apply { if (tails.isNotEmpty()) setVideoCompositorSettings(Crossing(seams)) }
                 .build()
             val encoders = DefaultEncoderFactory.Builder(context)
+                .setVideoEncoderSelector(chosen(recipe))
                 .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(recipe.bitrate).setiFrameIntervalSeconds(2f).build())
                 .setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder().setBitrate(Plan.SOUND_BITRATE).build())
                 .build()
             val into = Into(out, seams.end)
             // Not every phone's video chip can read two large clips at once. The slower way is always there.
-            val decoders = DefaultDecoderFactory.Builder(context).setEnableDecoderFallback(tails.isNotEmpty()).build()
+            val decoders = DefaultDecoderFactory.Builder(context).setEnableDecoderFallback(tails.isNotEmpty())
+                .setListener { name, _ -> crew.decodes(name) }.build()
             val transformer = Transformer.Builder(context)
                 .setVideoMimeType(if (recipe.hevc) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264)
                 .setAudioMimeType(MimeTypes.AUDIO_AAC)
-                .setEncoderFactory(around(Encoders(context, encoders)))
+                .setEncoderFactory(around(Encoders(context, encoders, crew)))
                 .setMuxerFactory(into)
                 .setAssetLoaderFactory(DefaultAssetLoaderFactory(context, decoders, Clock.DEFAULT,
                     Clipped(context), DataSourceBitmapLoader.Builder(context).build()))
@@ -161,7 +200,7 @@ object Render {
             }
         }
 
-    private fun item(c: Clip, r: Recipe, rate: Int, last: Boolean, opaque: Boolean): EditedMediaItem {
+    private fun item(c: Clip, r: Recipe, rate: Int, drawn: Drawn, last: Boolean, opaque: Boolean): EditedMediaItem {
         val runUp = RunUp()
         val media = MediaItem.Builder().setUri(c.piece.uri).setClippingConfiguration(clipping(c.piece)).setTag(runUp).build()
         val sound = ArrayList<AudioProcessor>()
@@ -172,7 +211,7 @@ object Render {
         sound += InStep(media.clippingConfiguration, c.pace, runUp, extra = if (last) RUN_UP + PACKET else 0)
         if (c.heard && c.loudness < 1) sound += GainProcessor(DefaultGainProvider.Builder(c.loudness.toFloat()).build())
         val layout = if (r.crop) Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP else Presentation.LAYOUT_SCALE_TO_FIT
-        val picture = listOfNotNull(Presentation.createForWidthAndHeight(r.width, r.height, layout), Crossing.Opaque.takeIf { opaque })
+        val picture = listOfNotNull(Presentation.createForWidthAndHeight(r.width, r.height, layout), drawn, Crossing.Opaque.takeIf { opaque })
         val item = EditedMediaItem.Builder(media).setRemoveAudio(!c.heard).setEffects(Effects(sound, picture))
         if (c.pace != 1.0) item.setSpeed(SpeedParameters(Constant(c.pace.toFloat()), true))
         // A clip at double speed would otherwise have twice the frames, and take twice the space.
@@ -292,6 +331,17 @@ object Render {
         }
     }
 
+    /** Changes nothing about the picture. Asks OpenGL who draws it, which can only be asked while it is being drawn. */
+    private class Drawn(private val crew: Crew) : MatrixTransformation {
+        private val same = Matrix()
+        private var known = false
+
+        override fun getMatrix(time: Long): Matrix {
+            if (!known) GLES20.glGetString(GLES20.GL_RENDERER)?.let { known = true; crew.draws(it) }
+            return same
+        }
+    }
+
     private class Constant(private val speed: Float) : SpeedProvider {
         override fun getSpeed(timeUs: Long) = speed
         override fun getNextSpeedChangeTimeUs(timeUs: Long) = C.TIME_UNSET
@@ -301,14 +351,14 @@ object Render {
      * Takes Android's own sound encoder, which phones have besides any from their maker. Encoders begin with a moment of
      * nothing, and only when its length is known can sound be put exactly where the picture is.
      */
-    private class Encoders(private val context: Context, private val usual: Codec.EncoderFactory) : Codec.EncoderFactory {
+    private class Encoders(private val context: Context, private val usual: Codec.EncoderFactory, private val crew: Crew) : Codec.EncoderFactory {
         override fun createForAudioEncoding(format: Format, session: LogSessionId?): Codec {
             if (EncoderUtil.getSupportedEncoders(MimeTypes.AUDIO_AAC).none { it.name == SOUND }) return usual.createForAudioEncoding(format, session)
             val wanted = format.buildUpon().setAverageBitrate(Plan.SOUND_BITRATE).build()
             return DefaultCodec(context, wanted, MediaFormatUtil.createMediaFormatFromFormat(wanted), SOUND, false, null)
         }
 
-        override fun createForVideoEncoding(format: Format, session: LogSessionId?): Codec = usual.createForVideoEncoding(format, session)
+        override fun createForVideoEncoding(format: Format, session: LogSessionId?): Codec = usual.createForVideoEncoding(format, session).also { crew.encodes(it.name) }
         override fun isVideoFormatSupported(format: Format) = usual.isVideoFormatSupported(format)
         override fun audioNeedsEncoding() = usual.audioNeedsEncoding()
         override fun videoNeedsEncoding() = usual.videoNeedsEncoding()

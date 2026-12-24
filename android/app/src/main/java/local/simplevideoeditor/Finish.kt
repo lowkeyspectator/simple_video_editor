@@ -25,6 +25,7 @@ data class Music(
 enum class Fade(val key: String?) { NONE(null), BLACK("black"), CROSS("crossfade") }
 
 /** What is added to the clips as a whole. */
+@Serializable
 data class Finish(val fade: Fade = Fade.NONE, val music: Music? = null) {
     enum class Extras { MUSIC, FADES, BOTH }
 
