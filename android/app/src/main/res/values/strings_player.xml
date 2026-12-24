@@ -2,7 +2,6 @@
     <!-- Choosing a clip -->
     <string name="player_start_here">Start here</string>
     <string name="player_end_here">End here</string>
-    <string name="player_preview">Preview</string>
     <string name="player_preview_length">Preview · %1$s</string>
     <string name="player_add">Add clip</string>
     <plurals name="player_add_last">

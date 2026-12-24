@@ -8,7 +8,6 @@
     <string name="videos_search">Search videos</string>
     <string name="videos_search_close">Close search</string>
     <string name="videos_search_clear">Clear the words</string>
-    <string name="videos_sort">Sort videos</string>
     <string name="videos_sorted">Sort videos, now by: %1$s</string>
     <string name="videos_newest">Last added</string>
     <string name="videos_oldest">First added</string>

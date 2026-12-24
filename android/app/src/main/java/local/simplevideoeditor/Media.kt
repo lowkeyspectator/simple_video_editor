@@ -33,8 +33,8 @@ import kotlin.math.roundToLong
 open class Trouble(message: String, cause: Throwable? = null) : IOException(message, cause)
 
 /** Seconds to the microseconds media files count in. */
-val Double.micros get() = (this * C.MICROS_PER_SECOND).roundToLong()
-val Long.seconds get() = this / C.MICROS_PER_SECOND.toDouble()
+val Double.micros get() = (this * 1_000_000).roundToLong()
+val Long.seconds get() = this / 1_000_000.0
 
 /** Frame times are rounded in files, so cuts are made this far before the frame they are meant for. */
 const val SLACK = 500L

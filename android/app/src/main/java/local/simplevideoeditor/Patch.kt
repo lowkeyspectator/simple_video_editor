@@ -43,7 +43,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /** No more than this is made again, in millionths of a second. It would take long, and little of the recording would be left. */
-private const val LONGEST = 15 * C.MICROS_PER_SECOND
+private const val LONGEST = 15_000_000L
 /** Copying isn't worth it for fewer pictures than this. */
 private const val FEW = 5
 /** Screen recordings have no new pictures while nothing moves. This is longer than the usual time between two. */
