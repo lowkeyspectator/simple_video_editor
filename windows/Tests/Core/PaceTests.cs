@@ -45,6 +45,17 @@ public class PaceTests
     }
 
     [Fact]
+    public void AnExportCanStartOver()
+    {
+        var pace = new Pace();
+        Work(pace, 0, 60, 0, 0.01);
+        Work(pace, 61, 63, 0, 0.01);
+        Assert.Null(pace.Left);
+        var done = Work(pace, 64, 90, 0.03, 0.01);
+        Assert.InRange(pace.Left!.Value, (1 - done) / 0.01 * 0.9, (1 - done) / 0.01 * 1.1);
+    }
+
+    [Fact]
     public void ALongSleepChangesNothing()
     {
         Pace awake = new(), asleep = new();

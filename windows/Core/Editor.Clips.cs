@@ -417,7 +417,11 @@ public sealed partial class Editor
         Export = new ExportStage.Running(destination, [.. reads.Distinct(StringComparer.OrdinalIgnoreCase)]);
         try
         {
-            var file = await media.ExportAsync(reel, choice.Settings, destination, new Progress<double>(p => { if (!cancel.IsCancellationRequested) Progress = Math.Max(Progress, p); }), cancel);
+            var file = await media.ExportAsync(reel, choice.Settings, destination, new Progress<double>(p =>
+            {
+                // It only goes back when all of it starts over, because a graphics chip gave up.
+                if (!cancel.IsCancellationRequested) Progress = p == 0 ? 0 : Math.Max(Progress, p);
+            }), cancel);
             Export = new ExportStage.Done(file, Store.Size(file) ?? 0, Same(file, destination) ? null : $"“{Path.GetFileName(destination)}” is open in another app, so the new video has another name.");
         }
         catch (Exception e)

@@ -22,6 +22,8 @@ public sealed class Pace
         // The PC slept or the app stood still. That was not slow work.
         if (passed > 10) { slept += passed; passed = 0; }
         var at = now - slept;
+        // All of it starts over.
+        if (samples.Count > 0 && progress < samples.Last().Progress) { samples.Clear(); first = null; }
         var start = first ??= (at, progress);
         samples.Enqueue((at, progress));
         while (at - samples.Peek().At > Window) samples.Dequeue();

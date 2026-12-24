@@ -19,14 +19,15 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
     public string Run(string destination)
     {
         var folder = Path.GetDirectoryName(Path.GetFullPath(destination))!;
-        var draft = Path.Combine(folder, $".simple_video_editor-{Guid.NewGuid():N}.mp4");
         using var awake = new Awake("Exporting a video");
         try
         {
             Free(destination);
             Tidy(folder);
+            string draft;
             if (settings.IsOriginal)
             {
+                draft = Draft(folder);
                 Splicer.Join([.. reel.Pieces.Select(p => new Cut(p.Source.File, p.Start, p.End))], draft, new Hiding(draft, progress), cancel, remake);
                 foreach (var software in new[] { false, true })
                 {
@@ -37,15 +38,24 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
                     catch (Exception e) when (!software && Worth(e)) { }
                 }
             }
-            else Convert(draft);
+            else draft = Convert(folder);
             File.SetAttributes(draft, FileAttributes.Archive);
             return Keep(draft, destination);
         }
         catch (Exception e) when (e is not (OperationCanceledException or EditorException)) { throw Explain(e, folder); }
-        finally { Delete(draft); }
+        finally { foreach (var draft in drafts) Delete(draft); }
     }
 
     // MARK: Files
+
+    private readonly List<string> drafts = [];
+
+    /// <summary>A name for the unfinished file, next to the finished one. Each attempt gets its own, because a driver that gave up may still hold the last one.</summary>
+    private string Draft(string folder)
+    {
+        drafts.Add(Path.Combine(folder, $".simple_video_editor-{Guid.NewGuid():N}.mp4"));
+        return drafts[^1];
+    }
 
     /// <summary>Finds out before the work, not after it, that the file to replace is in use.</summary>
     private static void Free(string destination)
@@ -113,30 +123,35 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
     /// The graphics chip does as much as it can. If its driver lets us down, another chip starts over, or the processor. A
     /// chip that only draws is the second choice, because compressing is most of the work.
     /// </summary>
-    private void Convert(string draft)
+    /// <returns>The finished video.</returns>
+    private string Convert(string folder)
     {
         var left = Chips.ToList();
         foreach (var compresses in new[] { true, false })
         {
             foreach (var make in left.ToList())
             {
+                var draft = Draft(folder);
                 try
                 {
                     using var gpu = make();
                     if (!gpu.Real || compresses && !(Encoder.OnChip(PInvoke.MFVideoFormat_H264, gpu) || settings.Smaller && Encoder.OnChip(PInvoke.MFVideoFormat_HEVC, gpu))) continue;
                     Convert(draft, gpu, compresses);
-                    return;
+                    return draft;
                 }
                 catch (Exception e) when (Worth(e))
                 {
                     Delete(draft);
+                    progress?.Report(0);        // so that nobody thinks it got stuck
                     // It would only get stuck at the same place again.
                     if (e is Unreadable) left.Remove(make);
                 }
             }
         }
         using var processor = new Gpu(software: true);
-        Convert(draft, processor, false);
+        var last = Draft(folder);
+        Convert(last, processor, false);
+        return last;
     }
 
     // The sound can't be mixed. That has nothing to do with the graphics chip.

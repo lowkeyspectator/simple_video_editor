@@ -292,13 +292,21 @@ internal static class JudgeTests
         foreach (var height in new int?[] { null, 480 })
         {
             var (file, heard) = (Path.Combine(folder, $"{height ?? 0}.mp4"), new List<Chip>());
-            new Exporter(reel, new() { Height = height }, (_, _, _, _) => null, null, default) { Chips = [() => Chips.Make(false, judge, Mistake.Stopping)], Uses = heard.Add }.Run(file);
+            var (drafts, steps) = (new HashSet<string>(), new List<double>());
+            new Exporter(reel, new() { Height = height }, (_, _, _, _) => null, new Exports.Direct(steps.Add), default)
+            {
+                Chips = [() => Chips.Make(false, judge, Mistake.Stopping)],
+                Uses = chip => { heard.Add(chip); drafts.UnionWith(Directory.GetFiles(folder, ".simple_video_editor-*")); },
+            }.Run(file);
             var off = Off(file, reel, moments, truth);
             var what = height is null ? "a copy" : "an export";
             Check.That(off.All(o => o < 5), $"{what} is {string.Join(" and ", off.Select(o => $"{o:0.0}"))} of 255 off");
             Check.Note($"what the chip does for {what}: {string.Join(", then ", heard)}");
             // A copy is only checked in the end, and that may be over before the chip gives up.
             Check.That(height is null ? heard is [not Chip.Unused, ..] : heard is [not Chip.Unused, .., Chip.Unused], $"nobody can tell what the chip does for {what}");
+            if (height is null) continue;
+            Check.That(drafts.Count == 2, $"there were {drafts.Count} unfinished files, but the driver could still hold the first one");
+            Check.That(steps.LastIndexOf(0) is > 0 and var again && steps[again - 1] > 0 && steps[again + 1] < 0.5, "the progress doesn't begin again");
         }
         Check.That(notes.All.Count == 0, "what it did decode was right: " + string.Join(" ", notes.All));
         Directory.Delete(folder, true);

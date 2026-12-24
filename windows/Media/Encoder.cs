@@ -178,15 +178,20 @@ internal sealed unsafe class Encoder : IDisposable
     /// <summary>An empty picture to draw into. Waits until the encoder is done with one.</summary>
     public Com<IMFSample> Blank(CancellationToken cancel)
     {
-        for (var start = Stopwatch.GetTimestamp(); ; Thread.Sleep(1))
+        var (waited, last) = (0.0, Stopwatch.GetTimestamp());
+        for (; ; Thread.Sleep(1))
         {
             cancel.ThrowIfCancellationRequested();
             IMFSample* sample;
             var result = pool.Ptr->AllocateSample(&sample);
             if (result.Succeeded) return Full(new(sample));
             if (result != HRESULT.MF_E_SAMPLEALLOCATOR_EMPTY) result.ThrowOnFailure();
-            // Some drivers simply stop. It is better to notice and start over without them.
-            if (Stopwatch.GetElapsedTime(start) > TimeSpan.FromSeconds(20)) result.ThrowOnFailure();
+            // Some drivers simply stop. It is better to notice and start over without them. But the clock also goes on while
+            // the PC sleeps, and nobody could have done anything then.
+            var now = Stopwatch.GetTimestamp();
+            waited += Math.Min(1, Stopwatch.GetElapsedTime(last, now).TotalSeconds);
+            last = now;
+            if (waited > 20) result.ThrowOnFailure();
         }
     }
 

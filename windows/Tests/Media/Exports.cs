@@ -191,7 +191,7 @@ internal static class Exports
         }
     }
 
-    private sealed class Direct(Action<double> report) : IProgress<double> { public void Report(double value) => report(value); }
+    internal sealed class Direct(Action<double> report) : IProgress<double> { public void Report(double value) => report(value); }
 
     /// <param name="tidy">Clips begin and end where a picture does, because the editor sees to that. Lists from other systems can be a little off.</param>
     internal static async Task<Reel> Plan(Engine engine, Clip[] clips, bool tidy = true, Finish? finish = null)
