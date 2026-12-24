@@ -30,11 +30,12 @@ internal sealed class Judge(Func<Gpu> make)
 
     /// <summary>Everybody who uses the same chip with the same driver shares one of these.</summary>
     /// <param name="chip">The names of both.</param>
-    public static Judge Of(string chip)
+    /// <param name="which">The chip's place in Windows' list.</param>
+    public static Judge Of(string chip, int which)
     {
         lock (all)
         {
-            if (!all.TryGetValue(chip, out var judge)) all[chip] = judge = new(() => new Gpu { Judge = null }) { Chip = chip };
+            if (!all.TryGetValue(chip, out var judge)) all[chip] = judge = new(() => new Gpu(which: which) { Judge = null }) { Chip = chip };
             return judge;
         }
     }

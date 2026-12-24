@@ -70,6 +70,7 @@ public sealed class Engine : IMedia, IDisposable
 
     public Task FetchAsync(string file, IProgress<double>? progress = null, CancellationToken cancel = default) => Task.Factory.StartNew(() =>
     {
+        using var awake = new Awake("Downloading a video");
         Cloud.Fetch(file, progress, cancel);
         // Windows may need a moment to notice.
         for (var left = 40; left > 0 && Cloud.Away(new(file)); left--) Thread.Sleep(25);
@@ -112,11 +113,22 @@ public sealed class Engine : IMedia, IDisposable
 
     public Task<double?> SongAsync(string file, CancellationToken cancel = default) => Task.Run(() => Songs.Length(file), cancel).WaitAsync(cancel);
 
+    private volatile Chip chip;
+    /// <summary>What the graphics chip does for the export that runs now. That changes when a driver lets us down and another chip or the processor takes over. May be read from any thread.</summary>
+    public Chip Chip => chip;
+
     public Task<string> ExportAsync(Reel reel, ExportSettings settings, string destination, IProgress<double>? progress = null, CancellationToken cancel = default) => Task.Factory.StartNew(() =>
     {
         var files = reel.Pieces.Select(p => p.Source).DistinctBy(s => s.File).ToDictionary(s => s.File);
         using var patches = new Scraps();
-        return new Exporter(reel, settings, new Remaker(f => files[f], patches.Folder).Make, progress, cancel).Run(destination);
+        try
+        {
+            var remaker = new Remaker(f => files[f], patches.Folder) { Uses = Uses };
+            return new Exporter(reel, settings, remaker.Make, progress, cancel) { Uses = Uses }.Run(destination);
+        }
+        finally { chip = Chip.Unused; }
+
+        void Uses(Chip now) => chip = now;
     }, cancel, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
     /// <summary>Null when the picture can't be read. A video that is only in the cloud isn't downloaded for it: it gets the picture that Windows shows, whatever moment that is from, or none.</summary>

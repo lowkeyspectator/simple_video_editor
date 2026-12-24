@@ -28,6 +28,9 @@ internal static class JudgeTests
         }
         await Check.Run("Chip: when it gives up, the processor goes on", GivesUp);
         await Check.Run("Chip: when it hangs, only one has to wait", Hangs);
+        await Check.Run("Chip: when there are several, each can be used", Several);
+        await Check.Run("Chip: when one is no use, an export takes another", Another);
+        await Check.Run("Chip: when it can't compress, nobody claims that it does", Silent);
     }
 
     /// <summary>
@@ -93,19 +96,11 @@ internal static class JudgeTests
         var reel = Chips.Reel(film, moments);
         foreach (var height in new[] { 360, 480 })
         {
-            var (file, gaveUp) = (Path.Combine(folder, $"{height}.mp4"), false);
-            new Exporter(reel, new() { Height = height }, (_, _, _, _) => null, null, default)
-            {
-                Make = software =>
-                {
-                    gaveUp |= software;
-                    return software ? new(software: true) : Chips.Packing(slices);
-                },
-            }.Run(file);
-            using var made = new Truth(Films.Open(file));
-            var off = reel.Pieces.Zip(moments).Select(p => Glance.Difference(made.At(p.First.At + p.Second - p.First.Start, 160, 90), truth.At(p.Second, 160, 90))).ToList();
+            var (file, heard) = (Path.Combine(folder, $"{height}.mp4"), new List<Chip>());
+            new Exporter(reel, new() { Height = height }, (_, _, _, _) => null, null, default) { Chips = [() => Chips.Packing(slices)], Uses = heard.Add }.Run(file);
+            var off = Off(file, reel, moments, truth);
             Check.Note($"an export with {height} rows is {string.Join(" and ", off.Select(o => $"{o:0.0}"))} of 255 off");
-            Check.That(!gaveUp, "the processor had to do it");
+            Check.That(heard.Count > 0 && !heard.Contains(Chip.Unused), "the processor had to do it");
             Check.That(off.All(o => o < 5), "the finished video is wrong");
         }
         Directory.Delete(folder, true);
@@ -296,11 +291,14 @@ internal static class JudgeTests
         var reel = Chips.Reel(video, moments);
         foreach (var height in new int?[] { null, 480 })
         {
-            var file = Path.Combine(folder, $"{height ?? 0}.mp4");
-            new Exporter(reel, new() { Height = height }, (_, _, _, _) => null, null, default) { Make = software => Chips.Make(software, judge, Mistake.Stopping) }.Run(file);
-            using var made = new Truth(Films.Open(file));
-            var off = reel.Pieces.Zip(moments).Select(p => Glance.Difference(made.At(p.First.At + p.Second - p.First.Start, 160, 90), truth.At(p.Second, 160, 90))).ToList();
-            Check.That(off.All(o => o < 5), $"{(height is null ? "a copy" : "an export")} is {string.Join(" and ", off.Select(o => $"{o:0.0}"))} of 255 off");
+            var (file, heard) = (Path.Combine(folder, $"{height ?? 0}.mp4"), new List<Chip>());
+            new Exporter(reel, new() { Height = height }, (_, _, _, _) => null, null, default) { Chips = [() => Chips.Make(false, judge, Mistake.Stopping)], Uses = heard.Add }.Run(file);
+            var off = Off(file, reel, moments, truth);
+            var what = height is null ? "a copy" : "an export";
+            Check.That(off.All(o => o < 5), $"{what} is {string.Join(" and ", off.Select(o => $"{o:0.0}"))} of 255 off");
+            Check.Note($"what the chip does for {what}: {string.Join(", then ", heard)}");
+            // A copy is only checked in the end, and that may be over before the chip gives up.
+            Check.That(height is null ? heard is [not Chip.Unused, ..] : heard is [not Chip.Unused, .., Chip.Unused], $"nobody can tell what the chip does for {what}");
         }
         Check.That(notes.All.Count == 0, "what it did decode was right: " + string.Join(" ", notes.All));
         Directory.Delete(folder, true);
@@ -377,19 +375,81 @@ internal static class JudgeTests
         {
             using var notes = new Notes();
             var judge = watched ? Chips.Watch(mistake) : null;
-            var file = Path.Combine(folder, $"{watched}.mp4");
+            var (file, heard) = (Path.Combine(folder, $"{watched}.mp4"), new List<Chip>());
             var start = Stopwatch.GetTimestamp();
-            new Exporter(reel, new() { Height = 480 }, (_, _, _, _) => null, null, default) { Make = software => Chips.Make(software, judge, mistake) }.Run(file);
+            new Exporter(reel, new() { Height = 480 }, (_, _, _, _) => null, null, default) { Chips = [() => Chips.Make(false, judge, mistake)], Uses = heard.Add }.Run(file);
             var took = Stopwatch.GetElapsedTime(start).TotalSeconds;
-            using var made = new Truth(Films.Open(file));
-            var off = reel.Pieces.Zip(moments).Select(p => Glance.Difference(made.At(p.First.At + p.Second - p.First.Start, 160, 90), truth.At(p.Second, 160, 90))).ToList();
+            var off = Off(file, reel, moments, truth);
             Check.Note($"{(watched ? "checked" : "unchecked")}: {string.Join(" and ", off.Select(o => $"{o:0.0}"))} of 255 off, made in {took:0.0} s, {notes.All.Count} notes");
             // Without the check it depends on the mistake: a finished video is looked at with the same chip, and green pictures look like green ones.
             if (!watched) continue;
             Check.That(off.All(o => o < 5), "the finished video is wrong");
             Check.That(notes.All.Count == 1, "the chip wasn't used, so this proves nothing");
+            // One that only decodes wrong can still draw.
+            Check.That(heard is [not Chip.Unused, ..] && heard[^1] == Chip.Unused == (mistake == Mistake.Drawing), $"what the chip does: {string.Join(", then ", heard)}");
         }
         Directory.Delete(folder, true);
+    }
+
+    /// <summary>Windows lists its stand-in, too, so even a PC without a chip may have a second one to try this with.</summary>
+    private static void Several()
+    {
+        var names = new List<string>();
+        foreach (var make in Gpu.All)
+        {
+            using var gpu = make();
+            names.Add($"{gpu.Name}{(gpu.Real ? "" : ", only a stand-in")}");
+        }
+        Check.Note(string.Join("; ", names));
+        // Only one that could be opened has somebody to ask.
+        using Gpu second = new(share: true, which: 1), none = new(share: true, which: 99);
+        Check.That(none is { Real: false, Judge: null }, "a chip that isn't there can be used");
+        if (second.Judge is null) throw new NotHere("Windows lists no second one here, or can't use it.");
+    }
+
+    /// <summary>As in a PC with one in its processor and one on a card.</summary>
+    private static void Another()
+    {
+        Chips.Need();
+        using var notes = new Notes();
+        var folder = Directory.CreateTempSubdirectory("sve-chip-").FullName;
+        var video = Films.Open(Films.At(Mistake.Drawing.Film));
+        using var truth = new Truth(video);
+        double[] moments = [2.5, 6.5];
+        var reel = Chips.Reel(video, moments);
+        var judge = Chips.Watch(Mistake.Drawing);
+        var (file, heard) = (Path.Combine(folder, "a.mp4"), new List<Chip>());
+        new Exporter(reel, new() { Height = 480 }, (_, _, _, _) => null, null, default)
+        {
+            Chips = [() => Chips.Make(false, judge, Mistake.Drawing), () => Chips.Make(false, null, null)],
+            Uses = heard.Add,
+        }.Run(file);
+        Check.That(!judge.Draws && notes.All.Count == 1, "the first one wasn't used, so this proves nothing");
+        Check.That(heard.Count > 1 && !heard.Contains(Chip.Unused), $"the processor had to do it: {string.Join(", then ", heard)}");
+        Check.That(Off(file, reel, moments, truth).All(o => o < 5), "the finished video is wrong");
+        Directory.Delete(folder, true);
+    }
+
+    /// <summary>Asked to use the graphics chip, Windows takes an encoder that runs on the processor when there is no other, and doesn't say so.</summary>
+    private static void Silent()
+    {
+        if (Mf.Names(PInvoke.MFT_CATEGORY_VIDEO_ENCODER, PInvoke.MFVideoFormat_H264, input: false, hardware: true).Count > 0) throw new NotHere("The graphics chip here can compress videos.");
+        using var gpu = new Gpu(software: true, share: true);
+        if (gpu.Manager is null) throw new NotHere("Windows' stand-in for a graphics chip can't hold video pictures here.");
+        var file = Path.Combine(Path.GetTempPath(), $"sve-silent-{Guid.NewGuid():N}.mp4");
+        try
+        {
+            using var encoder = new Encoder(file, new(PInvoke.MFVideoFormat_H264, 640, 360, (30, 1), Colours.Usual, false, 3_000_000), gpu.Manager);
+            Check.That(!encoder.ByChip, "a chip that isn't there is said to compress the video");
+        }
+        finally { File.Delete(file); }
+    }
+
+    /// <summary>How far each of these moments of a finished video is off on average, from 0 to 255.</summary>
+    private static List<double> Off(string file, Reel reel, double[] moments, Truth truth)
+    {
+        using var made = new Truth(Films.Open(file));
+        return [.. reel.Pieces.Zip(moments).Select(p => Glance.Difference(made.At(p.First.At + p.Second - p.First.Start, 160, 90), truth.At(p.Second, 160, 90)))];
     }
 }
 

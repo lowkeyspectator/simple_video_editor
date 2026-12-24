@@ -9,8 +9,10 @@ namespace SimpleVideoEditor.Media;
 /// <summary>Writes a finished video.</summary>
 internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake, IProgress<double>? progress, CancellationToken cancel)
 {
-    /// <summary>Tests can bring their own. True means to leave the graphics chip alone.</summary>
-    public Func<bool, Gpu> Make { get; init; } = software => new Gpu(software);
+    /// <summary>One for each graphics chip, the usual one first. Tests can bring their own.</summary>
+    public IReadOnlyList<Func<Gpu>> Chips { get; init; } = Gpu.All;
+    /// <summary>Hears what the graphics chip does, whenever that may have changed.</summary>
+    public Action<Chip>? Uses { get; init; }
 
     /// <summary>Writes it next to the destination first, and replaces what is there only once it is complete and checked.</summary>
     /// <returns>Where it is.</returns>
@@ -28,7 +30,8 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
                 Splicer.Join([.. reel.Pieces.Select(p => new Cut(p.Source.File, p.Start, p.End))], draft, new Hiding(draft, progress), cancel, remake);
                 foreach (var software in new[] { false, true })
                 {
-                    using var gpu = Make(software);
+                    using var gpu = software ? new Gpu(software: true) : Chips[0]();
+                    Uses?.Invoke(gpu.Real ? Chip.Draws : Chip.Unused);
                     try { Check(draft, gpu); break; }
                     // If the graphics chip gives up or finds something wrong, the processor has the last word.
                     catch (Exception e) when (!software && Worth(e)) { }
@@ -106,18 +109,34 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
 
     // MARK: Converting
 
-    /// <summary>The graphics chip does as much as it can. If its driver lets us down, the processor starts over.</summary>
+    /// <summary>
+    /// The graphics chip does as much as it can. If its driver lets us down, another chip starts over, or the processor. A
+    /// chip that only draws is the second choice, because compressing is most of the work.
+    /// </summary>
     private void Convert(string draft)
     {
-        var unreadable = false;
-        foreach (var (draws, compresses) in new[] { (true, true), (true, false), (false, false) })
+        var left = Chips.ToList();
+        foreach (var compresses in new[] { true, false })
         {
-            using var gpu = Make(!draws);
-            if (compresses && !(Encoder.OnChip(PInvoke.MFVideoFormat_H264, gpu) || settings.Smaller && Encoder.OnChip(PInvoke.MFVideoFormat_HEVC, gpu))) continue;
-            if (draws && (unreadable || !gpu.Real)) continue;
-            try { Convert(draft, gpu, compresses); return; }
-            catch (Exception e) when (draws && Worth(e)) { Delete(draft); unreadable = e is Unreadable; }
+            foreach (var make in left.ToList())
+            {
+                try
+                {
+                    using var gpu = make();
+                    if (!gpu.Real || compresses && !(Encoder.OnChip(PInvoke.MFVideoFormat_H264, gpu) || settings.Smaller && Encoder.OnChip(PInvoke.MFVideoFormat_HEVC, gpu))) continue;
+                    Convert(draft, gpu, compresses);
+                    return;
+                }
+                catch (Exception e) when (Worth(e))
+                {
+                    Delete(draft);
+                    // It would only get stuck at the same place again.
+                    if (e is Unreadable) left.Remove(make);
+                }
+            }
         }
+        using var processor = new Gpu(software: true);
+        Convert(draft, processor, false);
     }
 
     // The sound can't be mixed. That has nothing to do with the graphics chip.
@@ -146,6 +165,9 @@ internal sealed class Exporter(Reel reel, ExportSettings settings, Remake remake
         var size = (recipe.Width, recipe.Height);
         using var encoder = new Encoder(draft, recipe, chip ? gpu.Manager : null);
         File.SetAttributes(draft, FileAttributes.Hidden);
+        // Windows leaves the compressing to the processor. Another chip may be able to do it, and nothing is lost yet.
+        if (chip && !encoder.ByChip && Chips.Count > 1) throw new InvalidOperationException("The graphics chip can't compress this video.");
+        Uses?.Invoke(encoder.Use(gpu));
         using var canvas = chip ? null : new Canvas(gpu, size.Width, size.Height, whole: false);
         using var scene = new Scene(reel, gpu, size, settings.Fill);
         using var sound = reel.HasSound ? new Ahead(reel, cancel) : null;

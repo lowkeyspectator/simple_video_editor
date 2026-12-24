@@ -43,6 +43,12 @@ internal sealed unsafe class Encoder : IDisposable
     public double SoundTime => heard / (double)Rate;
     private const int Rate = 48000;
 
+    /// <summary>Whether the graphics chip compresses the pictures. Windows leaves that to the processor without a word when the chip can't, for example because they are too large for it.</summary>
+    public bool ByChip { get; }
+
+    /// <summary>What the chip does in all when it reads and draws the pictures, too.</summary>
+    public Chip Use(Gpu gpu) => !gpu.Real ? Chip.Unused : ByChip ? Chip.Compresses : Chip.Draws;
+
     /// <summary>Whether the graphics chip can compress this kind of video.</summary>
     public static bool OnChip(Guid kind, Gpu gpu) => gpu.Manager is not null && Mf.Names(PInvoke.MFT_CATEGORY_VIDEO_ENCODER, kind, input: false, hardware: true).Count > 0;
 
@@ -83,9 +89,33 @@ internal sealed unsafe class Encoder : IDisposable
             }
             if (recipe.Sound) sound = AddSound();
             writer->BeginWriting();
+            ByChip = chip is not null && Chosen();
+            if (chip is not null && !ByChip && recipe.Kind == PInvoke.MFVideoFormat_HEVC && recipe.Height > Tallest) throw new InvalidOperationException("Windows' own encoder would crash.");
             pool = Pool(given, chip);
         }
         catch { sink.Dispose(); throw; }
+    }
+
+    /// <summary>Whether Windows took an encoder that is on the chip. Only those work on their own, and say so. If nobody can tell, it probably did.</summary>
+    private bool Chosen()
+    {
+        using var more = sink.As<IMFSinkWriterEx>();
+        for (uint i = 0; more is not null; i++)
+        {
+            Guid category = default;
+            IMFTransform* found = null;
+            try { more.Ptr->GetTransformForStream(video, i, &category, &found); }
+            catch (Exception) { }
+            if (found is null) break;       // that was the last one
+            using var part = new Com<IMFTransform>(found);
+            if (category != PInvoke.MFT_CATEGORY_VIDEO_ENCODER) continue;
+            IMFAttributes* about = null;
+            try { found->GetAttributes(&about); }
+            catch (Exception) { }
+            using var said = new Com<IMFAttributes>(about);
+            return about is not null && about->GetUINT32(PInvoke.MF_TRANSFORM_ASYNC, out var alone).Succeeded && alone != 0;
+        }
+        return true;
     }
 
     private Com<IMFMediaType> Pictures(Guid kind)

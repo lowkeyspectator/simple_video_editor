@@ -1266,7 +1266,7 @@ internal static partial class PlayerTests
             if (video.Frames.Rate < 40)
             {
                 cinema.Player.Fit(700, 394, 1);
-                await Task.Delay(100);
+                for (var tries = 0; tries < 40 && !Large(cinema.Last); tries++) await Task.Delay(50);
                 Check.That(Large(cinema.Last), "it never enlarges a picture again");
             }
 

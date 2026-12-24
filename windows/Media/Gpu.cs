@@ -35,13 +35,17 @@ internal sealed unsafe class Gpu : IDisposable
 
     /// <param name="software">Leave the graphics chip alone.</param>
     /// <param name="share">Hand its pictures on as textures even if it can't decode, so that tests can do so without a graphics chip.</param>
-    public Gpu(bool software = false, bool share = false)
+    /// <param name="which">Its place in Windows' list of graphics chips. The first one is the usual one.</param>
+    public Gpu(bool software = false, bool share = false, int which = 0)
     {
         Mf.Start();
         const D3D11_CREATE_DEVICE_FLAG colours = D3D11_CREATE_DEVICE_FLAG.D3D11_CREATE_DEVICE_BGRA_SUPPORT, video = D3D11_CREATE_DEVICE_FLAG.D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
-        var made = software ? null : Create(D3D_DRIVER_TYPE.D3D_DRIVER_TYPE_HARDWARE, colours | video) ?? Create(D3D_DRIVER_TYPE.D3D_DRIVER_TYPE_HARDWARE, colours);
+        using var other = which > 0 ? Listed(which) : null;
+        // When somebody picks one, Windows insists on this answer.
+        var kind = other is null ? D3D_DRIVER_TYPE.D3D_DRIVER_TYPE_HARDWARE : D3D_DRIVER_TYPE.D3D_DRIVER_TYPE_UNKNOWN;
+        var made = software || which > 0 && other is null ? null : Create(kind, colours | video, other) ?? Create(kind, colours, other);
         (Device, Context) = made ?? StandIn();
-        var judge = made is null ? null : Judge.Of($"{Name}, driver {Driver}");
+        var judge = made is null ? null : Judge.Of($"{Name}, driver {Driver}", which);
         if (judge is { Draws: false })
         {
             // Somebody has already found out that this chip is no use.
@@ -50,11 +54,10 @@ internal sealed unsafe class Gpu : IDisposable
             (made, judge) = (null, null);
             (Device, Context) = StandIn();
         }
-        // Without a working driver, Windows passes its stand-in off as the graphics chip.
-        Real = made is not null && About() is not { VendorId: 0x1414, DeviceId: 0x8C };
+        Real = made is not null && !Imitates(About());
         // While its driver is updated, the chip is gone for some seconds. Windows doesn't always say when it is back. In case
         // the changes never end, only the first few of these stand-ins pay attention.
-        if (!software && !Real && Interlocked.Increment(ref refusals) <= 10)
+        if (!software && which == 0 && !Real && Interlocked.Increment(ref refusals) <= 10)
         {
             using var adapter = Adapter();
             var id = IDXGIFactory2.IID_Guid;
@@ -79,14 +82,49 @@ internal sealed unsafe class Gpu : IDisposable
         static Tuple<Com<ID3D11Device>, Com<ID3D11DeviceContext>> StandIn() => Create(D3D_DRIVER_TYPE.D3D_DRIVER_TYPE_WARP, colours) ?? throw new EditorException("Windows can't draw pictures on this PC. Installing its updates may help.");
     }
 
-    private static Tuple<Com<ID3D11Device>, Com<ID3D11DeviceContext>>? Create(D3D_DRIVER_TYPE kind, D3D11_CREATE_DEVICE_FLAG flags)
+    private static Tuple<Com<ID3D11Device>, Com<ID3D11DeviceContext>>? Create(D3D_DRIVER_TYPE kind, D3D11_CREATE_DEVICE_FLAG flags, Com<IDXGIAdapter>? adapter = null)
     {
         ReadOnlySpan<D3D_FEATURE_LEVEL> levels = [D3D_FEATURE_LEVEL.D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL.D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL.D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL.D3D_FEATURE_LEVEL_10_0];
         ID3D11Device* device = null;
         ID3D11DeviceContext* context = null;
-        var result = PInvoke.D3D11CreateDevice(null, kind, default, flags, levels, PInvoke.D3D11_SDK_VERSION, &device, out _, &context);
+        var result = PInvoke.D3D11CreateDevice(adapter is null ? null : adapter.Ptr, kind, default, flags, levels, PInvoke.D3D11_SDK_VERSION, &device, out _, &context);
         return result.Succeeded ? new(new(device), new(context)) : null;
     }
+
+    /// <summary>
+    /// Makes one for each graphics chip in the PC. The usual one comes first, because it is good enough and saves power.
+    /// But in a PC with two, only the other may be able to compress videos, or have a driver that works.
+    /// </summary>
+    public static IReadOnlyList<Func<Gpu>> All
+    {
+        get
+        {
+            List<Func<Gpu>> all = [() => new Gpu()];
+            for (var i = 1; Listed(i) is { } adapter; i++)
+            {
+                var which = i;
+                if (!Imitates(adapter.Ptr->GetDesc())) all.Add(() => new Gpu(which: which));
+                adapter.Dispose();
+            }
+            return all;
+        }
+    }
+
+    /// <summary>Null after the last one.</summary>
+    private static Com<IDXGIAdapter>? Listed(int which)
+    {
+        var id = IDXGIFactory2.IID_Guid;
+        void* made;
+        if (PInvoke.CreateDXGIFactory1(&id, &made).Failed) return null;
+        using var factory = new Com<IDXGIFactory2>((IDXGIFactory2*)made);
+        IDXGIAdapter* found = null;
+        try { factory.Ptr->EnumAdapters((uint)which, &found); }
+        catch (Exception) { return null; }
+        return found is null ? null : new(found);
+    }
+
+    /// <summary>Whether it is Windows' stand-in. Windows lists that, too, and passes it off as the graphics chip when there is no working driver.</summary>
+    private static bool Imitates(DXGI_ADAPTER_DESC about) => about is { VendorId: 0x1414, DeviceId: 0x8C };
 
     public bool Supports(DXGI_FORMAT format)
     {

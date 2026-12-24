@@ -11,21 +11,26 @@ namespace SimpleVideoEditor.Media;
 /// <param name="folder">Where to put them.</param>
 internal sealed unsafe class Remaker(Func<string, MediaInfo> find, string folder)
 {
+    /// <summary>Hears what the graphics chip does, whenever that may have changed.</summary>
+    public Action<Chip>? Uses { get; init; }
+
     /// <summary>See <see cref="Remake"/>.</summary>
     public IReadOnlyList<string>? Make(Movie like, IReadOnlyList<Patch> patches, IProgress<double>? progress, CancellationToken cancel)
     {
         var codec = like.Video!.Codec;
         if (codec is not ("avc1" or "avc3" or "hvc1" or "hev1")) return null;
         var kind = codec.StartsWith("avc", StringComparison.Ordinal) ? PInvoke.MFVideoFormat_H264 : PInvoke.MFVideoFormat_HEVC;
-        foreach (var chip in new[] { true, false })
+        // The processor comes last.
+        foreach (var make in (Func<Gpu>[])[.. Gpu.All, () => new Gpu(software: true)])
         {
             try
             {
-                using var gpu = new Gpu(software: !chip);
-                if (chip ? !Encoder.OnChip(kind, gpu) : !Encoder.InSoftware(kind, like.Video!.Stored)) continue;
+                using var gpu = make();
+                if (gpu.Real ? !Encoder.OnChip(kind, gpu) : !Encoder.InSoftware(kind, like.Video!.Stored)) continue;
                 return Make(kind, like, patches, gpu, progress, cancel);
             }
             catch (Exception e) when (e is not OperationCanceledException) { }
+            finally { Uses?.Invoke(Chip.Unused); }
         }
         return null;
     }
@@ -66,7 +71,11 @@ internal sealed unsafe class Remaker(Func<string, MediaInfo> find, string folder
                     cancel.ThrowIfCancellationRequested();
                     var picture = readers.For(find(source)).At(time, 0, cancel) ?? throw new InvalidOperationException("A picture is missing.");
                     var format = picture.Format;
-                    encoder ??= new(file, new(kind, format.Shown.Width, format.Shown.Height, (30, 1), format.Colours, format.Deep, bits, quality), gpu.Manager);
+                    if (encoder is null)
+                    {
+                        encoder = new(file, new(kind, format.Shown.Width, format.Shown.Height, (30, 1), format.Colours, format.Deep, bits, quality), gpu.Manager);
+                        Uses?.Invoke(encoder.Use(gpu));
+                    }
                     using var blank = encoder.Blank(cancel);
                     if (!Copy(picture, blank, gpu)) throw new InvalidOperationException("Only one of the pictures is on the graphics chip.");
                     encoder.Add(blank);

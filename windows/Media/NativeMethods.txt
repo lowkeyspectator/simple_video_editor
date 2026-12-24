@@ -11,6 +11,7 @@ MFCreateVideoSampleAllocatorEx
 MFTEnumEx
 IMFSourceReader
 IMFSinkWriter
+IMFSinkWriterEx
 IMFMediaType
 IMFAttributes
 IMFSample
@@ -56,9 +57,11 @@ MFT_CATEGORY_VIDEO_DECODER
 MFT_ENUM_FLAG
 MFT_REGISTER_TYPE_INFO
 MFT_FRIENDLY_NAME_Attribute
+MF_TRANSFORM_ASYNC
 MF_E_*
 // Direct3D
 D3D11CreateDevice
+CreateDXGIFactory1
 D3DCompile
 ID3D11Device
 ID3D11DeviceContext
@@ -136,3 +139,13 @@ IMFTransform
 // Another index for the pictures of long videos
 MFCreateMFByteStreamOnStream
 MFCreateSourceReaderFromByteStream
+// What the app takes from the PC
+GetProcessMemoryInfo
+PROCESS_MEMORY_COUNTERS
+GetSystemPowerStatus
+SYSTEM_POWER_STATUS
+PdhOpenQuery
+PdhAddEnglishCounter
+PdhCollectQueryData
+PdhGetFormattedCounterArray
+PdhCloseQuery
