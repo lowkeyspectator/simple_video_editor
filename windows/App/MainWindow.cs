@@ -41,6 +41,10 @@ public sealed partial class MainWindow : Window
             else if (away) { away = false; App.Editor.Refresh(); }
         };
         AppWindow.Changed += (_, e) => Careful.Do(() => Moved(e));
+        App.Editor.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(Editor.Export)) Careful.Do(() => Native.HoldShutdown(Handle, App.Editor.Exporting));
+        };
         AppWindow.Closing += async (_, e) =>
         {
             Careful.Do(Remember);

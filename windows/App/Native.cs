@@ -79,6 +79,31 @@ internal static partial class Native
         return DefSubclassProc(window, message, w, l);
     }
 
+    [LibraryImport("user32", StringMarshalling = StringMarshalling.Utf16)] [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool ShutdownBlockReasonCreate(nint window, string reason);
+    [LibraryImport("user32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool ShutdownBlockReasonDestroy(nint window);
+
+    private static bool holding;
+    /// <summary>
+    /// So that shutting down, restarting or signing out can't throw away an export without a word: Windows names the app
+    /// and the reason, and lets the person decide. Only for the thread that made the window.
+    /// </summary>
+    public static unsafe void HoldShutdown(nint window, bool on)
+    {
+        holding = on;
+        SetWindowSubclass(window, &EndSession, 2, 0);
+        if (on) ShutdownBlockReasonCreate(window, "Exporting a video");
+        else ShutdownBlockReasonDestroy(window);
+    }
+
+    [UnmanagedCallersOnly]
+    private static nint EndSession(nint window, uint message, nint w, nint l, nuint id, nuint data)
+    {
+        // WM_QUERYENDSESSION. When it is critical (0x40000000), Windows won't wait for anybody.
+        if (message == 0x11 && holding && (l & 0x40000000) == 0) return 0;
+        return DefSubclassProc(window, message, w, l);
+    }
+
     private static bool hidden;
     /// <summary>Hides the pointer over our own window while a video plays undisturbed.</summary>
     public static void HidePointer(bool hide)
