@@ -67,7 +67,8 @@ Your videos stay on your phone. The app has no permission to use the internet an
 - **HDR footage loses its HDR colours** in every quality except "Original", so it can look different.
 - **"Original" videos may not play on some phones and in some apps.** Choose 1080p for videos that you send to others. Playing them on a Windows PC, or after sending them with a messaging app, is untested.
 - **Some phones may show a plain cut instead of a crossfade in "Play all".** The exported video has the crossfade.
-- **Jumping around in an "Original" video from two different cameras** sometimes showed no new picture on the Android 10 emulator.
+- **Jumping around in an "Original" video from two different cameras** sometimes showed no new picture on the Android 10 emulator. The video itself is fine: Android 10's own software for playing videos loses its place there.
+- **On Android 10, exports can stop with "The video couldn't be saved on this device"** after another app has deleted an exported video of the same day without telling Android. From the next day on, they should work again. The next version fixes this.
 - **An "Original" video once showed an old picture** for a thirtieth of a second next to a cut, on the Android 10 emulator. The app now looks for that and makes the cut again. It's so rare that we haven't seen this happen yet.
 - **Videos can show a date instead of their file name**, because the photo picker of newer Android versions doesn't pass the name on.
 - **Finding loud moments takes a while:** about a minute for each hour of video in our tests.
