@@ -1,5 +1,7 @@
 # The Windows app in the Microsoft Store
 
+**Not planned for now.** Decided on 24 December 2026: the Windows app is only offered on GitHub. There is no account and no entry. This page keeps what is known, in case that changes. If so: Microsoft wants a company account for a publisher name that sounds like a business ([policy 10.14](https://learn.microsoft.com/en-us/windows/apps/publish/store-policies)), and an individual account can't be changed into one later.
+
 The package is made on the branch `windows-store`: `windows/Store/` has its manifest, pictures and `pack.ps1`, and `windows/Tests/Windows/store.ps1` tests it. The workflow `windows-store.yml` runs both, and only for that branch. Microsoft signs the package, so it needs no certificate.
 
 ## Tested on 22 December 2026

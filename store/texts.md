@@ -1,6 +1,6 @@
 # Store texts
 
-What the store pages say. The App Store texts are those of version 2.2.1 (build 14, commit b6c33fa). It was submitted on 24 December 2026 as the first version, in place of 2.1.3, so that people get the new export window right away. The texts of 2.1.3 are in commit 0ee7a10. They say the same as [the privacy policy](https://github.com/lowkeyspectator/simple_video_editor/blob/main/PRIVACY.md).
+What the store pages say. The App Store texts are those of version 2.2.2 (build 15, commit 8d64196), which has the new icon. It was submitted on 24 December 2026 at 1:02 PM as the first version, in place of 2.2.1 and 2.1.3 before it. It comes out by itself once Apple approves it. The texts of 2.1.3 are in commit 0ee7a10. They say the same as [the privacy policy](https://github.com/lowkeyspectator/simple_video_editor/blob/main/PRIVACY.md).
 
 ## App Store, for iPhone and iPad
 
@@ -84,11 +84,10 @@ The app is our own work. It is written in Swift and SwiftUI, uses only Apple's f
 ### Good to know
 
 - The first version has no field for "What's New in This Version". Apple asks for it from the second one on. It takes 4,000 characters.
-- **Next is 2.2.2** (build 15, commit 8d64196), which brings the new icon. All other texts stay. If 2.2.1 comes out first, 2.2.2 needs this as What's New: "A new icon: an H for Highlights, made of two trimming handles with a play sign between them."
 - "Original" makes a few pictures again at each cut, so the app says "Best quality", and the store page must not say "lossless" or "untouched" either.
 - Apple takes a new version only when the one before it is ["Ready for Distribution"](https://developer.apple.com/help/app-store-connect/update-your-app/create-a-new-version/). So a version that is approved but not released has to be released first.
 - **Pictures:** the page has the five for the iPhone and the first four for the iPad from the branch `store-files`. Picture 5 of the iPhone is newer there than on the page: it shows the export window of 2.2. Put it in with the next version, because pictures can't be changed during a review. Picture 5 of the iPad still shows the old window, so leave it out.
-- **Privacy policy:** from 2.2 on, the app deletes the last copies when it is opened twice in a row with an empty list. The policy says so for Mac, Android and Windows. Add iPhone and iPad when 2.2.1 comes out.
+- **Privacy policy:** from 2.2 on, the app deletes the last copies when it is opened twice in a row with an empty list. The policy says so for Mac, Android and Windows. Since 24 December it also says so for iPhone and iPad, because 2.2.2 is the first version there.
 
 ## Google Play
 
