@@ -78,9 +78,9 @@ The app is our own work. It is written in Swift and SwiftUI, uses only Apple's f
 - **Third-party content:** none.
 - **Sign-in for the reviewer:** not needed.
 
-### The next update, version 2.2.0
+### The next update, version 2.2.1
 
-For build 13, commit 3a7d924, once Apple has approved 2.1.3. It holds everything that was planned for 2.1.4. "What's New in This Version" takes 4,000 characters:
+For build 14, commit b6c33fa, once Apple has approved 2.1.3. It holds everything that was planned for 2.1.4 and 2.2.0. "What's New in This Version" takes 4,000 characters:
 
 ```text
 See what an export is doing: how much time is left, and how much memory and processor power it takes.
