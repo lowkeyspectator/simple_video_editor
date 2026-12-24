@@ -4,13 +4,13 @@ The native Windows version, written in C# with WinUI 3, the toolkit behind Windo
 
 ## Get it
 
-1. Download `simple_video_editor-1.2-windows-setup.exe` from the [releases page](https://github.com/lowkeyspectator/simple_video_editor/releases). It has the right version for every PC, with an Intel, AMD or Arm processor.
+1. Download `simple_video_editor-1.3-windows-setup.exe` from the [releases page](https://github.com/lowkeyspectator/simple_video_editor/releases). It has the right version for every PC, with an Intel, AMD or Arm processor.
 2. Open it. Windows says that it protected your PC, because the app isn't signed yet and Windows doesn't know it. Click **More info**, then **Run anyway**.
 3. Click **Install**. The app opens, and from then on it is in the Start menu.
 
 It needs Windows 10 version 2004 or later, no administrator and nothing else. A newer version installs over the older one. To remove the app, open Windows Settings and look under Apps. Your highlights and their footage stay.
 
-So far it has only been tested on GitHub's virtual machines: Windows 11 on Arm, and Windows Server 2025 and 2022 on x64. Server 2022 is built like Windows 10. Nobody has tried the app on Windows 10 itself or on an ordinary PC yet, so please [report](https://github.com/lowkeyspectator/simple_video_editor/issues) what you see.
+So far it has only been tested on GitHub's virtual machines: Windows 11 on Arm, and Windows Server 2025 and 2022 on x64. Server 2022 is built like Windows 10. These machines have no graphics chip and no battery. Nobody has tried the app on Windows 10 itself or on an ordinary PC yet, so please [report](https://github.com/lowkeyspectator/simple_video_editor/issues) what you see.
 
 **Without installing:** the releases page also has a zip for each kind of processor, `x64` for Intel and AMD and `arm64` for Arm. Unpack it anywhere and start `simple_video_editor.exe`.
 
@@ -27,6 +27,16 @@ HEVC videos, which many phones record, need Microsoft's [HEVC add-on](https://ap
 ## Keys
 
 Press **F1** in the app for the full list. They match the Mac app, with Ctrl in place of ⌘. **F11** or **F** fills the screen. The media keys of a keyboard or a headset work as well, even while another window is in front.
+
+## While an export runs
+
+You can minimize the app or use other programs. The export goes on at full speed, and the PC stays awake until it's done. The taskbar shows how far it is, and the app's button there blinks at the end. Closing the app or shutting the PC down would end the export, so the app asks first.
+
+Windows has the last word about sleep. On battery it may put a laptop to sleep after a while, and closing the lid always does. The export then waits, and goes on when the PC wakes up. The export screen says whether you should plug the PC in.
+
+It also shows the time left and what the app takes from the PC, once a second: memory, processor and graphics chip (GPU), counted as in Task Manager, and the network. The app never goes online, so that is only used when your files are on a network drive.
+
+Playing, the small pictures, crossfades and exports use the graphics chip wherever it can do the work. In a PC with two, an export tries both. If a driver makes mistakes or gives up, the processor takes over.
 
 ## Build
 
