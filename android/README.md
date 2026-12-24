@@ -37,7 +37,7 @@ It also shows what the app takes from the phone, once a second:
 - **GPU:** whether it is in use. Android never tells an app how much of the GPU it takes. From Android 16 on, some phones say how much of it is still free, and then you see that instead.
 - **Network:** not used, because the app has no access to it.
 
-A line below says whether the phone's video chip encodes your video. The app always takes it if there is one that can, and it also gets the pictures on the film strip from there while nothing plays.
+A line below says who encodes your video. That is the phone's video chip wherever there is one that can, and otherwise the processor, which takes longer. In Original quality your clips are joined as they are, so there is little to compute. While nothing plays, the app also gets the pictures on the film strip from the video chip.
 
 ## Build
 

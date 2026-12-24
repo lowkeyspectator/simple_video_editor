@@ -21,6 +21,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -86,8 +87,8 @@ object Exports {
     private val stranded get() = !watched && (service == Leave.TIME || service == Leave.REFUSED)
     /** Whether the app was out of sight at any time since the export began, or began again. */
     private var away = false
-    /** Whether Android has frozen the app since then. What the codecs had ready is lost, so pictures would be missing if the export went on. */
-    @Volatile private var frozen = false
+    /** Whether Android has frozen the app since then. The codecs have lost what they had ready, so this one would never get any further. */
+    private val frozen = MutableStateFlow(false)
     /** Whether the export only goes on when the app is on screen again. */
     private var waiting = false
     private var time = TimeLeft()
@@ -193,13 +194,16 @@ object Exports {
         while (true) {
             waiting = false
             away = !watched
-            frozen = false
+            frozen.value = false
             time = TimeLeft()
             try {
-                return Exporter(app, File(underway.copies)).export(underway.shots, underway.choice, underway.finish) { check(!frozen); progress = it }
+                return coroutineScope {
+                    val thaw = launch { frozen.first { it }; throw Trouble(app.getString(R.string.export_failed)) }
+                    Exporter(app, File(underway.copies)).export(underway.shots, underway.choice, underway.finish) { progress = it }.also { thaw.cancel() }
+                }
             } catch (e: Trouble) {
                 val chip = e.cause != null && e.message == app.getString(R.string.export_failed)
-                if (!chip || !Rules.again(away, progress, before) || !stranded && !pauses.hasNext()) throw e
+                if (!frozen.value && !(chip && Rules.again(away, progress, before)) || !stranded && !pauses.hasNext()) throw e
             }
             before = progress
             progress = 0f
@@ -220,7 +224,7 @@ object Exports {
                 if (waiting) awake.release()
                 else if (second % 60 == 0 || !awake.isHeld) awake.acquire(10 * 60 * 1000L)      // never for good, should anything go wrong here
                 if (second % 5 == 0) look()
-                if (stranded && clock() - last > 5000) frozen = true
+                if (stranded && clock() - last > 5000) frozen.value = true
                 last = clock()
                 time.add(progress / 0.97, SystemClock.elapsedRealtime() / 1000.0)
                 left = if (progress >= 0.97f) 0.0 else time.seconds         // then only the check is missing

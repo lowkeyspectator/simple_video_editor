@@ -28,6 +28,7 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -36,6 +37,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,6 +45,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -69,6 +72,7 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -118,9 +122,9 @@ import androidx.lifecycle.withResumed
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Makes the finished video: what it should be like, how far it is, and what to do with it. */
+/** Makes the finished video: what it should be like, how far it is, and what to do with it. [light] is the page behind it. */
 @Composable
-fun ExportSheet(editor: Editor) {
+fun ExportSheet(editor: Editor, light: Boolean) {
     if (!editor.exporting) return
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -158,7 +162,7 @@ fun ExportSheet(editor: Editor) {
         editor.export(choice)
     }
 
-    Holder(running, editor::closeExport) { window, leave ->
+    Holder(running, light, editor::closeExport) { window, leave ->
         val step = if (stage != Exports.Stage.None) 2 else if (options != null) 1 else 0
         AnimatedContent(step, transitionSpec = { fadeIn(tween(220, 60)) togetherWith fadeOut(tween(90)) using SizeTransform(clip = false) },
             contentAlignment = Alignment.TopCenter, label = "step") {
@@ -188,7 +192,7 @@ private val DpSize.narrow get() = width < 600.dp
 /** A sheet on phones, a window in the middle where there is room. While the export runs, only Cancel ends it. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Holder(running: Boolean, close: () -> Unit, content: @Composable (window: DpSize, leave: () -> Unit) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
+private fun Holder(running: Boolean, light: Boolean, close: () -> Unit, content: @Composable (window: DpSize, leave: () -> Unit) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
     // On Android 10, LocalWindowInfo can still have the size from before the phone was turned. And maxWidth stays as it was when only the density changes.
     val window = with(LocalDensity.current) { DpSize(constraints.maxWidth.toDp(), constraints.maxHeight.toDp()) }
     if (!window.narrow) Dialog(close, DialogProperties(!running, !running, usePlatformDefaultWidth = false)) {
@@ -198,10 +202,14 @@ private fun Holder(running: Boolean, close: () -> Unit, content: @Composable (wi
     } else {
         val sheet = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)) { it != SheetValue.Hidden || Exports.stage != Exports.Stage.Running }
         val scope = rememberCoroutineScope()
+        // The clock is on the page behind, unless the sheet is so tall that it comes up to there.
+        val clock = WindowInsets.statusBars.getTop(LocalDensity.current)
+        val tall by remember(sheet, clock) { derivedStateOf { runCatching(sheet::requireOffset).getOrDefault(Float.MAX_VALUE) < clock / 2 } }
+        val bright = !isSystemInDarkTheme()
         ModalBottomSheet(close, sheetState = sheet, sheetGesturesEnabled = !running,
             // Only out of sight, a keyboard or a screen reader would still come to it.
             dragHandle = if (running) null else { { BottomSheetDefaults.DragHandle() } },
-            properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !running, shouldDismissOnClickOutside = !running)) {
+            properties = ModalBottomSheetProperties(if (tall) bright else light, bright, shouldDismissOnBackPress = !running, shouldDismissOnClickOutside = !running)) {
             if (running) Spacer(Modifier.height(48.dp))       // its room, so nothing moves when it comes back
             content(window) { scope.launch { sheet.hide() }.invokeOnCompletion { close() } }
         }

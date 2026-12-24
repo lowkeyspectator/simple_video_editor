@@ -167,9 +167,7 @@ class RunningTest {
         val window = rule.onNodeWithTag("room").fetchSemanticsNode().boundsInRoot
         val texts = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true)
         for (i in texts.fetchSemanticsNodes().indices) {
-            texts[i].fetchSemanticsNode().let { n -> val c = rule.onNode(hasScrollAction()).fetchSemanticsNode(); android.util.Log.i("scroll", "$what: ${n.config[SemanticsProperties.Text]} ${n.positionInRoot} ${n.size}, column ${c.positionInRoot} ${c.size}, at ${c.config[SemanticsProperties.VerticalScrollAxisRange].run { "${value()} of ${maxValue()}" }}, room $window") }
             if (hasAnyAncestor(hasScrollAction()).matches(texts[i].fetchSemanticsNode())) texts[i].performScrollTo()
-            android.util.Log.i("scroll", "  there")
             val node = texts[i].fetchSemanticsNode()
             val name = "$what: ${node.config[SemanticsProperties.Text]}"
             val laid = ArrayList<TextLayoutResult>().also { node.config[SemanticsActions.GetTextLayoutResult].action!!(it) }.single()
@@ -188,8 +186,9 @@ class RunningTest {
         show()
         for (r in Room.entries) for (f in listOf(1f, 1.3f, 2f)) {
             rule.runOnUiThread { room = r; font = f }
-            // The longest words, and the only button.
-            for (leave in listOf(Exports.Leave.ASKING, Exports.Leave.YES, Exports.Leave.RESTRICTED)) {
+            // The longest words, and the only button. Not while nothing is known: the card can't be seen then, and waits a little below its place.
+            // performScrollTo would try for ever to reach the end of it.
+            for (leave in listOf(Exports.Leave.YES, Exports.Leave.RESTRICTED)) {
                 say(leave, restarted = true, left = null)
                 assertReadable("$r at $f, $leave")
             }

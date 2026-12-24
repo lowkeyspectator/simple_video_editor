@@ -97,8 +97,8 @@ class DeckTest {
             val began = System.nanoTime()
             val off = List(15) { delay(20); last!! / fps - time }.sorted()[7]
             val speed = (time - from) / ((System.nanoTime() - began) / 1e9) / rate
-            // The test's screen gets frames up to 50 ms before a real one would show them.
-            if (speed in 0.85..1.15 && off in -0.03 - 1 / fps..0.03 + 1 / fps + 0.05 * rate) return
+            // The test's screen gets frames up to 50 ms before a real one would show them. At double speed on Android 17, it is 95 to 175 ms in all.
+            if (speed in 0.85..1.15 && off in -0.03 - 1 / fps..0.05 + 1 / fps + 0.05 * rate) return
             found += " speed $speed, picture ${(off * 1000).roundToInt()} ms ahead;"
         }
         throw AssertionError("$why is out of step:$found")

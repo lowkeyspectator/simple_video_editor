@@ -49,12 +49,11 @@ internal class Crew(private val width: Int, private val height: Int) {
     fun decodes(by: String) { if (codec(by)?.supportedTypes.orEmpty().any { it.startsWith("video/") }) decoders += by }
     fun encodes(by: String) { encoders += by; Hardware.video = worker(by) }
 
-    /** Clips are joined as they are, and only the pictures that can't be copied are made by these. */
+    /** Clips are joined as they are. These make the few pictures next to a cut that can't be copied, which is next to nothing. */
     fun joins(makers: List<Maker>) {
         for (m in makers) { decoders += m.decoder; encoders += m.encoder }
         Hardware.graphics = Worker.NOBODY
-        // Said once for all of them, so that it doesn't change back and forth with every cut.
-        Hardware.video = encoders.map(::worker).let { if (Worker.PROCESSOR in it) Worker.PROCESSOR else it.firstOrNull() ?: Worker.NOBODY }
+        Hardware.video = Worker.NOBODY
     }
 
     /** The library makes a smaller picture without a word when an encoder can't do the size. Upright ones lie on their side while they are encoded. */

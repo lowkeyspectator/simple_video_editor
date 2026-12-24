@@ -69,10 +69,11 @@ class Notices(private val context: Context) {
 
     companion object {
         const val RUNNING = 1
+        /** The channel for what the person is waiting for. */
+        const val DONE = "done"
         /** It has ended, or needs the person. One takes the place of the other. */
         private const val NEWS = 2
         private const val PROGRESS = "progress"
-        private const val DONE = "done"
         private const val FIXED = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 
         /** The app is on screen again and shows itself how it is. */

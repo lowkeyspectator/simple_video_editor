@@ -175,7 +175,9 @@ class HardwareTest {
         assertEquals("none", said.drawer)
         assertEquals(listOf(Worker.PROCESSOR, null, Worker.NOBODY), said.graphics)
         assertCodec(said.decoder, encoder = false)
-        assertEquals(listOf(Worker.CHIP, null, assertCodec(said.encoder, encoder = true)), said.video)
+        assertCodec(said.encoder, encoder = true)
+        // Only the log speaks of the few pictures at the cuts.
+        assertEquals(listOf(Worker.CHIP, null, Worker.NOBODY), said.video)
     }
 
     /** Lets the first encoders of an export down, as when another app has the chip. */

@@ -204,7 +204,7 @@ private fun notifies(): Boolean {
     val focus = LocalWindowInfo.current.isWindowFocused
     val state by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     return remember(focus, state) {
-        NotificationManagerCompat.from(context).run { areNotificationsEnabled() && getNotificationChannel("done")?.importance != NotificationManager.IMPORTANCE_NONE }
+        NotificationManagerCompat.from(context).run { areNotificationsEnabled() && getNotificationChannel(Notices.DONE)?.importance != NotificationManager.IMPORTANCE_NONE }
     }
 }
 

@@ -566,7 +566,7 @@ class FramesTest {
 
     @Test fun aDecoderThatLeavesOutAPicture() = runBlocking {
         val f = Film("camera.mp4")
-        val t = listOf(0.9, 0.95, 5.0)
+        val t = listOf(0.8, 0.9, 0.95)       // all without a jump, which on Android 10 would take another decoder
         // Another one makes up for it.
         slip(1)
         var s = stills()
@@ -579,7 +579,7 @@ class FramesTest {
         assertEquals(listOf(null, null, null), s.all(f, t))
         assertEquals(4, made)
         assertNull(s.at(f.uri, 5.0, f.height, true))
-        assertEquals(4, made)
+        assertEquals("it is tried once more", 4, made)
         s.rest()
     }
 

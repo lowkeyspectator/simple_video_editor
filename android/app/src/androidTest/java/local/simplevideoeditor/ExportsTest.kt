@@ -523,7 +523,7 @@ class ExportsTest {
         goHome()
         tests.runOnMainSync { Exports.held(Exports.Leave.TIME) }
         assertFalse(Exports.restarted)
-        // As if the app had stood still for a while.
+        // As if the app had been frozen for a while.
         Exports.clock = { usualClock() + 6000 }
         until("it is cut short", 30) { Exports.restarted }
         Thread.sleep(1500)
@@ -532,7 +532,7 @@ class ExportsTest {
         assertEquals("nothing is left of the first one", before, gallery())
         comeBack()
         until("it gets further", 30) { Exports.progress > 0.02f }
-        assertTrue(awake())
+        until("the phone stays awake", 3) { awake() }
     }
 
     @Test fun leavesTheVideoChipToTheExport() {

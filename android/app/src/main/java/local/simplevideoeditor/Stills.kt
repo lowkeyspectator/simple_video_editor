@@ -165,6 +165,8 @@ internal class Stills(private val context: Context, private val busy: () -> Bool
         private val first = x.sampleTime
         private val decoder = MediaCodecUtil.getDecoderInfosSoftMatch(MediaCodecSelector.DEFAULT, format, false, false)
             .sortedByDescending { it.hardwareAccelerated }.firstOrNull { it.isFormatSupported(context, format) } ?: throw Unfit("no decoder")
+        /** Android's own decoders weren't good at jumping at first: a picture got lost now and then, or was another one. A new decoder never does that. */
+        private val jumpy = decoder.hardwareAccelerated || Build.VERSION.SDK_INT > 30
         private val room = Darkroom(end)
         private var codec = begin()
         private var seen = false                // something has come out of this decoder
@@ -214,6 +216,7 @@ internal class Stills(private val context: Context, private val busy: () -> Bool
             // Everything that plays comes first.
             settings.setInteger(MediaFormat.KEY_PRIORITY, C.MEDIA_CODEC_PRIORITY_NON_REALTIME)
             if (Build.VERSION.SDK_INT >= 35) settings.setInteger(MediaFormat.KEY_IMPORTANCE, -C.PRIORITY_PROCESSING_BACKGROUND)
+            room.renew()
             return end.of(make(decoder.name)) { it.release() }.also { it.configure(settings, room.surface, null, 0); it.start() }
         }
 
@@ -308,7 +311,7 @@ internal class Stills(private val context: Context, private val busy: () -> Bool
         private fun jump(key: Long) {
             // If nothing has come out yet, a flush would also wash away what the decoder has to know about the pictures. And if this
             // key picture is the last one that it had, Android's own takes it for the same once more, and swallows it.
-            if (fed > 0) if (seen && key != newest) codec.flush() else { codec.release(); codec = begin(); seen = false }
+            if (fed > 0) if (jumpy && seen && key != newest) codec.flush() else { codec.release(); codec = begin(); seen = false }
             from = key
             newest = key
             floor = key
@@ -387,7 +390,7 @@ internal class Stills(private val context: Context, private val busy: () -> Bool
             return false
         }
 
-        private fun show(f: Frame) { f.buffer?.let { room.take(codec, it, ::idle) }; f.buffer = null }
+        private fun show(f: Frame) { f.buffer?.let { room.take(codec, it) }; f.buffer = null }
         private fun drop(f: Frame) { f.buffer?.let { codec.releaseOutputBuffer(it, false) } }
 
         /** As large as Android makes it: at most three times as wide as high. */
@@ -475,9 +478,10 @@ private class Cleanup : Closeable {
 @OptIn(UnstableApi::class)
 private class Darkroom(end: Cleanup) {
     private val program: GlProgram
-    private val picture: Int
-    private val texture: SurfaceTexture
-    val surface: Surface
+    private var picture = 0
+    private var texture: SurfaceTexture? = null
+    var surface: Surface? = null
+        private set
 
     init {
         val display = end.of(GlUtil.getDefaultEglDisplay(), GlUtil::terminate)
@@ -485,19 +489,33 @@ private class Darkroom(end: Cleanup) {
         end.of(GlUtil.createFocusedPlaceholderEglSurface(context, display)) { GlUtil.destroyEglSurface(display, it) }
         program = GlProgram(CORNERS, SHRINK)
         program.setBufferAttribute("corner", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
+        end.of(this) { it.clear() }
+    }
+
+    private fun clear() {
+        surface?.release()
+        texture?.release()
+        surface = null
+        texture = null
+    }
+
+    /** Makes room for the pictures of another decoder. Where two of them had used the same surface, some never arrived on Android 10. */
+    fun renew() {
+        clear()
+        if (picture != 0) GlUtil.deleteTexture(picture)
         picture = GlUtil.createExternalTexture()
-        texture = end.of(SurfaceTexture(picture)) { it.release() }
-        surface = end.of(Surface(texture)) { it.release() }
+        texture = SurfaceTexture(picture).also { surface = Surface(it) }
     }
 
     /** Waits until a picture is here. It carries a stamp, so an old one is never taken for it. */
-    fun take(codec: MediaCodec, buffer: Int, idle: () -> Unit) {
+    fun take(codec: MediaCodec, buffer: Int) {
         val stamp = System.nanoTime()
         codec.releaseOutputBuffer(buffer, stamp)
         while (true) {
-            texture.updateTexImage()
-            if (texture.timestamp == stamp) return
-            idle()
+            texture!!.updateTexImage()
+            if (texture!!.timestamp == stamp) return
+            // It was ready, so it doesn't take long.
+            check(System.nanoTime() - stamp < 1_000_000_000) { "a picture got lost" }
             Thread.sleep(1)
         }
     }
@@ -509,7 +527,7 @@ private class Darkroom(end: Cleanup) {
         try {
             GlUtil.focusFramebufferUsingCurrentContext(frame, width, height)
             val crop = FloatArray(16)
-            texture.getTransformMatrix(crop)
+            texture!!.getTransformMatrix(crop)
             val turn = FloatArray(16)
             Matrix.multiplyMM(turn, 0, crop, 0, upright(degrees), 0)
             program.use()
