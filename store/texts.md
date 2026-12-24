@@ -78,23 +78,35 @@ The app is our own work. It is written in Swift and SwiftUI, uses only Apple's f
 - **Third-party content:** none.
 - **Sign-in for the reviewer:** not needed.
 
-### The next update, version 2.1.4
+### The next update, version 2.2.0
 
-For build 12, commit 115ffea, once Apple has approved 2.1.3. "What's New in This Version" takes 4,000 characters:
+For build 13, commit 3a7d924, once Apple has approved 2.1.3. It holds everything that was planned for 2.1.4. "What's New in This Version" takes 4,000 characters:
 
 ```text
+See what an export is doing: how much time is left, and how much memory and processor power it takes.
+On iOS 26 or iPadOS 26 and later, an export can go on while you use other apps. The app tells you when you can leave it. If the system stops the export, it starts again when you come back.
 More room when you hold your iPhone sideways: the clip list shows several clips at once, and the big picture reaches the edges.
 Search results stay above the keyboard.
 Small text is easier to read.
 After you remove all your clips, the app soon frees the space their footage took.
 ```
 
-This version deletes the last copies when it is opened twice in a row with an empty list. The privacy policy says that they stay for as long as the list is empty. That sentence has to change when the update comes out.
+**Description:** in "EXPORT IT YOUR WAY", the first sentence becomes: “Original” copies your clips as they were recorded, for the best quality. A new last sentence says: On iOS 26 or later, an export can go on while you use other apps.
 
 "Original" makes a few pictures again at each cut, so the app says "Best quality" from this version on, and the store page should say the same:
 
 - **Keywords:** `editor,clips,trim,cut,join,merge,reel,moments,sports,slow motion,music,fade,montage,combine,film`. "lossless" is gone.
 - **Promotional text:** Turn long videos into one highlights film. Tap when something good happens, trim it to the frame and export it in the best quality. No account, no ads.
+- **Picture 5** still says "Copies your footage" under "Original". Take it again.
+
+Add this to the note for Apple's reviewer:
+
+```text
+NEW IN THIS VERSION
+On iOS 26 and later, an export can go on in the background (BGContinuedProcessingTask). It only starts when you tap "Export", and iOS shows its progress. To try it, start an export and go to the Home Screen.
+```
+
+**Privacy policy:** this version deletes the last copies when it is opened twice in a row with an empty list. The policy says so for Mac, Android and Windows. Add iPhone and iPad when the update comes out.
 
 ## Google Play
 
