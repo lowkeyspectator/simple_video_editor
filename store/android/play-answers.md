@@ -74,7 +74,7 @@ For both, the form only asked for a link to a video, which is [`google-play/expo
 
 - **What it does:** "When the person taps Export, the app joins the clips they chose into one video, with the music and fades they added. This can take several minutes. A notification shows the progress and has a Cancel button. The service only starts after that tap, and stops as soon as the video is saved or the export is cancelled or fails."
 - **If it starts later:** "The person is waiting for the video they just asked for. If nothing happens right away, the Export button seems broken."
-- **If it's interrupted:** "An unfinished video can't be used or continued. The person has to start again from the beginning and wait again."
+- **If it's interrupted:** "An unfinished video can't be used or continued. The app starts the export again by itself, but from the beginning, so the person waits much longer." (From 1.2 on. In 1.1.1, the person has to start it again.)
 - **Add for data sync:** "Used only on Android 10 to 14, which don't have the media processing type. Everything happens on the phone. Nothing is transferred."
 
 **Video:** open a video, add clips of a minute or more altogether, tap Export, choose 1080p, start and allow notifications when the app asks. It only asks once an export has run for 1.5 seconds, and a short one can be over before that. Go to the home screen, open the notifications, show the progress and the Cancel button, wait until it's done and tap the notification, which shows the finished video. Google wants to see the person start the work themselves. The recording of 1.1.1 shows all of this in 2:19 minutes, with a film of 48 seconds.

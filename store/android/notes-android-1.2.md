@@ -11,6 +11,7 @@ Pick the best moments out of long videos and join them into one highlights video
 - **While a video is copied into the app**, the app asks you to keep it open.
 - **A new icon:** an H for Highlights, made of two trimming handles with a play sign between them.
 - **Fixed on Android 10:** after you turned the phone, the row of clips could end up under Android's own buttons, and full screen sometimes didn't hide them.
+- **Fixed:** after 32 exports on the same day, the next ones failed.
 
 If you have an older version, install this one over it. Your clips stay. If Android says that there isn't enough space for the update, free some first.
 
@@ -67,6 +68,7 @@ Your videos stay on your phone. The app has no permission to use the internet an
 - **"Original" videos may not play on some phones and in some apps.** Choose 1080p for videos that you send to others. Playing them on a Windows PC, or after sending them with a messaging app, is untested.
 - **Some phones may show a plain cut instead of a crossfade in "Play all".** The exported video has the crossfade.
 - **Jumping around in an "Original" video from two different cameras** sometimes showed no new picture on the Android 10 emulator.
+- **An "Original" video once showed an old picture** for a thirtieth of a second next to a cut, on the Android 10 emulator. The app now looks for that and makes the cut again. It's so rare that we haven't seen this happen yet.
 - **Videos can show a date instead of their file name**, because the photo picker of newer Android versions doesn't pass the name on.
 - **Finding loud moments takes a while:** about a minute for each hour of video in our tests.
 - **On Android 10, the list of apps shortens the name** to "Highlig…".

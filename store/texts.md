@@ -91,14 +91,15 @@ The app is our own work. It is written in Swift and SwiftUI, uses only Apple's f
 
 ## Google Play
 
-These texts are for version 1.1.1, the first one on Google Play. They were compared with the code of 1.1, commit 1c93218, on 22 December 2026. What changed in 1.1.1 (commit aec8a43) doesn't touch them.
+These texts are for version 1.1.1, the first one on Google Play. They were compared with the code of 1.1, commit 1c93218, on 22 December 2026. What changed in 1.1.1 (commit aec8a43) and in 1.2 (commit c9304e2) doesn't touch them.
 
 | Field | Text | Limit |
 |---|---|---|
 | Name | Simple Video Highlights | 30 characters |
 | Short description | Pick moments from long videos and join them into one film. | 80 characters |
 | Category | Video Players & Editors | one |
-| What's new | Music under the whole film, crossfades, fades through black, and a button that adds 3 to 60 seconds. | 500 characters |
+| What's new in 1.1.1 | Music under the whole film, crossfades, fades through black, and a button that adds 3 to 60 seconds. | 500 characters |
+| What's new in 1.2 | See how long an export still takes and what it uses: memory, processor and graphics chip. The app tells you whether you can leave it. An interrupted export starts again by itself. New icon. Fixed on Android 10: the clips stay in view after you turn the phone. Fixed: more than 32 exports in one day. | 500 characters |
 
 ### Full description
 
