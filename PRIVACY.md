@@ -1,6 +1,6 @@
 # Privacy policy for Simple Video Highlights
 
-Last updated: December 22, 2026
+Last updated: December 24, 2026
 
 This policy covers Simple Video Highlights for iPhone, iPad, Mac, Android and Windows. Some versions are called Simple Video Editor or simple_video_editor.
 
@@ -23,6 +23,7 @@ We never receive any of this.
 
 - On Mac and Windows, the app shows the videos in a folder you choose. It starts with your Downloads folder. Until you have highlights, it also looks in Movies (Mac) or Videos (Windows) for a highlights video you made before.
 - To find loud moments, the app measures how loud a video's sound is. It never uses the microphone.
+- While it exports, the app can show how much memory, processor and graphics power is in use. It doesn't keep these numbers.
 - On Windows from version 1.2 on, the app gives Windows the name and a small picture of the video that's open. Windows shows them in its media panel, next to the buttons for play and pause, and can show them on the lock screen. Other programs on your PC can read them, too.
 
 All of this happens on your device.
@@ -47,7 +48,7 @@ If you get the app from a store, the store may give us download numbers. It may 
 
 ## Deleting your data
 
-You can remove clips and music at any time, and on iPhone, iPad and Android also the videos you added. On iPhone and iPad, the app deletes its copy of a video right away. It deletes all other copies later, usually one or two starts after that. If you remove all your clips, the last copies stay for as long as the list is empty. On Android from version 1.1.1 and on Windows from version 1.2 on, the app deletes them, too, the second time it starts after that. To delete everything right away:
+You can remove clips and music at any time, and on iPhone, iPad and Android also the videos you added. On iPhone and iPad, the app deletes its copy of a video right away. It deletes all other copies later, usually one or two starts after that. If you remove all your clips, the last copies stay for as long as the list is empty. On Mac from version 2.2, on Android from version 1.1.1 and on Windows from version 1.2 on, the app deletes them, too, the second time it starts after that. If the app finds a damaged highlights list, it keeps that file, and may keep the copies named in it, so that you can still repair it. To delete everything right away:
 
 - **iPhone, iPad and Android:** delete the app.
 - **Mac:** delete the app and the folder `simple_video_editor` in Movies.
