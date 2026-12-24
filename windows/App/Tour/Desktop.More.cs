@@ -349,6 +349,17 @@ internal static unsafe partial class Desktop
     /// <summary>Puts the tested window out of the way, and tells whether that worked. Minimizing works while it is in front; taking the keyboard from it does not.</summary>
     public static bool Minimize(nint window) => ShowWindow(window, 6) && IsIconic(window);
 
+    [DllImport("ntdll")] private static extern int NtSuspendProcess(nint process);
+    [DllImport("ntdll")] private static extern int NtResumeProcess(nint process);
+
+    /// <summary>Stops a program for a while. All it can notice afterwards is that the clock has gone on, as after a PC's sleep.</summary>
+    public static void Freeze(nint process, double seconds)
+    {
+        NtSuspendProcess(process);
+        try { Thread.Sleep(TimeSpan.FromSeconds(seconds)); }
+        finally { NtResumeProcess(process); }
+    }
+
     [DllImport("kernel32")] private static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
 
     /// <summary>How long all processor cores together have been busy since the PC started, with everything that runs on it.</summary>

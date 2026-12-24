@@ -862,7 +862,8 @@ Part("background", () =>
     finally { Environment.SetEnvironmentVariable("SVE_POWER", null); }
 
     Console.WriteLine($"        this machine gets {speed:0.0} seconds of video done in a second");
-    Lasts(home, Math.Clamp(speed * 50, 20, 940));     // 50 seconds of work
+    // 50 seconds of work. If something else was busy just then, the machine is quicker than it seemed.
+    Lasts(home, Math.Clamp(speed * 50, 175, 940));
     var finished = Path.Combine(root, "Long highlights.mp4");
     using (var app = new Session(exe, home))
     {
@@ -903,6 +904,12 @@ Part("background", () =>
             var listed = requests.ReplaceLineEndings("\n").Split("\n\n").Any(p => p.StartsWith($"{kind}:") && p.Contains("simple_video_editor.exe\nExporting a video"));
             Check(listed, $"powercfg lists the export under {kind}{(listed ? "" : $":\n{requests}")}");
         }
+
+        // As if somebody closed the lid. That is longer than the export waits for an encoder that hangs.
+        var asleep = app.Value(ring);
+        app.Freeze(25);
+        Rest(3);
+        Check(app.Value(ring) > asleep, $"after the PC has slept, the export goes on where it was (from {asleep:P0} to {app.Value(ring):P0})");
 
         // Back on the screen, everything on it is still there and right.
         string Says(string words)

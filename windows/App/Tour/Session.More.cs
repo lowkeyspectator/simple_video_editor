@@ -48,6 +48,9 @@ internal sealed partial class Session
         return said;
     }
 
+    /// <summary>Lets the app stand still for so many seconds, as if the PC slept.</summary>
+    public void Freeze(double seconds) => Desktop.Freeze(process.Handle, seconds);
+
     /// <summary>The memory the app has asked for, also what isn't in use right now.</summary>
     public long Private { get { process.Refresh(); return process.PrivateMemorySize64; } }
 
