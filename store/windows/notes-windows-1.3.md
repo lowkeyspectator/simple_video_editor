@@ -71,4 +71,4 @@ The app contains parts by Microsoft and others. By using it you accept their ter
 
 The [guide](https://github.com/lowkeyspectator/simple_video_editor/blob/windows-v1.3/windows/README.md) has more details. Please report anything else under [Issues](https://github.com/lowkeyspectator/simple_video_editor/issues).
 
-There are also versions for [Mac](https://github.com/lowkeyspectator/simple_video_editor/releases/latest) and [Android](https://github.com/lowkeyspectator/simple_video_editor/releases/tag/android-v1.1.1).
+There are also versions for [Mac](https://github.com/lowkeyspectator/simple_video_editor/releases/latest) and [Android](https://github.com/lowkeyspectator/simple_video_editor/releases/tag/android-v1.2).
