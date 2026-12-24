@@ -2,6 +2,7 @@ package local.simplevideoeditor
 
 import android.media.MediaCodecList
 import android.util.Log
+import androidx.annotation.MainThread
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,7 +27,11 @@ object Hardware {
     var video by mutableStateOf<Worker?>(null)
         internal set
 
-    internal fun clear() { graphics = null; video = null }
+    /**
+     * Before the screen shows that an export runs. The first call is also what makes these two states. If another thread did
+     * that while a screen is being composed, reading them there would crash the app.
+     */
+    @MainThread internal fun clear() { graphics = null; video = null }
 }
 
 /**

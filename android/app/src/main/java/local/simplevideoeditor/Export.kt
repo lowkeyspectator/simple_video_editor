@@ -84,7 +84,6 @@ class Exporter(private val context: Context, private val copies: File) {
     private fun plan(clips: List<Ready>, finish: Finish) = Plan(clips.map { Cut(it.facts, it.shot.duration, it.shot.pace) }, finish.fade, Render::canEncode)
 
     suspend fun export(shots: List<Shot>, choice: Choice, finish: Finish = Finish(), progress: (Float) -> Unit): Finished = withContext(Dispatchers.IO) {
-        Hardware.clear()
         val clips = ready(shots)
         val song = finish.music?.let { Song.find(context, it, copies) }
         val job = currentCoroutineContext()

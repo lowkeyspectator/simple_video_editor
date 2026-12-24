@@ -4,7 +4,6 @@ import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.media.metrics.LogSessionId
-import android.net.Uri
 import android.opengl.GLES20
 import android.os.Process
 import android.util.Log
@@ -58,9 +57,7 @@ class HardwareTest {
     }
 
     private fun export(shots: List<Shot>, choice: Choice, finish: Finish = Finish(), fails: Class<out Throwable>? = null): Said {
-        // From the export before. Nobody should see that any more.
-        Hardware.graphics = Worker.PROCESSOR
-        Hardware.video = Worker.CHIP
+        Hardware.clear()
         // The log forgets its oldest lines, so they can't be counted. This one shows where to read on.
         val mark = "mark ${System.nanoTime()}"
         Log.i("Export", mark)
@@ -125,9 +122,9 @@ class HardwareTest {
         assertTrue("${said.seconds} s", said.seconds in 0.1..300.0)
         val soft = listOf("swiftshader", "llvmpipe").any { it in renderer().lowercase() }
         assertEquals("${renderer()} (${if (soft) "processor" else "chip"})", said.drawer)
-        assertEquals("on the screen", listOf(Worker.PROCESSOR, null, if (soft) Worker.PROCESSOR else Worker.CHIP), said.graphics)
+        assertEquals("on the screen", listOf(null, if (soft) Worker.PROCESSOR else Worker.CHIP), said.graphics)
         assertCodec(said.decoder, encoder = false)
-        assertEquals("on the screen", listOf(Worker.CHIP, null, assertCodec(said.encoder, encoder = true)), said.video)
+        assertEquals("on the screen", listOf(null, assertCodec(said.encoder, encoder = true)), said.video)
         assertEquals(Render.coder(width, height, hevc)!!.name, said.encoder.substringBefore(" "))
         val made = said.format!!
         assertEquals(if (hevc) "video/hevc" else "video/avc", made.getString(MediaFormat.KEY_MIME))
@@ -164,8 +161,8 @@ class HardwareTest {
         val said = export(listOf(shot("camera.mp4", 0.0, 20.0)), Choice())
         assertEquals("done in", said.end)
         assertEquals(listOf("none", "none", "none"), listOf(said.drawer, said.decoder, said.encoder))
-        assertEquals(listOf(Worker.PROCESSOR, null, Worker.NOBODY), said.graphics)
-        assertEquals(listOf(Worker.CHIP, null, Worker.NOBODY), said.video)
+        assertEquals(listOf(null, Worker.NOBODY), said.graphics)
+        assertEquals(listOf(null, Worker.NOBODY), said.video)
         assertEquals("${said.format!!.getInteger(MediaFormat.KEY_WIDTH)}x${said.format.getInteger(MediaFormat.KEY_HEIGHT)}", said.size)
     }
 
@@ -173,11 +170,11 @@ class HardwareTest {
         val said = export(listOf(shot("camera.mp4", 1.4, 3.3), shot("camera.mp4", 8.5, 10.1), shot("camera.mp4", 12.7, 14.0)), Choice())
         assertEquals("done in", said.end)
         assertEquals("none", said.drawer)
-        assertEquals(listOf(Worker.PROCESSOR, null, Worker.NOBODY), said.graphics)
+        assertEquals(listOf(null, Worker.NOBODY), said.graphics)
         assertCodec(said.decoder, encoder = false)
         assertCodec(said.encoder, encoder = true)
         // Only the log speaks of the few pictures at the cuts.
-        assertEquals(listOf(Worker.CHIP, null, Worker.NOBODY), said.video)
+        assertEquals(listOf(null, Worker.NOBODY), said.video)
     }
 
     /** Lets the first encoders of an export down, as when another app has the chip. */
@@ -224,15 +221,6 @@ class HardwareTest {
             assertEquals("cancelled after", said.end)
             assertCodec(said.encoder, encoder = true)
         }
-    }
-
-    @Test fun nothingIsKnownBeforeAnExportHasBegun() {
-        Hardware.graphics = Worker.CHIP
-        Hardware.video = Worker.CHIP
-        val gone = Shot(path = Uri.fromFile(File(Look.app.cacheDir, "gone.mp4")).toString(), title = "gone", start = 0.0, end = 1.0, sourceDuration = 1.0, sourceSize = 1)
-        assertThrows(Missing::class.java) { runBlocking { Exporter(Look.app, copies).export(listOf(gone), Choice(480)) {} } }
-        assertNull(Hardware.graphics)
-        assertNull(Hardware.video)
     }
 
     /** Every size that is offered is one that the encoder can really do. */

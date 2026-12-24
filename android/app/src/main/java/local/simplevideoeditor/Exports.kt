@@ -171,6 +171,7 @@ object Exports {
         restarted = what.starts > 0
         service = Leave.ASKING
         progress = 0f
+        Hardware.clear()
         stage = Stage.Running
         look()
         job = scope.launch {
@@ -208,6 +209,7 @@ object Exports {
             before = progress
             progress = 0f
             left = null
+            Hardware.clear()
             restarted = true
             waiting = stranded
             withTimeoutOrNull(if (waiting) Long.MAX_VALUE else pauses.next() * 1000L) { screen.first { it } }

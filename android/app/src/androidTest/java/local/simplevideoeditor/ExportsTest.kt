@@ -319,6 +319,22 @@ class ExportsTest {
         assertNull(Exports.left)
     }
 
+    /**
+     * The screen shows who does the work as soon as an export runs. Nothing may be left of the export before then, and no other
+     * thread may be the first to touch it, or the app crashes now and then.
+     */
+    @Test fun knowsNothingYetWhenItBegins() {
+        shut()
+        lateinit var known: List<Any?>
+        tests.runOnMainSync {
+            Hardware.graphics = Worker.CHIP
+            Hardware.video = Worker.CHIP
+            Exports.start(app, copies, listOf(short), Choice(lines = 480))
+            known = listOf(Exports.stage, Hardware.graphics, Hardware.video)
+        }
+        assertEquals(listOf(Exports.Stage.Running, null, null), known)
+    }
+
     @Test fun givesUpAfterTheThirdStart() {
         val before = gallery()
         cutShort(starts = 3)
@@ -536,7 +552,7 @@ class ExportsTest {
     @Test fun beginsAgainAfterTheAppWasFrozen() {
         val before = gallery()
         startLong()
-        until("it has begun", 30) { Exports.progress > 0.02f }
+        until("it has begun", 30) { Exports.progress > 0.02f && Hardware.graphics != null && Hardware.video != null }
         goHome()
         tests.runOnMainSync { Exports.held(Exports.Leave.TIME) }
         assertFalse(Exports.restarted)
@@ -545,6 +561,7 @@ class ExportsTest {
         until("it is cut short", 30) { Exports.restarted }
         Thread.sleep(1500)
         assertTrue("nothing gets far now", Exports.stage == Exports.Stage.Running && Exports.progress == 0f)
+        assertTrue("so nobody works", Hardware.graphics == null && Hardware.video == null)
         assertFalse("the phone may sleep until then", awake())
         assertEquals("nothing is left of the first one", before, gallery())
         comeBack()
