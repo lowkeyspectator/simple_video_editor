@@ -16,7 +16,7 @@ Not tried: Windows 10, Windows 11 on x64, S mode, sharing, an update from one ve
 
 - The Store version keeps its settings in `%LOCALAPPDATA%\Packages\<package>\LocalCache\Local\simple_video_editor\`.
 - The package is called "Simple Video Highlights", like the app in the other stores, and since version 1.1 its window shows that name too. The download from GitHub still calls itself simple_video_editor.
-- For each new version, merge it into `windows-store` and let the run pass again.
+- For each new version, merge it into `windows-store` and let the run pass again. The branch still has the old icon. The new one is in `native-windows` since 6166d93; draw the tile for the store page again, too: `../art/make.sh microsoft-tile`.
 
 ## Pictures
 

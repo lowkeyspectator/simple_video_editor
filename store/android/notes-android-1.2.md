@@ -9,6 +9,7 @@ Pick the best moments out of long videos and join them into one highlights video
 - **An interrupted export starts again by itself.** Android can end apps in the background, for example when it needs their memory. If you restart your phone, the export starts again as soon as you open the app. After three interruptions, the app asks you to try again.
 - **Your phone's video chip comes first.** The app uses it wherever it can do the job, and the export window says whether the chip or the processor makes your video. If the chip can only make H.264, the app doesn't offer HEVC any more, because the processor would take very long for it. The small pictures on the film strip come from the video chip, too.
 - **While a video is copied into the app**, the app asks you to keep it open.
+- **A new icon:** an H for Highlights, made of two trimming handles with a play sign between them.
 - **Fixed on Android 10:** after you turned the phone, the row of clips could end up under Android's own buttons, and full screen sometimes didn't hide them.
 
 If you have an older version, install this one over it. Your clips stay. If Android says that there isn't enough space for the update, free some first.
