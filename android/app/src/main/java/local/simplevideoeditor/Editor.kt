@@ -936,7 +936,9 @@ class Editor(
     }
 
     fun export(choice: Choice) {
-        if (screen != Screen.Library) deck.rest()       // the video chip has better things to do
+        // The video chip has better things to do.
+        frames.rest()
+        if (screen != Screen.Library) deck.rest()
         Exports.start(app, store.copies, shots, choice, finish)
     }
 
