@@ -2,7 +2,7 @@ Pick the best moments out of long videos and join them into one highlights video
 
 ## New in 1.3.1
 
-- **A new icon:** an H for Highlights, made of two trimming handles with a play sign between them. Otherwise, this version is the same as 1.3.
+- **A new icon:** an H for Highlights, made of two trimming handles with a play sign between them. Otherwise, this version is the same as 1.3. After the update, the Start menu and a pinned icon on the taskbar can show the old icon until you restart your PC.
 
 ## New in 1.3
 
