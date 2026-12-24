@@ -32,5 +32,6 @@ The same branch keeps what turns a crash report back into function names, in `cr
 
 - Reviewers open the app on an iPad with no videos on it, so they need one. The note to them links to `Sunday-match.mp4` on the branch `sample-video`, and the same file is attached in App Store Connect, which takes at most 10 MB. Keep the branch while a version is in review. The film was made in `footage/` with `film . 6 24 78 0.75 1280 720 0 Sunday-match.mp4`, after building `film` as `make.sh` does.
 - The build has to be uploaded with `UPLOAD=store`. One uploaded with `UPLOAD=test` can never be submitted.
+- To change what is waiting for review: upload the new build and wait until Apple has processed it (3 minutes for build 14). Then click "remove this version from review" on the version page, change number, texts, pictures and build in the same entry, save, and click "Add for Review" and "Submit for Review". The place in the queue is lost.
 - The version on the App Store page has to be the one of the build, and Apple takes each build number only once.
 - The version is set to "Manually release", so approval alone doesn't make it public.
