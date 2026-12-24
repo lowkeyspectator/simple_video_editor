@@ -117,7 +117,13 @@ class Splice(private val context: Context, private val alive: () -> Unit = {}) :
     /** Joins [all] into [file]. */
     fun join(all: List<Piece>, file: FileDescriptor, progress: (Double) -> Unit = {}): Joined {
         val pieces = merged(all)
+        val crew = source(pieces[0].uri).picture.let { Crew(it.width, it.height) }
+        return crew.log { join(pieces, file, crew, progress) }
+    }
+
+    private fun join(pieces: List<Piece>, file: FileDescriptor, crew: Crew, progress: (Double) -> Unit): Joined {
         val mends = mends(pieces, ends = true)
+        crew.joins(mends.mapNotNull { it?.maker })
         val sound = pieces.firstNotNullOfOrNull { source(it.uri).sound }
         // Copying is quick. Making frames isn't, and getting ready for it takes a moment too.
         fun work(gap: Gap?) = if (gap == null) 0.0 else gap.seconds * 30 + 15

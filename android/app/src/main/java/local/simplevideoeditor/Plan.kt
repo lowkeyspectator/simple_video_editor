@@ -3,11 +3,13 @@ package local.simplevideoeditor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.serialization.Serializable
 
 /** The shape of the finished picture. */
 enum class Shape(val ratio: Double?) { AUTO(null), WIDE(16 / 9.0), TALL(9 / 16.0), SQUARE(1.0), PORTRAIT(4 / 5.0) }
 
 /** What was picked in the export sheet. [lines] is the shorter side of the picture; 0 copies the footage untouched. */
+@Serializable
 data class Choice(
     val lines: Int = 0,
     val fps: Int = 0,                   // 0 is the footage's own

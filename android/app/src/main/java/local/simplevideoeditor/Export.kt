@@ -20,6 +20,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 
 /** What the export sheet needs to know about the reel. */
 class Options(
@@ -41,8 +42,16 @@ class Options(
     fun bytes(c: Choice) = if (c.original) check?.bytes ?: 0 else plan.bytes(plan.recipe(c))
 }
 
+/** An export that was cut short, such as by an empty battery, leaves an unfinished video that nobody can see. */
+fun sweep(context: Context) {
+    val videos = MediaStore.setIncludePending(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY))
+    val unfinished = "${MediaStore.Video.Media.IS_PENDING} = 1 AND ${MediaStore.Video.Media.OWNER_PACKAGE_NAME} = ?"
+    runCatching { context.contentResolver.delete(videos, unfinished, arrayOf(context.packageName)) }
+}
+
 /** [early] is how much sooner than chosen a clip begins. */
-class Finished(val uri: Uri, val name: String, val bytes: Long, val seconds: Double, val early: Double = 0.0)
+@Serializable
+class Finished(@Serializable(Address::class) val uri: Uri, val name: String, val bytes: Long, val seconds: Double, val early: Double = 0.0)
 
 /** Makes the finished video: joined untouched or re-encoded, and checked before it appears in the gallery. */
 @OptIn(UnstableApi::class)
@@ -75,6 +84,7 @@ class Exporter(private val context: Context, private val copies: File) {
     private fun plan(clips: List<Ready>, finish: Finish) = Plan(clips.map { Cut(it.facts, it.shot.duration, it.shot.pace) }, finish.fade, Render::canEncode)
 
     suspend fun export(shots: List<Shot>, choice: Choice, finish: Finish = Finish(), progress: (Float) -> Unit): Finished = withContext(Dispatchers.IO) {
+        Hardware.clear()
         val clips = ready(shots)
         val song = finish.music?.let { Song.find(context, it, copies) }
         val job = currentCoroutineContext()
@@ -83,11 +93,7 @@ class Exporter(private val context: Context, private val copies: File) {
         val recipe = if (choice.original) null else plan.recipe(choice)
         val resolver = context.contentResolver
         val videos = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        // An export that was cut short, such as by an empty battery, leaves an unfinished video that nobody can see.
-        runCatching {
-            resolver.delete(MediaStore.setIncludePending(videos), "${MediaStore.Video.Media.IS_PENDING} = 1 AND ${MediaStore.Video.Media.OWNER_PACKAGE_NAME} = ?",
-                arrayOf(context.packageName))
-        }
+        sweep(context)
         val need = recipe?.let(plan::bytes) ?: clips.sumOf { (it.facts.bitrate / 8 * it.shot.length).toLong() }
         if (space() < need * 1.1 + SPARE) throw Trouble(context.getString(R.string.no_space))
         val uri = resolver.insert(videos, ContentValues().apply {

@@ -100,6 +100,7 @@ class Deck(context: Context, private val failed: (PlaybackException) -> Unit = {
     val empty get() = player.mediaItemCount == 0
 
     init {
+        player.addAnalyticsListener(Stills.Players)
         player.setVideoFrameMetadataListener(shown)
         player.addListener(object : Player.Listener {
             override fun onEvents(p: Player, events: Player.Events) {

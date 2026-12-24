@@ -10,6 +10,7 @@
     <string name="find_unneeded">The clips you made from it still play.</string>
     <string name="find_checking">Checking the video…</string>
     <string name="find_copying">Copying the video into the app…</string>
+    <string name="find_stay">Keep the app open</string>
 
     <!-- It may be another one -->
     <string name="find_right">Is this the right video?</string>

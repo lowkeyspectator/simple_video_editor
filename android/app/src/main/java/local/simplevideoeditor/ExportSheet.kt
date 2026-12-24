@@ -24,15 +24,20 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,6 +45,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
@@ -65,6 +72,7 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,11 +81,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -91,7 +100,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -101,8 +109,10 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -112,9 +122,9 @@ import androidx.lifecycle.withResumed
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Makes the finished video: what it should be like, how far it is, and what to do with it. */
+/** Makes the finished video: what it should be like, how far it is, and what to do with it. [light] is the page behind it. */
 @Composable
-fun ExportSheet(editor: Editor) {
+fun ExportSheet(editor: Editor, light: Boolean) {
     if (!editor.exporting) return
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -152,14 +162,14 @@ fun ExportSheet(editor: Editor) {
         editor.export(choice)
     }
 
-    Holder(running, editor::closeExport) { low, leave ->
+    Holder(running, light, editor::closeExport) { window, leave ->
         val step = if (stage != Exports.Stage.None) 2 else if (options != null) 1 else 0
         AnimatedContent(step, transitionSpec = { fadeIn(tween(220, 60)) togetherWith fadeOut(tween(90)) using SizeTransform(clip = false) },
             contentAlignment = Alignment.TopCenter, label = "step") {
             when (it) {
                 0 -> Looking()
-                1 -> if (options != null && choice != null) Choosing(options, choice, low, { c -> picked = c.written }, leave, ::go) else Looking()
-                else -> Making(stage, low, leave, { s -> leave(); editor.finder.seek(s) }) {
+                1 -> if (options != null && choice != null) Choosing(options, choice, window.low, { c -> picked = c.written }, leave, ::go) else Looking()
+                else -> Making(stage, window, remember { before == Exports.Stage.None }, Exports::cancel, leave, { s -> leave(); editor.finder.seek(s) }) {
                     // Another size may be what helps, so this leads back to the choices.
                     if (options != null) Exports.clear() else { editor.closeExport(); editor.openExport() }
                 }
@@ -175,23 +185,33 @@ private fun read(s: String?) = runCatching { s!!.split(",").let { Choice(it[0].t
 /** What was chosen last time, as far as it makes sense for these clips. */
 private fun Options.again(c: Choice) = c.takeIf { it.lines in plan.heights }?.run { copy(fps = fps.takeIf { it in plan.rates } ?: 0) }
 
+/** Whether there is only room for things next to each other, and whether this comes as a sheet. */
+private val DpSize.low get() = height < 480.dp
+private val DpSize.narrow get() = width < 600.dp
+
 /** A sheet on phones, a window in the middle where there is room. While the export runs, only Cancel ends it. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Holder(running: Boolean, close: () -> Unit, content: @Composable (low: Boolean, leave: () -> Unit) -> Unit) {
-    val window = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.run { width.toDp() to height.toDp() } }
-    val low = window.second < 480.dp
-    if (window.first >= 600.dp) Dialog(close, DialogProperties(!running, !running, usePlatformDefaultWidth = false)) {
-        Surface(Modifier.padding(24.dp).widthIn(max = if (low) 760.dp else 520.dp), MaterialTheme.shapes.extraLarge, MaterialTheme.colorScheme.surfaceContainerLow, shadowElevation = 12.dp) {
-            Box(Modifier.padding(top = if (low) 8.dp else 20.dp)) { content(low, close) }
+private fun Holder(running: Boolean, light: Boolean, close: () -> Unit, content: @Composable (window: DpSize, leave: () -> Unit) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
+    // On Android 10, LocalWindowInfo can still have the size from before the phone was turned. And maxWidth stays as it was when only the density changes.
+    val window = with(LocalDensity.current) { DpSize(constraints.maxWidth.toDp(), constraints.maxHeight.toDp()) }
+    if (!window.narrow) Dialog(close, DialogProperties(!running, !running, usePlatformDefaultWidth = false)) {
+        Surface(Modifier.padding(24.dp).widthIn(max = if (window.low) 760.dp else 520.dp), MaterialTheme.shapes.extraLarge, MaterialTheme.colorScheme.surfaceContainerLow, shadowElevation = 12.dp) {
+            Box(Modifier.padding(top = if (window.low) 8.dp else 20.dp)) { content(window, close) }
         }
     } else {
         val sheet = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)) { it != SheetValue.Hidden || Exports.stage != Exports.Stage.Running }
         val scope = rememberCoroutineScope()
+        // The clock is on the page behind, unless the sheet is so tall that it comes up to there.
+        val clock = WindowInsets.statusBars.getTop(LocalDensity.current)
+        val tall by remember(sheet, clock) { derivedStateOf { runCatching(sheet::requireOffset).getOrDefault(Float.MAX_VALUE) < clock / 2 } }
+        val bright = !isSystemInDarkTheme()
         ModalBottomSheet(close, sheetState = sheet, sheetGesturesEnabled = !running,
-            dragHandle = { BottomSheetDefaults.DragHandle(Modifier.alpha(if (running) 0f else 1f)) },
-            properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !running, shouldDismissOnClickOutside = !running)) {
-            content(low) { scope.launch { sheet.hide() }.invokeOnCompletion { close() } }
+            // Only out of sight, a keyboard or a screen reader would still come to it.
+            dragHandle = if (running) null else { { BottomSheetDefaults.DragHandle() } },
+            properties = ModalBottomSheetProperties(if (tall) bright else light, bright, shouldDismissOnBackPress = !running, shouldDismissOnClickOutside = !running)) {
+            if (running) Spacer(Modifier.height(48.dp))       // its room, so nothing moves when it comes back
+            content(window) { scope.launch { sheet.hide() }.invokeOnCompletion { close() } }
         }
     }
 }
@@ -415,12 +435,23 @@ private fun either(extras: Finish.Extras) = when (extras) {
 
 // Making it
 
+/** [begins] says that the person has just started it, rather than opened this again meanwhile. */
 @Composable
-private fun Making(stage: Exports.Stage, low: Boolean, leave: () -> Unit, find: (Shot) -> Unit, again: () -> Unit) {
+internal fun Making(stage: Exports.Stage, window: DpSize, begins: Boolean, cancel: () -> Unit, leave: () -> Unit, find: (Shot) -> Unit, again: () -> Unit) {
     // Once the export is over for good, the last picture of it stays while the sheet goes away.
     var last by remember { mutableStateOf(stage) }
     if (stage != Exports.Stage.None) last = stage
-    val ring = @Composable { Ring(last) }
+    val running = last == Exports.Stage.Running
+    val scroll = rememberScrollState()
+    LaunchedEffect(running) { if (!running) scroll.animateScrollTo(0) }        // to the tick
+    val low = window.low
+    val sheet = window.narrow
+    // One below the other would be too high for a small tablet on its side. Next to each other, all of it is seen at once.
+    val aside = low || !sheet && window.height < 760.dp
+    val tight = if (sheet) window.height < 840.dp else aside
+    // A sheet has the room of its handle above.
+    val top = if (low && !sheet) 12.dp else if (sheet || aside) 4.dp else 20.dp
+    val size by animateDpAsState(if (tight && (running || low && sheet)) 120.dp else 152.dp, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "ring")
     val words = @Composable { m: Modifier ->
         AnimatedContent(last, m, transitionSpec = { fadeIn(tween(260, 120)) togetherWith fadeOut(tween(120)) using SizeTransform(clip = false) },
             contentAlignment = Alignment.TopCenter, contentKey = { it::class }, label = "stage") {
@@ -428,19 +459,52 @@ private fun Making(stage: Exports.Stage, low: Boolean, leave: () -> Unit, find: 
                 when (it) {
                     is Exports.Stage.Done -> Finished(it.video, leave)
                     is Exports.Stage.Failed -> Failed(it, leave, find, again)
-                    else -> Running()
+                    else -> Running(low, begins)
                 }
             }
         }
     }
-    if (low) Row(Modifier.padding(start = 40.dp, top = 20.dp, end = 32.dp, bottom = 28.dp), Arrangement.spacedBy(32.dp), Alignment.CenterVertically) { ring(); words(Modifier.weight(1f)) }
-    else Column(Modifier.fillMaxWidth().padding(24.dp, 20.dp, 24.dp, 16.dp), horizontalAlignment = Alignment.CenterHorizontally) { ring(); words(Modifier.padding(top = 24.dp)) }
+    // Always in reach, however much there is to read. A screen reader comes to it last.
+    val stop = @Composable { m: Modifier ->
+        AnimatedVisibility(running, exit = fadeOut(tween(120)) + shrinkVertically()) { QuietButton(stringResource(R.string.cancel), cancel, m.semantics { traversalIndex = 1f }) }
+    }
+    if (aside) {
+        val gap = if (sheet) 16.dp else if (low) 36.dp else 24.dp
+        Row(Modifier.padding(horizontal = gap), Arrangement.spacedBy(gap), Alignment.CenterVertically) {
+            Column(Modifier.width(if (sheet) 120.dp else 152.dp).padding(top = top, bottom = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Ring(last, size)
+                stop(Modifier.padding(top = 14.dp).fillMaxWidth())
+            }
+            words(Modifier.weight(1f).fading(scroll).verticalScroll(scroll).padding(top = top, bottom = 20.dp))
+        }
+    } else Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.weight(1f, fill = false).fading(scroll).verticalScroll(scroll).padding(24.dp, top, 24.dp, 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Ring(last, size)
+            words(Modifier.padding(top = 20.dp))
+        }
+        stop(Modifier.padding(bottom = 16.dp).widthIn(min = 180.dp))
+    }
+}
+
+/** What goes on above or below fades out at that edge, for as long as there is more of it. */
+@Composable
+private fun Modifier.fading(scroll: ScrollState): Modifier {
+    val back = MaterialTheme.colorScheme.surfaceContainerLow
+    return drawWithContent {
+        drawContent()
+        val high = 28.dp.toPx()
+        fun fade(more: Int, edge: Float, inside: Float) {
+            if (more > 0) drawRect(Brush.verticalGradient(listOf(back.copy(alpha = (more / high).coerceAtMost(1f)), back.copy(alpha = 0f)), edge, inside), Offset(0f, minOf(edge, inside)), Size(size.width, high))
+        }
+        fade(scroll.value, 0f, high)
+        fade(scroll.maxValue - scroll.value, size.height, size.height - high)
+    }
 }
 
 /** How far the export is. It closes into a tick when the video is ready. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun Ring(stage: Exports.Stage) {
+private fun Ring(stage: Exports.Stage, size: Dp) {
     val over = stage != Exports.Stage.Running
     val done = stage is Exports.Stage.Done
     val far by animateFloatAsState(if (done) 1f else Exports.progress, tween(450), label = "progress")
@@ -449,11 +513,12 @@ private fun Ring(stage: Exports.Stage) {
     val tick = remember { Animatable(if (over) 1f else 0f) }
     val bouncy = motion.slowSpatialSpec<Float>()
     LaunchedEffect(over) {
-        if (!over) return@LaunchedEffect
+        // It can go on from here, when the person tries again at once.
+        if (!over) { disc.snapTo(0f); tick.snapTo(0f); return@LaunchedEffect }
         launch { disc.animateTo(1f, bouncy) }
         tick.animateTo(1f, tween(380, 220))
     }
-    Box(Modifier.size(152.dp), Alignment.Center) {
+    Box(Modifier.size(size), Alignment.Center) {
         if (disc.value < 1f || !over) {
             CircularWavyProgressIndicator({ far }, Modifier.fillMaxSize().graphicsLayer { alpha = (1 - disc.value * 1.5f).coerceIn(0f, 1f) }, Tint.yellow, MaterialTheme.colorScheme.surfaceContainerHighest,
                 Stroke(with(LocalDensity.current) { 10.dp.toPx() }, cap = StrokeCap.Round), Stroke(with(LocalDensity.current) { 10.dp.toPx() }, cap = StrokeCap.Round), gapSize = 6.dp, wavelength = 36.dp)
@@ -464,7 +529,7 @@ private fun Ring(stage: Exports.Stage) {
             val shape = (if (done) MaterialShapes.Cookie12Sided else MaterialShapes.Cookie4Sided).toShape()
             Box(Modifier.size(if (done) 136.dp else 104.dp).graphicsLayer { val s = 0.4f + 0.6f * disc.value; scaleX = s; scaleY = s; alpha = (disc.value * 3).coerceIn(0f, 1f); rotationZ = (disc.value - 1) * 60 }
                 .background(if (done) Tint.yellow else MaterialTheme.colorScheme.errorContainer, shape))
-            if (done) Tick { tick.value } else Icon(Icons.Alert, null, Modifier.size(52.dp), tint = MaterialTheme.colorScheme.onErrorContainer)
+            if (done) Tick { tick.value } else Icon(Icons.Alert, null, Modifier.size(52.dp).graphicsLayer { alpha = tick.value }, tint = MaterialTheme.colorScheme.onErrorContainer)
         }
     }
 }
@@ -477,18 +542,16 @@ private fun Tick(drawn: () -> Float) = Canvas(Modifier.size(72.dp)) {
     if (measure.getSegment(0f, measure.length * drawn(), part)) drawPath(part, Tint.ink, style = Stroke(9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
 }
 
+/** A screen reader only tells what changes after it has been there. So it gets the words once more, a moment after they came. */
 @Composable
-private fun Title(text: String) = Text(text, Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-
-@Composable
-private fun Below(text: String) = Text(text, Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
-
-@Composable
-private fun Running() {
-    Title(stringResource(R.string.exporting))
-    Below(stringResource(R.string.export_meanwhile))
-    QuietButton(stringResource(R.string.cancel), Exports::cancel, Modifier.padding(top = 24.dp).widthIn(min = 180.dp))
+internal fun Title(text: String) {
+    var again by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { delay(300); again = true }
+    Text(text, Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite; if (again) contentDescription = text }, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
 }
+
+@Composable
+internal fun Below(text: String) = Text(text, Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
 
 @Composable
 private fun Finished(video: Finished, leave: () -> Unit) {

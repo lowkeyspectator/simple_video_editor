@@ -3,6 +3,7 @@ package local.simplevideoeditor
 import android.app.Activity
 import android.content.Context
 import android.content.pm.ActivityInfo
+import android.os.Build
 import android.provider.Settings
 import android.view.OrientationEventListener
 import android.view.SurfaceView
@@ -41,6 +42,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.MutableWindowInsets
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -174,6 +176,7 @@ import androidx.compose.ui.unit.toRect
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -361,10 +364,27 @@ private fun fit(shape: Float, area: IntRect, margin: Int): IntRect {
 }
 
 /** What the phone itself draws at the edges. In full screen that is only the camera. */
+@Composable
+private fun edges(over: Boolean) = if (over) WindowInsets.displayCutout else bars().union(WindowInsets.displayCutout)
+
+/** The phone's own bars, as large as they are when they can be seen. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun edges(over: Boolean) =
-    if (over) WindowInsets.displayCutout else WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
+private fun bars(): WindowInsets {
+    val page = LocalActivity.current?.findViewById<View>(android.R.id.content)
+    if (Build.VERSION.SDK_INT >= 30 || page == null) return WindowInsets.systemBarsIgnoringVisibility
+    // Compose moves them itself before Android 11. It does so twice at once when the phone is turned, and then often ends up with none at all.
+    val bars = remember(page) { MutableWindowInsets() }
+    DisposableEffect(page) {
+        fun take(all: WindowInsetsCompat) {
+            bars.insets = all.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemBars()).run { WindowInsets(left, top, right, bottom) }
+        }
+        ViewCompat.getRootWindowInsets(page)?.let(::take)
+        ViewCompat.setOnApplyWindowInsetsListener(page) { _, all -> all.also(::take) }
+        onDispose { ViewCompat.setOnApplyWindowInsetsListener(page, null) }
+    }
+    return bars
+}
 
 /** Moves the picture from where it was to where it belongs now. Its surface changes size only once, because that is slow. */
 @Stable
@@ -460,12 +480,14 @@ private fun Modifier.fades(alpha: () -> Float): Modifier {
 private fun FullScreen(look: Look, over: Boolean) {
     val activity = LocalActivity.current ?: return
     DisposableEffect(over) {
-        val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-        if (over) {
+        val page = activity.window.decorView
+        val bars = WindowCompat.getInsetsController(activity.window, page)
+        // Turning the phone decides this while the screen is laid out, and what is asked of Android 10 just then gets lost now and then.
+        if (over) page.post {
             bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             bars.hide(WindowInsetsCompat.Type.systemBars())
         }
-        onDispose { if (over) bars.show(WindowInsetsCompat.Type.systemBars()) }
+        onDispose { if (over) page.post { bars.show(WindowInsetsCompat.Type.systemBars()) } }
     }
     val turned = look.turned
     DisposableEffect(turned) {

@@ -117,7 +117,7 @@ fun App(editor: Editor) = HighlightsTheme {
             }
         }
     }
-    ExportSheet(editor)
+    ExportSheet(editor, light)
     editor.trouble?.let { text ->
         val missing = editor.missing
         val close = @Composable { TextButton({ editor.problem(null) }) { Text(stringResource(if (missing == null) R.string.ok else R.string.close)) } }

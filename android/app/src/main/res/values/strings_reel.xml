@@ -66,7 +66,6 @@
     <string name="export_why_adjusted_more">Original isn’t available because “%1$s” and %2$d more have a changed speed or volume.</string>
 
     <!-- While exporting, and after -->
-    <string name="export_meanwhile">You can use other apps meanwhile.</string>
     <string name="export_where">Saved in your gallery, in the album Highlights</string>
     <string name="export_early">Some clips start up to %1$s earlier than you chose.</string>
     <string name="export_open">Open</string>
